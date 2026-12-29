@@ -100,9 +100,9 @@ test "the screen shows the text, wide characters and the bar" {
     let e = Editor.new("\tlet x = 1\n日本 ok\n", "a.rs", 60, 6)
     assert screen_row(mut e, 60, 6, 1) == "1      let x = 1"
     assert screen_row(mut e, 60, 6, 2).ends_with("ok")
-    assert screen_row(mut e, 60, 6, 0).starts_with("a.rs ") && screen_row(mut e, 60, 6, 0).ends_with("Ligne 1  Col 1  Rust")
+    assert screen_row(mut e, 60, 6, 0).starts_with("a.rs ") && screen_row(mut e, 60, 6, 0).ends_with("L1  C1  Rust")
     // The language goes first, then the place.
-    assert screen_row(mut e, 46, 6, 0).ends_with("  Ligne 1  Col 1") && screen_row(mut e, 30, 6, 0) == "a.rs"
+    assert screen_row(mut e, 30, 6, 0).ends_with("  L1  C1") && screen_row(mut e, 20, 6, 0) == "a.rs"
 }
 
 test "tiny screens and long lines never trap" {

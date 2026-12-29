@@ -139,7 +139,7 @@ test "the infos go up, down or away, and the choice is kept" {
         let e = open_at("/h/a.md")
         e.config_file = "/h/c/config"
         e.read_config()
-        assert e.infos == .Top && rows_of(mut e, 80, 10)[0].ends_with("Ligne 1  Col 1  Markdown")
+        assert e.infos == .Top && rows_of(mut e, 80, 10)[0].ends_with("L1  C1  Markdown")
         // Display is the last menu, one step left of the first; the infos are its third item.
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
@@ -157,7 +157,7 @@ test "the infos go up, down or away, and the choice is kept" {
         e.key(terminal.KEY_ESCAPE, 0)
         assert e.menu is .None
         let r = rows_of(mut e, 80, 10)
-        assert !r[0].contains("Ligne") && r[9] == "Ligne 1  Col 1  Markdown"
+        assert !r[0].contains("  L1") && r[9] == "L1  C1  Markdown"
         e.mouse(terminal.MOUSE_PRESS, 75, 9, 0, 0)
         assert rows_of(mut e, 80, 10)[1].contains("Langage :") && rows_of(mut e, 80, 10)[8].contains(".")
         e.key(terminal.KEY_ESCAPE, 0)
@@ -170,7 +170,7 @@ test "the infos go up, down or away, and the choice is kept" {
         assert e.infos == .Bottom
         assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nautre = 1\n"
         e.infos = .Hidden
-        for l in rows_of(mut e, 80, 10) { assert !l.contains("Ligne") && !l.contains("Markdown") }
+        for l in rows_of(mut e, 80, 10) { assert !l.contains("  L1") && !l.contains("Markdown") }
     }
 }
 
@@ -187,18 +187,18 @@ test "each info shows or not, and the choice is kept" {
         e.key(terminal.KEY_ENTER, 0)
         // The menu stays open on the same item.
         let r = rows_of(mut e, 100, 14)
-        assert r[0].ends_with("  Col 1  Markdown") && !r[0].contains("Ligne")
+        assert r[0].ends_with("  C1  Markdown") && !r[0].contains("  L1")
         assert r[6].ends_with("☐ Ligne") && r[7].ends_with("☑ Colonne")
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
-        assert rows_of(mut e, 100, 14)[0].ends_with("  Markdown") && !rows_of(mut e, 100, 14)[0].contains("Col")
+        assert rows_of(mut e, 100, 14)[0].ends_with("  Markdown") && !rows_of(mut e, 100, 14)[0].contains("  C1")
         // The count of lines goes with the line, and only shows once asked for.
         e.key(terminal.KEY_UP, 0)
         e.key(terminal.KEY_ENTER, 0)
-        assert rows_of(mut e, 100, 14)[0].ends_with("  Ligne 1  Markdown") && rows_of(mut e, 100, 14)[7].ends_with("☐ Total de lignes")
+        assert rows_of(mut e, 100, 14)[0].ends_with("  L1  Markdown") && rows_of(mut e, 100, 14)[7].ends_with("☐ Total de lignes")
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
-        assert rows_of(mut e, 100, 14)[0].ends_with("  Ligne 1/2  Markdown")
+        assert rows_of(mut e, 100, 14)[0].ends_with("  L1/2  Markdown")
         e.key(terminal.KEY_UP, 0)
         e.key(terminal.KEY_ENTER, 0)
         assert !rows_of(mut e, 100, 14)[7].contains("Total")
@@ -212,7 +212,7 @@ test "each info shows or not, and the choice is kept" {
         // Without the language a click there does nothing; with nothing left, no empty bar.
         f.no_column = false
         f.no_lang = true
-        assert rows_of(mut f, 80, 14)[0].ends_with("  Col 1")
+        assert rows_of(mut f, 80, 14)[0].ends_with("  C1")
         f.mouse(terminal.MOUSE_PRESS, 77, 0, 0, 0)
         assert f.menu is .None
         f.infos = .Bottom
@@ -271,7 +271,7 @@ test "the menus change language, all of it, and the choice is kept" {
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
         let r = rows_of(mut e, 100, 24)
-        assert r[0].starts_with("File  Edit  Insert  View") && r[0].ends_with("Line 1  Col 1  Markdown") && r[5].ends_with("● English")
+        assert r[0].starts_with("File  Edit  Insert  View") && r[0].ends_with("L1  C1  Markdown") && r[5].ends_with("● English")
         e.key(terminal.KEY_ESCAPE, 0)
         // No French is left in any menu, list or question.
         let seen = ""
@@ -321,7 +321,7 @@ test "a file opens again where the cursor was, and Ctrl+Tab swaps the last two" 
         e.key(terminal.KEY_TAB, CTRL)
         assert e.path == "/h/a b.md" && e.cur == Pos { line: 120, col: 4 }
         let r = rows_of(mut e, 80, 24)
-        assert r[0].contains("Ligne 121") && r[8].contains("ligne") && r[18].contains("ligne")
+        assert r[0].contains("L121") && r[8].contains("ligne") && r[18].contains("ligne")
         e.remember()
         // Unsaved text asks first. Escape stays, "n" gives it up, "o" saves it.
         write_keys(mut e, "x")
