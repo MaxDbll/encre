@@ -98,10 +98,9 @@ test "saving under another name keeps the first file, and never replaces one at 
         let e = open_at("/h/a.md")
         write_keys(mut e, "x")
         e.key('s', CTRL | SHIFT)
-        assert e.input == "/h/a.md"
-        for _k in 0..4u64 { e.key(terminal.KEY_BACKSPACE, 0) }
+        assert e.menu is .Some(m) && m.kind is .SaveTo && m.typed == "a.md"
+        e.key(terminal.KEY_BACKSPACE, CTRL)
         write_keys(mut e, "b.md")
-        e.input = "/h/b.md"
         e.key(terminal.KEY_ENTER, 0)
         assert e.note.contains("existe déjà") && (std.sys.Fs.read_text("/h/b.md") catch { _ => "" }) == "deux"
         e.key('s', CTRL)
@@ -426,5 +425,64 @@ test "an emptied text without a name is a fresh start, an emptied file is not" {
         assert body(f) == "" && !rows_of(mut f, 80, 24)[14].contains("ENCRE")
         f.key('q', CTRL)
         assert f.prompt is .Leave && !f.done
+    }
+}
+
+test "saving finds its folder by keys, by the mouse or by typing" {
+    provide { std.sys.MemFs } {
+        put("/h/Documents/notes/vieux.md", "v")
+        put("/h/.cache/x", "x")
+        put("/h/d/a.txt", "a")
+        let e = open_at("")
+        write_keys(mut e, "salut")
+        e.folder = "/h"
+        e.key('s', CTRL)
+        write_keys(mut e, "~/")
+        let r = rows_of(mut e, 80, 24)
+        assert r[1].contains("Enregistrer dans ~") || r[1].contains("Enregistrer dans /h")
+        assert r[2].contains("Écris le nom") && r[3] == "../" && r[4] == "d/" && r[5] == "Documents/" && r[6] == ""
+        // Enter without a name stays there. Escape saves nothing.
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.menu is .Some(_) && e.path == ""
+        // The start of a folder's name, then Tab; the name typed first is kept when a folder is picked.
+        write_keys(mut e, "doc")
+        assert rows_of(mut e, 80, 24)[2].contains("Enregistrer ici : doc.md") && rows_of(mut e, 80, 24)[3] == "Documents/"
+        e.key(terminal.KEY_TAB, 0)
+        write_keys(mut e, "idée")
+        assert rows_of(mut e, 80, 24)[4] == "notes/"
+        e.mouse(terminal.MOUSE_PRESS, 20, 4, 0, 0)
+        assert rows_of(mut e, 80, 24)[1].contains("Documents/notes : idée")
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.path == "/h/Documents/notes/idée.md" && e.ext == "md" && e.menu is .None
+        assert (std.sys.Fs.read_text("/h/Documents/notes/idée.md") catch { _ => "" }) == "salut"
+        // A pasted path, a folder that is not there, then another language.
+        e.key('s', CTRL | SHIFT)
+        e.key(terminal.KEY_BACKSPACE, CTRL)
+        e.paste("/h/perdu/x.rs\n")
+        assert body(e) == "salut"
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.note.contains("n'existe pas") && e.path == "/h/Documents/notes/idée.md" && e.menu is .Some(_)
+        e.key(terminal.KEY_BACKSPACE, CTRL)
+        write_keys(mut e, "../../d/x.rs\n")
+        assert e.path == "/h/d/x.rs" && e.ext == "rs" && (std.sys.Fs.read_text("/h/d/x.rs") catch { _ => "" }) == "salut"
+        // Giving up while quitting, by Escape or a click outside, forgets the quitting.
+        let f = open_at("")
+        for k in 0..2u64 {
+            write_keys(mut f, "z")
+            f.key('q', CTRL)
+            write_keys(mut f, "o")
+            assert f.menu is .Some(_)
+            let _ = rows_of(mut f, 80, 24)
+            if k == 0 { f.key(terminal.KEY_ESCAPE, 0) } else { f.mouse(terminal.MOUSE_PRESS, 70, 20, 0, 0) }
+            assert f.menu is .None && f.next is .None && !f.done && f.path == ""
+        }
+        // Tiny windows.
+        for cols in 1..=12u64 { for rows in 1..=6u64 {
+            f.key('s', CTRL)
+            let _ = rows_of(mut f, cols, rows)
+            f.key(terminal.KEY_DOWN, 0)
+            let _ = rows_of(mut f, cols, rows)
+            f.key(terminal.KEY_ESCAPE, 0)
+        } }
     }
 }

@@ -1,7 +1,7 @@
 /// Editor state, keys and drawing. Everything here runs without a terminal, so tests drive it.
 namespace encre
 
-pub enum Prompt { None, Find, Goto, SaveAs, Leave }
+pub enum Prompt { None, Find, Goto, Leave }
 
 /// The same as in `package.blood`, which a program cannot read once built. A test compares them.
 pub const VERSION: str = "0.1.0"
@@ -223,7 +223,7 @@ priv fn Editor.write(mut e: Editor) needs { std.sys.Fs } fails { std.sys.IoError
 
 pub fn Editor.save(mut e: Editor) needs { std.sys.Fs } {
     if e.path.is_empty() {
-        e.ask(.SaveAs)
+        e.ask_save("")
         return
     }
     try { e.write()? } catch { x => e.note = e.t("Échec de l'enregistrement : $x", "Could not save: $x") }
@@ -365,6 +365,14 @@ pub fn Editor.insert(mut e: Editor, text: str, typing: bool) {
 /// Text pasted from the terminal, whose line endings may be `\r`.
 pub fn Editor.paste(mut e: Editor, text: str) {
     let t = text.replace("\r\n", "\n").replace("\r", "\n")
+    if e.menu is .Some(m) && m.kind is .SaveTo {
+        if std.mem.take(mut e.menu) is .Some(m) {
+            m.typed.push(t.trim().replace("\n", " "))
+            m.pick = 0
+            e.menu = .Some(m)
+        }
+        return
+    }
     if e.prompt is .None { e.insert(t, false) } else { e.input.push(t.replace("\n", " ")) }
 }
 
@@ -672,20 +680,6 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool) needs { std.sys.
             let line = std.num.parse_u64(input.trim()) ?? 0
             if line > 0 { e.want = 0; e.go_line(line - 1, false) }
         },
-        .SaveAs => {
-            e.prompt = .None
-            if input.is_empty() { e.next = .None }
-            else if absolute(input) == e.full && !e.path.is_empty() { e.save() }
-            else {
-                e.full = absolute(input)
-                // A name without an extension keeps the language.
-                let ext = ext_of(input)
-                if !ext.is_empty() && ext != e.ext { e.ext = ext; e.states.clear() }
-                e.path = input
-                e.disk = .None
-                e.save()
-            }
-        },
         .None | .Leave => {},
     }
 }
@@ -710,6 +704,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         return
     }
     if f10 {
+        e.next = .None
         if e.menu.is_some() { e.menu = .None } else if e.head() > 0 { e.open_bar(0) }
         return
     }
@@ -731,9 +726,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     if ctrl && is_text(code) {
         let c = if code >= 'A' && code <= 'Z' { code + 32 } else { code }
         if c == 's' && shift {
-            let path = e.path.clone()
-            e.ask(.SaveAs)
-            e.input = path
+            e.ask_save(if e.path.is_empty() { "" } else { std.path.file_name(e.full) catch { _ => "" } })
         }
         else if c == 's' { e.save() }
         else if c == 'n' { e.leave(.New) }
@@ -1386,7 +1379,6 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
         .None => "",
         .Find => e.t("Chercher : ", "Find: "),
         .Goto => e.t("Aller à la ligne : ", "Go to line: "),
-        .SaveAs => e.t("Enregistrer sous : ", "Save as: "),
         .Leave => e.t("Enregistrer avant ? (o)ui, (n)on, Échap pour rester", "Save first? (y)es, (n)o, Escape to stay"),
     }
     if !ask.is_empty() {

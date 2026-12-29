@@ -59,6 +59,8 @@ F1 shows the main ones inside encre, with its version. `encre --version` prints 
 | Ctrl+S, Ctrl+Shift+S | save, save under another name |
 | Ctrl+Q or Ctrl+W | quit |
 
+To save under a name, type it and pick the folder with the arrows, Tab or the mouse. A path works too, `~/notes/idea` for example, and notes get `.md` by themselves.
+
 encre asks before it leaves a text with unsaved changes. A file opens again where the cursor was.
 
 ### Editing

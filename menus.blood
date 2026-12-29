@@ -7,6 +7,8 @@ pub enum MenuKind {
     /// Languages, next to the one of the text.
     Langs,
     Files,
+    /// Folders, to save the text in one under the name that is typed.
+    SaveTo,
     Recents,
     /// Under a word of the top bar: its place in `bar_words`.
     Bar { at: u64 },
@@ -36,6 +38,7 @@ const MOST_RECENTS: u64 = 10
 
 /// The items that match what was typed: names that start with it first.
 pub fn Menu.items(m: Menu) -> Vec<Item> {
+    if m.kind == .SaveTo { return m.save_items() }
     let first: Vec<Item> = []
     let rest: Vec<Item> = []
     let hidden = m.kind == .Files && !m.typed.starts_with(".")
@@ -49,6 +52,31 @@ pub fn Menu.items(m: Menu) -> Vec<Item> {
     }
     first.append_move(rest)
     first
+}
+
+/// The save itself, then the folders: those the typed text starts, then the others, since it may be
+/// the file's name.
+priv fn Menu.save_items(m: Menu) -> Vec<Item> {
+    let out: Vec<Item> = []
+    let rest: Vec<Item> = []
+    let typed = std.text.lower(m.typed)
+    for i in 0..m.list.len() {
+        let it = m.list[i].clone()
+        if i == 0 {
+            // Without a name there is nothing to save yet: `path` says what to do.
+            it.name = if m.save_name().is_empty() { it.path.clone() } else { "${it.name}${m.save_name()}" }
+            out.push(it)
+        } else if !typed.is_empty() && std.text.lower(it.name).starts_with(typed) { out.push(it) }
+        else if !it.name.starts_with(".") || it.name == "../" { rest.push(it) }
+    }
+    out.append_move(rest)
+    out
+}
+
+/// The name to save under. `words` of the first item is the extension of a name without one.
+priv fn Menu.save_name(m: Menu) -> str {
+    let name = m.typed.trim()
+    if name.is_empty() || name.contains(".") { name.clone() } else { "$name${m.list[0].words}" }
 }
 
 fn Editor.open_menu(mut e: Editor, kind: MenuKind, move list: Vec<Item>, pick: u64) {
@@ -108,7 +136,14 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
         e.open_bar_on(at, from)
         return true
     }
-    if code == terminal.KEY_ESCAPE { return true }
+    if code == terminal.KEY_ESCAPE {
+        if m.kind == .SaveTo { e.next = .None }
+        return true
+    }
+    if m.kind == .SaveTo {
+        e.save_key(move m, code, mods)
+        return true
+    }
     if code == terminal.KEY_ENTER || code == terminal.KEY_TAB {
         if n > 0 { e.choose(items[std.num.min(m.pick, n - 1)]) }
         return true
@@ -152,10 +187,10 @@ priv fn Editor.short(e: Editor, path: str) -> str {
     if n > 1 && path.starts_with("${e.home}/") { "~${path[n..path.len()]}" } else { path.clone() }
 }
 
-/// Lists a folder: the one above, its folders, then its files.
-fn Editor.list_files(mut e: Editor, folder: str) needs { std.sys.Fs } {
+/// The folders of `folder`, then its files. None, and a word about it, when it cannot be read.
+priv fn Editor.read_folder(mut e: Editor, folder: str) -> Option<(Vec<str>, Vec<str>)> needs { std.sys.Fs } {
     let found = std.sys.Fs.list(folder) catch {
-        _ => { e.note = e.t("Impossible de lire le dossier ${e.short(folder)}", "Cannot read the folder ${e.short(folder)}"); return },
+        _ => { e.note = e.t("Impossible de lire le dossier ${e.short(folder)}", "Cannot read the folder ${e.short(folder)}"); return .None },
     }
     let folders: Vec<str> = []
     let files: Vec<str> = []
@@ -171,6 +206,12 @@ fn Editor.list_files(mut e: Editor, folder: str) needs { std.sys.Fs } {
     }
     folders.sort_by_key(|s| std.text.lower(s))
     files.sort_by_key(|s| std.text.lower(s))
+    .Some((folders, files))
+}
+
+/// Lists a folder: the one above, its folders, then its files.
+fn Editor.list_files(mut e: Editor, folder: str) needs { std.sys.Fs } {
+    let .Some((folders, files)) = e.read_folder(folder) else { return }
     let list: Vec<Item> = []
     if folder != "/" {
         list.push(Item { name: "../", hint: "", words: "", act: .Folder, path: std.path.parent(folder) catch { _ => "/" } })
@@ -188,6 +229,109 @@ fn Editor.list_files(mut e: Editor, folder: str) needs { std.sys.Fs } {
 fn Editor.ask_open(mut e: Editor) needs { std.sys.Fs } {
     let here = if e.path.is_empty() { absolute(".") } else { std.path.parent(e.full) catch { _ => absolute(".") } }
     e.list_files(here)
+}
+
+/// Asks where to save, from the text's folder.
+fn Editor.ask_save(mut e: Editor, name: str) needs { std.sys.Fs } {
+    let here = if e.path.is_empty() { absolute(".") } else { std.path.parent(e.full) catch { _ => absolute(".") } }
+    for folder in [here, e.home.clone(), "/"] { if is_folder(folder) && e.list_save(folder, name) { break } }
+}
+
+priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    let there = std.sys.Fs.resolve(path) catch { _ => return false }
+    let st = std.sys.Fs.stat(there) catch { _ => return false }
+    st.kind == .Dir
+}
+
+/// Shows the folders of `folder` with `name` typed. False when it cannot be read.
+priv fn Editor.list_save(mut e: Editor, folder: str, name: str) -> bool needs { std.sys.Fs } {
+    let .Some((folders, _)) = e.read_folder(folder) else { return false }
+    // Notes get `.md`, unless the text already has a name that goes without.
+    let ext = if is_markdown(e.ext) && (e.path.is_empty() || !ext_of(e.path).is_empty()) { ".md" } else { "" }
+    let list: Vec<Item> = [Item { name: e.t("Enregistrer ici : ", "Save here: "), hint: "", words: ext, act: .SaveHere, path: e.t("Écris le nom du fichier, ou choisis un dossier", "Type the file's name, or pick a folder") }]
+    if folder != "/" {
+        list.push(Item { name: "../", hint: "", words: "", act: .Folder, path: std.path.parent(folder) catch { _ => "/" } })
+    }
+    for f in folders { list.push(Item { name: "$f/", hint: "", words: "", act: .Folder, path: std.path.join(folder, f) }) }
+    e.folder = folder.clone()
+    e.open_menu(.SaveTo, move list, 0)
+    if std.mem.take(mut e.menu) is .Some(m) {
+        m.typed = name.clone()
+        e.menu = .Some(m)
+    }
+    true
+}
+
+/// What a typed path means here: `~` is the home folder, and the rest starts from the folder shown.
+priv fn Editor.from_folder(e: Editor, typed: str) -> str {
+    if !e.home.is_empty() && (typed == "~" || typed.starts_with("~/")) { std.path.normalize("${e.home}/${typed[1..typed.len()]}") }
+    else { std.path.normalize(std.path.join(e.folder, typed)) }
+}
+
+/// A key while the place to save is asked.
+priv fn Editor.save_key(mut e: Editor, move m: Menu, code: u32, mods: u8) needs { std.sys.Fs } {
+    let ctrl = mods & terminal.MOD_CTRL != 0
+    let n = m.items().len()
+    if code == terminal.KEY_ENTER || (ctrl && (code == 's' || code == 'S')) { e.choose_save(move m); return }
+    if code == terminal.KEY_TAB {
+        // The first folder that starts like the text, else the picked one.
+        let items = m.items()
+        if m.pick == 0 && !m.typed.is_empty() && n > 1 && std.text.lower(items[1].name).starts_with(std.text.lower(m.typed)) { m.pick = 1 }
+        if m.pick > 0 { e.choose_save(move m); return }
+    }
+    else if code == terminal.KEY_UP { m.pick = if m.pick > 0 { m.pick - 1 } else { n - 1 } }
+    else if code == terminal.KEY_DOWN { m.pick = if m.pick + 1 < n { m.pick + 1 } else { 0 } }
+    else if code == terminal.KEY_BACKSPACE {
+        let size = m.typed.len()
+        m.typed = if ctrl || size == 0 { "" } else { m.typed[0..prev_cluster(m.typed, size)].clone() }
+        m.pick = 0
+    }
+    else if ctrl && code == 'v' { e.clip_wanted = true }
+    else if is_text(code) && mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0 {
+        m.typed.push_scalar(code)
+        m.pick = 0
+        // The end of a folder's name goes into it.
+        if code == '/' {
+            let folder = e.from_folder(m.typed)
+            if is_folder(folder) && e.list_save(folder, "") { return }
+        }
+    }
+    e.menu = .Some(m)
+}
+
+/// Goes into the picked folder, or saves.
+priv fn Editor.choose_save(mut e: Editor, move m: Menu) needs { std.sys.Fs } {
+    let items = m.items()
+    let it = items[std.num.min(m.pick, items.len() - 1)].clone()
+    if it.act is .Folder {
+        // What was typed is the file's name, unless it was the start of the folder's.
+        let start = !m.typed.is_empty() && std.text.lower(it.name).starts_with(std.text.lower(m.typed))
+        if !e.list_save(it.path, if start { "" } else { m.typed.clone() }) { e.menu = .Some(m) }
+        return
+    }
+    let name = m.save_name()
+    if name.is_empty() { e.menu = .Some(m); return }
+    let path = e.from_folder(name)
+    let typed = e.from_folder(m.typed.trim())
+    if is_folder(typed) {
+        if !e.list_save(typed, "") { e.menu = .Some(m) }
+        return
+    }
+    let folder = std.path.parent(path) catch { _ => "/" }
+    if !is_folder(folder) {
+        e.note = e.t("Ce dossier n'existe pas : ${e.short(folder)}", "No such folder: ${e.short(folder)}")
+        e.menu = .Some(m)
+        return
+    }
+    if path != e.full || e.path.is_empty() {
+        // A name without an extension keeps the language.
+        let ext = ext_of(path)
+        if !ext.is_empty() && ext != e.ext { e.ext = ext; e.states.clear() }
+        e.full = path.clone()
+        e.path = path
+        e.disk = .None
+    }
+    e.save()
 }
 
 fn Editor.list_recents(mut e: Editor) needs { std.sys.Fs } {
@@ -545,7 +689,11 @@ fn Editor.menu_press(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
     let .Some(m) = std.mem.take(mut e.menu) else { return }
     if picked is .Some(i) {
         let items = m.items()
-        if i < items.len() { e.choose(items[i]) }
+        if i < items.len() {
+            if m.kind == .SaveTo { m.pick = i; e.choose_save(move m) } else { e.choose(items[i]) }
+        }
+    } else if m.kind == .SaveTo {
+        e.next = .None
     } else if bar_of(m.kind) is .Some(at) && row == 0 && e.bar_at(col) is .Some(i) && i != at {
         e.open_bar(i)
     }
@@ -582,7 +730,7 @@ priv struct Box { left: u64, top: u64, wide: u64, ask: u64, shown: u64, first: u
 priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
     let head = e.head()
     let bottom = head + e.text_rows()
-    let wide = std.num.min(if m.kind is .Files | .Recents { FILES_WIDTH } else { MENU_WIDTH }, e.cols)
+    let wide = std.num.min(if m.kind is .Files | .Recents | .SaveTo { FILES_WIDTH } else { MENU_WIDTH }, e.cols)
     let most = e.cols - wide
     let room = bottom - head
     let b = Box { left: 0, top: head, wide, ask: 1, shown: std.num.min(std.num.min(count, 15), std.num.max(room, 1) - 1), first: 0 }
@@ -603,7 +751,7 @@ priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
             b.left = most
             if e.infos == .Bottom { b.top = bottom - b.shown - 1 }
         },
-        .Files | .Recents => b.left = most / 2,
+        .Files | .Recents | .SaveTo => b.left = most / 2,
         .Insert => {
             let row = head + (e.screen_row() ?? 0)
             let x = if e.wraps() { e.spot(e.cur.col).1 } else { 0 }
@@ -646,6 +794,7 @@ fn Editor.draw_menu(mut e: Editor, mut g: terminal.Grid) {
         let title: str = match m.kind {
             .Langs => e.t("Langage : ", "File type: "),
             .Files => e.t("Ouvrir ${e.short(e.folder)} : ", "Open ${e.short(e.folder)}: "),
+            .SaveTo => e.t("Enregistrer dans ${e.short(e.folder)} : ", "Save in ${e.short(e.folder)}: "),
             .Recents => e.t("Récents : ", "Recent: "),
             _ => e.t("Insérer : ", "Insert: "),
         }
