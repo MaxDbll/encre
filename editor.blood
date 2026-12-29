@@ -788,6 +788,11 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         else if c == 'h' { e.delete_to(e.word_back()) }
         return
     }
+    // On a Mac, terminals send Option+←/→ as Alt+B and Alt+F, which jump over a word in a shell.
+    if alt && !ctrl && !shift && (code == 'b' || code == 'f') {
+        if !e.resize_picture(code == 'f') { e.key(if code == 'f' { terminal.KEY_RIGHT } else { terminal.KEY_LEFT }, terminal.MOD_CTRL) }
+        return
+    }
     if alt && !ctrl && !shift && (code == terminal.KEY_LEFT || code == terminal.KEY_RIGHT) && e.resize_picture(code == terminal.KEY_RIGHT) {}
     else if code == terminal.KEY_LEFT {
         let to = if ctrl { e.word_back() } else if !shift && e.range() is .Some((a, _)) { a } else { e.back() }

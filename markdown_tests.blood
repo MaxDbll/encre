@@ -311,6 +311,19 @@ test "a picture's width is read, hidden and changed by keys" {
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_RIGHT, 2)
         assert e.doc.lines[2] == "![y|150](/q.png)"
+        // Option+←/→ as a Mac's terminal sends them.
+        let _ = rows_of(mut e, 60, 40)
+        while e.wants_picture() { let _ = e.load_picture() }
+        let _ = rows_of(mut e, 60, 40)
+        e.key('b', terminal.MOD_ALT)
+        assert e.doc.lines[2] == "![y|100](/q.png)"
+        e.key('f', terminal.MOD_ALT)
+        assert e.doc.lines[2] == "![y|150](/q.png)"
+        e = Editor.new("un deux", "n.md", 60, 40)
+        e.key('f', terminal.MOD_ALT)
+        assert e.cur.col > 1 && body(e) == "un deux"
+        e.key('b', terminal.MOD_ALT)
+        assert e.cur.col == 0
     }
 }
 
