@@ -161,7 +161,7 @@ pub fn Editor.new(text: str, path: str, cols: u64, rows: u64) -> Editor {
     Editor {
         doc, path: path.clone(), full: path.clone(), title_full: false, cur: Pos { line: 0, col: 0 }, anchor: .None, want: 0, top: 0, left: 0, skip: 0, cells: [], starts: [], hang: 0, menu: .None, next: .None, over_top: false, help: false, folder: "", pictures_from: "", home: "", recents: [], recents_file: "", remembered: "", infos: .Top, no_line: false, total: false, no_column: false, no_lang: false, ticked: false, no_numbers: false, english: false, tongue_set: false, config_file: "", out: "", era: 0, pics: [], pic: .None, on_pic: false, marks: [], cell_w: 0, cell_h: 0,
         ext: ext_of(path), states: [], spans: [], paints: [], prompt: .None, input: "", note: "", clip: "",
-        clip_out: .None, clip_wanted: false, clip_line: false, sought: "", click_at: 0, click_pos: Pos { line: 0, col: 0 }, click_cell: (0, 0), clicks: 0, disk: .None, indent, cols, rows, show_marks: false, light: false, done: false,
+        clip_out: .None, clip_wanted: false, clip_line: false, sought: "", click_at: 0, click_pos: Pos { line: 0, col: 0 }, click_cell: (0, 0), clicks: 0, disk: .None, indent, cols, rows, show_marks: true, light: false, done: false,
     }
 }
 

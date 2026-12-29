@@ -1,7 +1,12 @@
 namespace encre
 
 
-priv fn md(text: str) -> Editor { Editor.new(text, "n.md", 40, 20) }
+/// Formatted away from the cursor, where the marks show by default.
+priv fn md(text: str) -> Editor {
+    let e = Editor.new(text, "n.md", 40, 20)
+    e.show_marks = false
+    e
+}
 
 priv fn write_keys(mut e: Editor, text: str) needs { std.sys.Fs } {
     for c in text.chars() { e.key(if c == '\n' { terminal.KEY_ENTER } else { c }, 0) }
@@ -241,6 +246,7 @@ test "a picture's address" {
 test "pictures take rows, shrink to fit and keep the cursor right" {
     provide { std.sys.MemFs } {
         let e = Editor.new("a\n![x](/p.png)\nb", "n.md", 40, 20)
+        e.show_marks = false
         e.cell_w = 10
         e.cell_h = 20
         let _ = rows_of(mut e, 40, 20)
@@ -249,6 +255,7 @@ test "pictures take rows, shrink to fit and keep the cursor right" {
         let png = image.png_encode(image.Image { w: 1000, h: 100, pixels: Vec.filled<u8>(400_000, 9) }) catch { _ => return }
         std.sys.Fs.write("/q.png", png.clone()) catch { _ => return }
         e = Editor.new("a\n![x](/q.png)\nb", "n.md", 40, 20)
+        e.show_marks = false
         e.cell_w = 10
         e.cell_h = 20
         let _ = rows_of(mut e, 40, 20)
@@ -287,6 +294,7 @@ test "a picture's width is read, hidden and changed by keys" {
         let png = image.png_encode(image.Image { w: 100, h: 100, pixels: Vec.filled<u8>(40_000, 9) }) catch { _ => return }
         std.sys.Fs.write("/q.png", png) catch { _ => return }
         let e = Editor.new("a\n![x|200](/q.png)\n![y](/q.png)", "n.md", 60, 40)
+        e.show_marks = false
         e.cell_w = 10
         e.cell_h = 20
         let _ = rows_of(mut e, 60, 40)
@@ -383,6 +391,9 @@ test "the welcome leaves with the first letter, and a title is a label" {
     provide { std.sys.MemFs } {
         let e = Editor.open("") catch { _ => return }
         assert rows_of(mut e, 80, 24)[14] == "ENCRE"
+        // The marks show, unless one chooses otherwise.
+        assert e.show_marks
+        e.show_marks = false
         write_keys(mut e, "# T\n")
         let g = terminal.new_grid(80, 24)
         e.draw(mut g)

@@ -23,7 +23,7 @@ encre opens before you notice, shows your Markdown formatted while you write it,
 
 - **Instant.** 1.7 ms from launch to text on screen, against 4.0 ms for `vi` and 5.4 ms for `nano` on the same machine.
 - **Nothing to learn.** Ctrl+S, Ctrl+Z, Shift to select, a mouse that works, and a menu bar when you want one.
-- **Markdown as you mean it.** Headings, tables, to-do boxes and pictures show formatted. The line you are on shows its marks.
+- **Markdown as you mean it.** Headings, bold, code and pictures show formatted, with the marks in grey. Ctrl+E hides the marks and draws the tables and to-do boxes; only the line you are on then shows its own.
 - **Your files stay yours.** Plain text, no account, and nothing is downloaded unless you click.
 - **Code too.** Syntax colours for more than twenty languages.
 
@@ -121,7 +121,7 @@ The choices are kept in `~/.config/encre/config`, which you can also edit:
 infos = top
 show = line total column type
 numbers = on
-marks = off
+marks = on
 language = en
 ```
 
