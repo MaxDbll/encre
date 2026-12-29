@@ -409,7 +409,7 @@ test "a click ticks a box, drawn or raw, and beside it only moves the cursor" {
         f.mouse(terminal.MOUSE_PRESS, 5, 5, 0, 0)
         assert body(f) == "ici\n```\n- [ ] a\n```\n- [x] b"
         // Raw everywhere, and in code, where it is no box.
-        e.live = false
+        e.show_marks = true
         let _ = rows_of(mut e, 40, 8)
         e.mouse(terminal.MOUSE_PRESS, 10, 3, 0, 0)
         assert body(e) == "ici\n- [ ] a\n  - [ ] b"
@@ -518,5 +518,34 @@ test "the table menu opens by the right button, and only in a table" {
             let _ = rows_of(mut e, cols, rows)
             e.key(terminal.KEY_ESCAPE, 0)
         } }
+    }
+}
+
+test "the marks can stay, in grey, with the rest formatted, and the choice is kept" {
+    provide { std.sys.MemFs } {
+        let e = md("# T\n## S\nun **gras**\n```sh\nls\n```\n- [ ] a\n")
+        e.config_file = "/h/c/config"
+        e.go(Pos { line: 7, col: 0 }, false)
+        assert rows_of(mut e, 40, 12)[3] == "3  un gras"
+        e.key('e', CTRL)
+        let r = rows_of(mut e, 40, 12)
+        assert r[1] == "1  # T" && r[2] == "2  ## S" && r[3] == "3  un **gras**" && r[4] == "4  ```sh" && r[7] == "7  - [ ] a"
+        let g = terminal.new_grid(40, 12)
+        e.draw(mut g)
+        let grey = terminal.ansi(terminal.ANSI_BRIGHT_BLACK)
+        let x = e.gutter()
+        assert terminal.cell_style(g, x, 2).fg == grey && terminal.cell_style(g, x + 3, 2).fg != grey
+        // The stars are grey and plain, the word between them bold.
+        assert terminal.cell_style(g, x + 3, 3).fg == grey && terminal.cell_style(g, x + 3, 3).attr != terminal.ATTR_BOLD
+        assert terminal.cell_style(g, x + 5, 3).attr == terminal.ATTR_BOLD && terminal.cell_style(g, x + 9, 3).fg == grey
+        // Code keeps its band.
+        assert terminal.cell_style(g, 20, 5).bg == terminal.palette(235) && terminal.cell_style(g, 20, 3).bg == terminal.Color.Default
+        let f = md("")
+        f.config_file = "/h/c/config"
+        f.read_config()
+        assert f.show_marks
+        e.key('e', CTRL)
+        f.read_config()
+        assert !f.show_marks
     }
 }

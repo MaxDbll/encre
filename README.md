@@ -91,7 +91,7 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | Ctrl+Space then Enter in a table, or a right click | add, delete, move or align its rows and columns, or format it |
 | Alt+←/→ on a picture | make it smaller or larger; the width is kept in the text, as `![name\|400](photo.png)` |
 | A click under a web picture | load it |
-| Ctrl+E | formatted or raw Markdown |
+| Ctrl+E | show or hide the marks, as `#` and `**` |
 
 ### Mouse
 
@@ -99,7 +99,7 @@ Click, drag, double-click for a word, triple-click for a line, Shift+click, whee
 
 ## Settings
 
-Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, and the language of the interface (English or French). encre follows the language of your system until you choose.
+Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, the Markdown marks, and the language of the interface (English or French). encre follows the language of your system until you choose.
 
 The choices are kept in `~/.config/encre/config`, which you can also edit:
 
@@ -107,12 +107,14 @@ The choices are kept in `~/.config/encre/config`, which you can also edit:
 infos = top
 show = line total column type
 numbers = on
+marks = off
 language = en
 ```
 
 - `infos`: `top`, `bottom` or `hidden`
 - `show`: leave a word out to hide it; `total` is the number of lines
 - `numbers`: `on` or `off`, the line numbers on the left
+- `marks`: `on` keeps `#`, `**` and the others in sight, in grey; with `off`, only the line you are on shows them
 - `language`: `en` or `fr`
 
 The last 10 files, with the place of the cursor, are kept in `~/.local/state/encre/recents`. "Clear this list" in the recent files (Ctrl+R) empties it.

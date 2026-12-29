@@ -105,8 +105,8 @@ pub struct Editor {
     priv indent: str,
     pub cols: u64,
     pub rows: u64,
-    /// Whether Markdown shows formatted, except where the cursor is.
-    priv live: bool,
+    /// Whether Markdown keeps its marks, as `#` and `**`, on every line and not only the cursor's.
+    pub show_marks: bool,
     /// Whether the terminal's background is light.
     pub light: bool,
     pub done: bool,
@@ -159,7 +159,7 @@ pub fn Editor.new(text: str, path: str, cols: u64, rows: u64) -> Editor {
     Editor {
         doc, path: path.clone(), full: path.clone(), title_full: false, cur: Pos { line: 0, col: 0 }, anchor: .None, want: 0, top: 0, left: 0, skip: 0, cells: [], starts: [], hang: 0, menu: .None, next: .None, over_top: false, help: false, folder: "", home: "", recents: [], recents_file: "", remembered: "", infos: .Top, no_line: false, total: false, no_column: false, no_lang: false, ticked: false, no_numbers: false, english: false, tongue_set: false, config_file: "", out: "", era: 0, pics: [], pic: .None, on_pic: false, marks: [], cell_w: 0, cell_h: 0,
         ext: ext_of(path), states: [], spans: [], paints: [], prompt: .None, input: "", note: "", clip: "",
-        clip_out: .None, clip_wanted: false, clip_line: false, sought: "", click_at: 0, click_pos: Pos { line: 0, col: 0 }, click_cell: (0, 0), clicks: 0, disk: .None, indent, cols, rows, live: true, light: false, done: false,
+        clip_out: .None, clip_wanted: false, clip_line: false, sought: "", click_at: 0, click_pos: Pos { line: 0, col: 0 }, click_cell: (0, 0), clicks: 0, disk: .None, indent, cols, rows, show_marks: false, light: false, done: false,
     }
 }
 
@@ -751,8 +751,9 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         }
         else if c == 'e' {
             if is_markdown(e.ext) {
-                e.live = !e.live
-                e.note = if e.live { e.t("Markdown mis en forme", "Formatted Markdown") } else { e.t("Markdown brut", "Raw Markdown") }
+                e.show_marks = !e.show_marks
+                e.note = if e.show_marks { e.t("Marques Markdown visibles", "Markdown marks shown") } else { e.t("Marques Markdown cachées", "Markdown marks hidden") }
+                e.write_config()
             } else {
                 e.note = e.t("Ctrl+E ne sert que pour le Markdown", "Ctrl+E is only for Markdown")
             }
@@ -932,7 +933,7 @@ fn Editor.wraps(e: Editor) -> bool { is_markdown(e.ext) }
 
 /// Whether `line` is drawn formatted: Markdown, away from the cursor and the selection.
 priv fn Editor.formatted(e: Editor, line: u64) -> bool {
-    if !e.live || !is_markdown(e.ext) || line == e.cur.line { return false }
+    if e.show_marks || !is_markdown(e.ext) || line == e.cur.line { return false }
     match e.range() { .Some((a, b)) => line < a.line || line > b.line, .None => true }
 }
 
@@ -960,6 +961,11 @@ fn Editor.lay(mut e: Editor, line: u64, raw: bool) {
         while k < e.paints.len() && e.paints[k].end <= at { k += 1 }
         let on = k < e.paints.len() && e.paints[k].start <= at
         let style: terminal.Style = if on { e.paints[k].style } else { terminal.default_style() }
+        if on && raw && e.paints[k].swap == .Hide {
+            // A mark steps back, and the text it is for stands out.
+            style = terminal.default_style()
+            style.fg = terminal.ansi(terminal.ANSI_BRIGHT_BLACK)
+        }
         let swap: Swap = if on && !raw { e.paints[k].swap } else { .Keep }
         let end = if swap == .Keep { s.cluster_at(at).end } else { e.paints[k].end }
         let w: u64 = if swap == .Keep { width_at(s, at, x) } else if swap == .Hide { 0 } else { 1 }
@@ -1210,7 +1216,7 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
         let c = e.state_at(line)
         let before = c.in_fence()
         e.paint(mut c, line)
-        let fenced = e.live && (before || c.in_fence())
+        let fenced = before || c.in_fence()
         let band = terminal.default_style()
         if fenced { band.bg = terminal.palette(if e.light { 255 } else { 235 }) }
         let raw = !e.formatted(line)

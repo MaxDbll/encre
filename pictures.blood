@@ -131,7 +131,7 @@ priv fn site_of(src: str) -> str {
 
 /// The picture to draw under `line`. The one being typed is not asked for: see `look_for_picture`.
 fn Editor.pic_under(mut e: Editor, line: u64) -> Option<u64> {
-    if e.cell_w == 0 || e.cell_h == 0 || !e.live { return .None }
+    if e.cell_w == 0 || e.cell_h == 0 { return .None }
     let .Some(src) = picture_in(e.doc.lines[line]) else { return .None }
     let wide = match width_in(e.doc.lines[line]) { .Some((_, _, w)) => w, .None => 0 }
     let add = line != e.cur.line
@@ -191,7 +191,7 @@ fn Editor.resize_picture(mut e: Editor, up: bool) -> bool {
 
 /// Asks for the picture on the cursor's line once its address leads to a file.
 pub fn Editor.look_for_picture(mut e: Editor) needs { std.sys.Fs } {
-    if e.cell_w == 0 || !e.live || !is_markdown(e.ext) { return }
+    if e.cell_w == 0 || !is_markdown(e.ext) { return }
     let .Some(src) = picture_in(e.doc.lines[e.cur.line]) else { return }
     let wide = match width_in(e.doc.lines[e.cur.line]) { .Some((_, _, w)) => w, .None => 0 }
     if e.pic_of(src, wide, false).is_some() || is_online(src) || !is_picture(src) { return }

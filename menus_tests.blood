@@ -38,7 +38,7 @@ test "the bar shows under the mouse or with F10, and its menus run" {
         e.key(F10, 0)
         e.key('z', 0)
         e.key(terminal.KEY_LEFT, 0)
-        assert rows_of(mut e, 80, 24)[1].contains("Markdown brut")
+        assert rows_of(mut e, 80, 24)[1].contains("Montrer les marques")
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
         assert rows_of(mut e, 80, 24)[0].starts_with("/h/a.md ") && body(e) == "un"
@@ -146,7 +146,7 @@ test "the infos go up, down or away, and the choice is kept" {
         assert rows_of(mut e, 80, 10)[3].ends_with("▸")
         e.key(terminal.KEY_RIGHT, 0)
         let s = rows_of(mut e, 100, 10)
-        assert s[3].ends_with("● En haut") && s[4].ends_with("○ En bas") && s[3].contains("Infos") && s[1].contains("Markdown brut")
+        assert s[3].ends_with("● En haut") && s[4].ends_with("○ En bas") && s[3].contains("Infos") && s[1].contains("Montrer les marques")
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
         // It stays open; Escape goes back one menu, then closes.
@@ -167,7 +167,7 @@ test "the infos go up, down or away, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.read_config()
         assert e.infos == .Bottom
-        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nnumbers = on\nautre = 1\n"
+        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nnumbers = on\nmarks = off\nautre = 1\n"
         e.infos = .Hidden
         for l in rows_of(mut e, 80, 10) { assert !l.contains("  Ln 1") && !l.contains("Markdown") }
     }
