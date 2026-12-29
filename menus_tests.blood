@@ -397,3 +397,34 @@ test "the numbers of the lines hide, and clicks still land right" {
         }
     }
 }
+
+test "an emptied text without a name is a fresh start, an emptied file is not" {
+    provide { std.sys.MemFs } {
+        let e = open_at("")
+        write_keys(mut e, "ab")
+        assert !rows_of(mut e, 80, 24)[14].contains("BLED") && rows_of(mut e, 80, 24)[0].contains("Sans nom •")
+        e.key(terminal.KEY_BACKSPACE, 0)
+        e.key(terminal.KEY_BACKSPACE, 0)
+        let r = rows_of(mut e, 80, 24)
+        assert r[14].ends_with("BLED") && !r[0].contains("•")
+        // What was taken away can still come back.
+        e.key('z', CTRL)
+        assert !body(e).is_empty()
+        e.key('y', CTRL)
+        // Two empty lines are a text.
+        write_keys(mut e, "\n")
+        assert !rows_of(mut e, 80, 24)[14].contains("BLED")
+        e.key('q', CTRL)
+        assert e.prompt is .Leave && !e.done
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.key(terminal.KEY_BACKSPACE, 0)
+        e.key('q', CTRL)
+        assert e.done
+        put("/h/a.md", "x")
+        let f = open_at("/h/a.md")
+        f.key(terminal.KEY_DELETE, 0)
+        assert body(f) == "" && !rows_of(mut f, 80, 24)[14].contains("BLED")
+        f.key('q', CTRL)
+        assert f.prompt is .Leave && !f.done
+    }
+}

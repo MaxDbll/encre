@@ -1055,9 +1055,15 @@ fn Editor.foot(e: Editor) -> u64 { if e.rows > 1 && (e.infos == .Bottom && !(e.n
 
 fn Editor.text_rows(e: Editor) -> u64 { std.num.max(e.rows, e.head() + e.foot() + 1) - e.head() - e.foot() }
 
+/// Whether there is nothing here: no name and no text, even if some was typed and taken away.
+fn Editor.is_blank(e: Editor) -> bool { e.path.is_empty() && e.doc.lines.len() == 1 && e.doc.lines[0].is_empty() }
+
+/// Whether leaving would lose something.
+fn Editor.is_unsaved(e: Editor) -> bool { e.doc.is_dirty() && !e.is_blank() }
+
 /// The file's name or its full path, cut on the left when the window is too narrow.
 priv fn Editor.title(e: Editor) -> str {
-    let mark = if e.doc.is_dirty() { " •" } else { "" }
+    let mark = if e.is_unsaved() { " •" } else { "" }
     if e.path.is_empty() { return e.t("Sans nom$mark", "Untitled$mark") }
     let n = e.full.len()
     let from: u64 = 0
@@ -1405,7 +1411,7 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
         let start = e.title_at(title)
         let _ = terminal.put_str_range(mut g, start, 0, e.cols, title, 0, title.len(), bold)
         // The dot of unsaved changes.
-        if e.doc.is_dirty() && start < e.cols {
+        if e.is_unsaved() && start < e.cols {
             bold.fg = terminal.ansi(terminal.ANSI_RED)
             let _ = terminal.put_str(mut g, start + x_of(title, title.len()) - 1, 0, "•", bold)
         }
@@ -1431,7 +1437,7 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
         let x = x_of(e.doc.lines[e.cur.line], e.cur.col)
         terminal.set_cursor(mut g, std.num.min(gut + x - e.left, e.cols - 1), head + e.cur.line - top, true)
     }
-    if e.path.is_empty() && !e.doc.is_dirty() && e.doc.lines.len() == 1 && e.doc.lines[0].is_empty() && e.menu is .None { e.draw_welcome(mut g) }
+    if e.is_blank() && e.menu is .None { e.draw_welcome(mut g) }
     e.draw_top(mut g)
     e.draw_menu(mut g)
     if e.help { e.draw_help(mut g) }

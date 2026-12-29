@@ -336,7 +336,7 @@ pub fn Editor.find_place(mut e: Editor) needs { std.sys.Fs } {
 /// Goes to `next`, after asking what to do of unsaved changes.
 fn Editor.leave(mut e: Editor, move next: Next) needs { std.sys.Fs } {
     e.next = .Some(next)
-    if e.doc.is_dirty() { e.ask(.Leave) } else { e.go_next() }
+    if e.is_unsaved() { e.ask(.Leave) } else { e.go_next() }
 }
 
 /// Does what was waiting.
