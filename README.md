@@ -92,18 +92,20 @@ Click, drag, double-click for a word, triple-click for a line, Shift+click, whee
 
 ## Settings
 
-Everything is in the **View** menu: where the line, column and file type show, which of them show, and the language of the interface (English or French). bled follows the language of your system until you choose.
+Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, and the language of the interface (English or French). bled follows the language of your system until you choose.
 
 The choices are kept in `~/.config/bled/config`, which you can also edit:
 
 ```
 infos = top
 show = line total column type
+numbers = on
 language = en
 ```
 
 - `infos`: `top`, `bottom` or `hidden`
 - `show`: leave a word out to hide it; `total` is the number of lines
+- `numbers`: `on` or `off`, the line numbers on the left
 - `language`: `en` or `fr`
 
 The last 10 files, with the place of the cursor, are kept in `~/.local/state/bled/recents`. "Clear this list" in the recent files (Ctrl+R) empties it.

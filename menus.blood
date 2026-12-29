@@ -60,6 +60,10 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
     match it.act {
         .Key { code, mods } => e.key(code, mods),
         .FullPath => e.title_full = !e.title_full,
+        .LineNumbers => {
+            e.no_numbers = !e.no_numbers
+            e.write_config()
+        },
         .Place { to } => {
             e.infos = to
             e.write_config()
@@ -244,6 +248,7 @@ priv fn Editor.write_recents(e: Editor) needs { std.sys.Fs } {
 
 const INFOS_KEY: str = "infos ="
 const SHOWN_KEY: str = "show ="
+const NUMBERS_KEY: str = "numbers ="
 const TONGUE_KEY: str = "language ="
 
 /// Reads what was chosen in the menus. It runs before the first frame, so it stays one small file.
@@ -258,6 +263,7 @@ pub fn Editor.read_config(mut e: Editor) needs { std.sys.Fs } {
             e.no_column = !v.contains("column")
             e.no_lang = !v.contains("type")
         }
+        if l.starts_with(NUMBERS_KEY) { e.no_numbers = l[NUMBERS_KEY.len()..l.len()].trim() == "off" }
         if l.starts_with(TONGUE_KEY) {
             e.english = l[TONGUE_KEY.len()..l.len()].trim() != "fr"
             e.tongue_set = true
@@ -279,8 +285,9 @@ fn Editor.write_config(mut e: Editor) needs { std.sys.Fs } {
     if !e.no_column { text.push(" column") }
     if !e.no_lang { text.push(" type") }
     text.push("\n")
+    text.push("$NUMBERS_KEY ${if e.no_numbers { "off" } else { "on" }}\n")
     if e.tongue_set { text.push("$TONGUE_KEY ${if e.english { "en" } else { "fr" }}\n") }
-    for l in old.split("\n") { if !l.starts_with(INFOS_KEY) && !l.starts_with(SHOWN_KEY) && !l.starts_with(TONGUE_KEY) && !l.is_empty() { text.push("$l\n") } }
+    for l in old.split("\n") { if !l.starts_with(INFOS_KEY) && !l.starts_with(SHOWN_KEY) && !l.starts_with(NUMBERS_KEY) && !l.starts_with(TONGUE_KEY) && !l.is_empty() { text.push("$l\n") } }
     try {
         std.sys.Fs.make_dir_all(std.path.parent(e.config_file) catch { _ => return })?
         write_file(e.config_file, text, 0o644)?
@@ -374,6 +381,7 @@ priv fn Editor.become(mut e: Editor, move n: Editor) {
     n.total = e.total
     n.no_column = e.no_column
     n.no_lang = e.no_lang
+    n.no_numbers = e.no_numbers
     n.english = e.english
     n.tongue_set = e.tongue_set
     n.config_file = e.config_file.clone()
@@ -448,6 +456,7 @@ fn Editor.open_bar(mut e: Editor, at: u64) {
         l.push(Item { name: if e.title_full { e.t("Nom du fichier seul", "File name only") } else { e.t("Chemin complet", "Full path") }, hint: "", words: "", act: .FullPath })
         l.push(Item { name: e.t("Infos", "Info"), hint: "▸", words: "", act: .Infos })
         l.push(Item { name: e.t("Langue de l'interface", "Interface language"), hint: "▸", words: "", act: .Tongues })
+        l.push(Item { name: if e.no_numbers { e.t("Montrer les numéros de ligne", "Show line numbers") } else { e.t("Masquer les numéros de ligne", "Hide line numbers") }, hint: "", words: "", act: .LineNumbers })
         l.push(key_item(e.t("Langage…", "File type…"), e.t("^Maj L", "^Shift L"), 'l', s))
         l.push(key_item(e.t("Raccourcis", "Shortcuts"), "F1", terminal.KEY_F1, 0))
         l

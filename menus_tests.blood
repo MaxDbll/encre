@@ -168,7 +168,7 @@ test "the infos go up, down or away, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.read_config()
         assert e.infos == .Bottom
-        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nautre = 1\n"
+        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nnumbers = on\nautre = 1\n"
         e.infos = .Hidden
         for l in rows_of(mut e, 80, 10) { assert !l.contains("  Ln 1") && !l.contains("Markdown") }
     }
@@ -362,5 +362,38 @@ test "the version is the one of the package" {
     provide { std.sys.Host } {
         let text = std.sys.Fs.read_text("package.blood")?
         assert text.contains("version: \"$VERSION\"")
+    }
+}
+
+test "the numbers of the lines hide, and clicks still land right" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un\n- deux trois\n")
+        let e = open_at("/h/a.md")
+        e.config_file = "/h/c/config"
+        assert rows_of(mut e, 80, 14)[1].starts_with("1")
+        e.key(F10, 0)
+        e.key(terminal.KEY_LEFT, 0)
+        for _k in 0..4u64 { e.key(terminal.KEY_DOWN, 0) }
+        assert rows_of(mut e, 80, 14)[5].ends_with("Masquer les numéros de ligne")
+        e.key(terminal.KEY_ENTER, 0)
+        let r = rows_of(mut e, 80, 14)
+        assert r[1] == "un" && r[2] == "• deux trois" && r[3] == ""
+        e.mouse(terminal.MOUSE_PRESS, 8, 2, 0, 0)
+        assert e.cur == Pos { line: 1, col: 7 }
+        let f = open_at("/h/a.md")
+        f.config_file = "/h/c/config"
+        f.read_config()
+        assert f.no_numbers
+        // Any size, long lines and code too.
+        for name in ["/h/l.md", "/h/l.rs"] {
+            put(name, "日本 un mot et encore un autre bien long\n\n\tcourt")
+            let g = open_at(name)
+            g.no_numbers = true
+            for cols in 1..=12u64 { for rows in 1..=5u64 {
+                let _ = rows_of(mut g, cols, rows)
+                g.key(terminal.KEY_DOWN, 0)
+                g.mouse(terminal.MOUSE_PRESS, cols - 1, rows - 1, 0, 0)
+            } }
+        }
     }
 }
