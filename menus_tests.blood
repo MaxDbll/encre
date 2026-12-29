@@ -159,6 +159,58 @@ test "saving under another name keeps the first file, and never replaces one at 
     }
 }
 
+test "a paste goes into the open list, not into the text" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        put("/h/d/b.md", "deux")
+        put("/h/d/c.png", "x")
+        let e = open_at("/h/a.md")
+        // From the terminal, then with Ctrl+V.
+        e.key(' ', CTRL)
+        e.paste_any("table\n")
+        assert e.menu is .Some(m) && m.typed == "table" && m.items()[0].act is .Table
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.key('l', CTRL | SHIFT)
+        e.key('v', CTRL)
+        assert e.clip_wanted && e.menu is .Some(m) && m.kind == .Langs
+        e.paste_clip(.Some("pyth"))
+        assert e.menu is .Some(m) && m.items()[0].name == "Python"
+        e.key(terminal.KEY_ESCAPE, 0)
+        // A line copied here is no exception.
+        e.key('c', CTRL)
+        e.key('o', CTRL)
+        e.paste_clip(.None)
+        assert e.menu is .Some(m) && m.typed == "un"
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert body(e) == "un"
+        // A whole path, to a folder or to a file.
+        e.key('o', CTRL)
+        e.paste_any("~/d/")
+        assert e.folder == "/h/d" && e.menu is .Some(m) && m.typed == ""
+        e.paste_any("/h/a.md")
+        assert e.folder == "/h" && e.menu is .Some(m) && m.typed == "a.md" && m.items().len() == 1
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.key('o', CTRL)
+        e.paste_any("/h/d/b.md")
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.path == "/h/d/b.md" && body(e) == "deux"
+        e.key(' ', CTRL)
+        write_keys(mut e, "image\n")
+        e.paste_any("/h/d/c.png")
+        e.key(terminal.KEY_ENTER, 0)
+        assert body(e) == "deux\n\n![c](c.png)"
+        // Nothing there: it says so, and the text stays.
+        e.key('o', CTRL)
+        e.paste_any("/perdu/x.md")
+        assert e.menu is .Some(m) && m.items().is_empty()
+        e.key(terminal.KEY_ESCAPE, 0)
+        // A menu of the bar has nothing to narrow: it closes, as with Ctrl+V.
+        e.key(F10, 0)
+        e.paste_any("!")
+        assert e.menu is .None && body(e).ends_with("(c.png)!")
+    }
+}
+
 test "recent files are kept, listed and forgotten" {
     provide { std.sys.MemFs } {
         for i in 0..12u64 {

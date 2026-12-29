@@ -172,6 +172,8 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
         if m.typed.is_empty() { return true }
         m.typed = shorter(m.typed)
         m.pick = 0
+    } else if code == 'v' && mods & terminal.MOD_CTRL != 0 {
+        e.clip_wanted = true
     } else if is_text(code) && mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0 {
         m.typed.push_scalar(code)
         m.pick = 0
@@ -182,6 +184,28 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
         }
     } else {
         return false
+    }
+    e.menu = .Some(m)
+    true
+}
+
+/// Pastes into the open list, as if typed there. False when there is none; a menu of the bar, which
+/// has nothing to narrow, then closes.
+fn Editor.paste_in_list(mut e: Editor, text: str) -> bool needs { std.sys.Fs } {
+    let .Some(m) = std.mem.take(mut e.menu) else { return false }
+    if bar_of(m.kind).is_some() { return false }
+    m.typed.push(text.trim().replace("\n", " "))
+    m.pick = 0
+    if m.kind is .Files | .Pictures && m.typed.contains("/") {
+        // A whole path leads to its folder, then narrows it to the file.
+        let path = e.from_folder(m.typed)
+        let pictures = m.kind == .Pictures
+        if is_folder(path) && e.list_files(path, pictures) { return true }
+        let folder = std.path.parent(path) catch { _ => "/" }
+        if is_folder(folder) && e.list_files(folder, pictures) {
+            m.typed = std.path.file_name(path) catch { _ => "" }
+            m.list = if std.mem.take(mut e.menu) is .Some(there) { there.list.clone() } else { [] }
+        }
     }
     e.menu = .Some(m)
     true

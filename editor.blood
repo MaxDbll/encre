@@ -242,16 +242,9 @@ pub fn Editor.insert(mut e: Editor, text: str, typing: bool) {
 }
 
 /// Text pasted from the terminal, whose line endings may be `\r`.
-pub fn Editor.paste(mut e: Editor, text: str) {
+pub fn Editor.paste(mut e: Editor, text: str) needs { std.sys.Fs } {
     let t = text.replace("\r\n", "\n").replace("\r", "\n")
-    if e.menu is .Some(m) && m.kind is .SaveTo {
-        if std.mem.take(mut e.menu) is .Some(m) {
-            m.typed.push(t.trim().replace("\n", " "))
-            m.pick = 0
-            e.menu = .Some(m)
-        }
-        return
-    }
+    if e.paste_in_list(t) { return }
     if e.prompt is .None { e.insert(t, false) } else { e.input.push(t.replace("\n", " ")) }
 }
 
@@ -483,7 +476,7 @@ pub fn Editor.paste_clip(mut e: Editor, system: Option<str>) needs { std.sys.Fs 
     e.clip_wanted = false
     let own = e.clip.clone()
     let text = system ?? own.clone()
-    if e.clip_line && text == own && e.prompt is .None && e.range() is .None {
+    if e.clip_line && text == own && e.prompt is .None && e.menu is .None && e.range() is .None {
         // A whole line goes above the current one, and the cursor stays in its text.
         let cur = e.cur
         let at = Pos { line: cur.line, col: 0 }
