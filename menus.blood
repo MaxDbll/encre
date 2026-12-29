@@ -693,6 +693,10 @@ fn Editor.draw_help(e: Editor, mut g: terminal.Grid) {
         for k in 0..wide { let _ = terminal.put_str(mut g, left + k, top + r, " ", base) }
         if r == 0 {
             let _ = terminal.put_str_range(mut g, left, top, wide, e.t(" RACCOURCIS ", " SHORTCUTS "), 0, 12, label())
+            let name = "bled $VERSION"
+            let faint = base
+            faint.fg = terminal.palette(if e.light { 243 } else { 246 })
+            if wide > name.len() + 14 { let _ = terminal.put_str(mut g, left + wide - name.len() - 1, top, name, faint) }
         } else if r > 1 {
             let (keys, what) = lines[r - 2]
             let _ = terminal.put_str_range(mut g, left + 2, top + r, std.num.max(wide, 2) - 2, keys, 0, keys.len(), key)

@@ -44,7 +44,7 @@ Move the mouse to the top row, or press F10. The bar goes away by itself.
 
 ## Shortcuts
 
-F1 shows the main ones inside bled.
+F1 shows the main ones inside bled, with its version. `bled --version` prints it too.
 
 ### Files
 
@@ -117,6 +117,8 @@ blood check
 blood test
 bench/startup.py FILE WORD 30 ./bled vi nano   # time to open; WORD is on the first screen of FILE
 ```
+
+To release a version, change its number in `package.blood` and in `VERSION` (`editor.blood`), a test checks that they match, then tag the commit: `git tag -a v0.1.0 -m "bled 0.1.0"`.
 
 | File | Content |
 |---|---|

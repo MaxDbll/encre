@@ -46,7 +46,7 @@ test "the bar shows under the mouse or with F10, and its menus run" {
         e.key(terminal.KEY_ESCAPE, 0)
         assert e.menu is .None
         e.key(terminal.KEY_F1, 0)
-        assert rows_of(mut e, 80, 24)[2].contains("RACCOURCIS")
+        assert rows_of(mut e, 80, 24)[2].contains("RACCOURCIS") && rows_of(mut e, 80, 24)[2].ends_with("bled $VERSION")
         e.key('x', 0)
         assert !e.help && body(e) == "un"
     }
@@ -355,5 +355,12 @@ test "a file opens again where the cursor was, and Ctrl+Tab swaps the last two" 
         put("/h/state/recents", "/h/b.md\n")
         g.key(terminal.KEY_TAB, CTRL)
         assert g.path == "/h/b.md" && !g.note.is_empty()
+    }
+}
+
+test "the version is the one of the package" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("package.blood")?
+        assert text.contains("version: \"$VERSION\"")
     }
 }

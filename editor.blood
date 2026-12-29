@@ -3,6 +3,9 @@ namespace bled
 
 pub enum Prompt { None, Find, Goto, SaveAs, Leave }
 
+/// The same as in `package.blood`, which a program cannot read once built. A test compares them.
+pub const VERSION: str = "0.1.0"
+
 /// Where the language and the cursor's place show.
 @derive(Copy, Eq)
 pub enum Infos { Top, Bottom, Hidden }
