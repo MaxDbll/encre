@@ -127,3 +127,7 @@ bench/startup.py FILE WORD 30 ./bled vi nano   # time to open; WORD is on the fi
 | `pictures.blood` | pictures under the text |
 | `colours.blood` | syntax colours, Markdown included |
 | `main.blood` | the terminal loop |
+
+## License
+
+[MIT](LICENSE)
