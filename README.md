@@ -25,6 +25,8 @@ An IDE. There is no code completion, no plugins and no tabs. One window holds on
 You need Blood 0.0.26. encre has only been tried on Linux.
 
 ```sh
+git clone https://github.com/MaxDbll/encre
+cd encre
 blood build -o ./encre
 ./encre notes.md          # in the terminal you are in
 ./encre-window notes.md   # in its own window, without a title bar (needs Kitty)
