@@ -55,7 +55,7 @@ Pictures need Kitty or Ghostty. On Wayland, copy and paste use `wl-clipboard`; m
 
 ## Menus
 
-Move the mouse to the top row, or press F10. The bar goes away by itself.
+Move the mouse to the top row, or press F2 (F10 works too, where the terminal does not keep it). The bar goes away by itself.
 
 ![The File menu](docs/menus.png)
 

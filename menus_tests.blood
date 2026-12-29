@@ -16,6 +16,18 @@ priv fn open_at(path: str) -> Editor needs { std.sys.Fs } {
     e
 }
 
+test "F2 opens and closes the bar, as F10" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("a", "n.md", 80, 24)
+        for k in [terminal.KEY_F1 + 1, F10] {
+            e.key(k, 0)
+            assert e.menu is .Some(m) && m.kind is .Bar { .. }
+            e.key(k, 0)
+            assert e.menu is .None && body(e) == "a"
+        }
+    }
+}
+
 test "the bar shows under the mouse or with F10, and its menus run" {
     provide { std.sys.MemFs } {
         put("/h/a.md", "un")

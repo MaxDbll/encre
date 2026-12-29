@@ -864,7 +864,7 @@ fn Editor.draw_menu(mut e: Editor, mut g: terminal.Grid) {
 /// The page of shortcuts, over the text until a key or a click.
 fn Editor.draw_help(e: Editor, mut g: terminal.Grid) {
     let lines = [
-        ("F10", e.t("menus (ou souris en haut)", "menus (or mouse at the top)")), ("^N  ^O  ^R", e.t("nouveau, ouvrir, récents", "new, open, recent")), ("^Tab", e.t("fichier précédent", "previous file")), (e.t("^S  ^Maj S", "^S  ^Shift S"), e.t("enregistrer, sous un autre nom", "save, under another name")),
+        ("F2  F10", e.t("menus (ou souris en haut)", "menus (or mouse at the top)")), ("^N  ^O  ^R", e.t("nouveau, ouvrir, récents", "new, open, recent")), ("^Tab", e.t("fichier précédent", "previous file")), (e.t("^S  ^Maj S", "^S  ^Shift S"), e.t("enregistrer, sous un autre nom", "save, under another name")),
         ("^Z  ^Y", e.t("annuler, rétablir", "undo, redo")), ("^X  ^C  ^V", e.t("couper, copier, coller", "cut, copy, paste")), ("^F  F3  ^G", e.t("chercher, suivant, aller à la ligne", "find, next, go to line")),
         ("^← ^→", e.t("sauter un mot (Maj pour sélectionner)", "jump a word (Shift to select)")), ("^L  ^D  ^A", e.t("prendre la ligne, le mot, tout", "take the line, the word, all")),
         ("Alt ↑ ↓", e.t("déplacer la ligne (Maj la copie)", "move the line (Shift copies it)")), (e.t("^Maj K  ^/", "^Shift K ^/"), e.t("supprimer, commenter la ligne", "delete, comment the line")), (e.t("^Maj L", "^Shift L"), e.t("changer de langage", "change the file type")),

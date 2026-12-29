@@ -692,8 +692,9 @@ fn is_text(code: u32) -> bool { code >= 32 && code != 127 && !(code >= 0xE000 &&
 pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     let f3 = code == terminal.KEY_F1 + 2
     let f1 = code == terminal.KEY_F1
-    let f10 = code == terminal.KEY_F1 + 9
-    if code >= terminal.KEY_F1 && code <= 0xF8FF && !f1 && !f3 && !f10 { return }
+    // GNOME's terminals keep F10 for their own menu.
+    let bar = code == terminal.KEY_F1 + 1 || code == terminal.KEY_F1 + 9
+    if code >= terminal.KEY_F1 && code <= 0xF8FF && !f1 && !f3 && !bar { return }
     e.note = ""
     // Whoever types is done with the mouse.
     e.over_top = false
@@ -705,7 +706,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         e.prompt_key(code, ctrl)
         return
     }
-    if f10 {
+    if bar {
         e.next = .None
         if e.menu.is_some() { e.menu = .None } else if e.head() > 0 { e.open_bar(0) }
         return
@@ -1385,7 +1386,7 @@ priv fn Editor.draw_welcome(e: Editor, mut g: terminal.Grid) {
     let row = (e.rows - 17) / 2
     for i in 0..DROP.len() { let _ = terminal.put_str(mut g, (e.cols - 16) / 2, row + i, DROP[i], red) }
     let _ = terminal.put_str(mut g, (e.cols - 7) / 2, row + 11, " ENCRE ", label())
-    let lines = [e.t("écris, c'est du Markdown", "write, it's Markdown"), e.t("^O ouvrir   ^R récents   ^Espace insérer", "^O open   ^R recent   ^Space insert"), e.t("F10 menus   F1 raccourcis", "F10 menus   F1 shortcuts")]
+    let lines = [e.t("écris, c'est du Markdown", "write, it's Markdown"), e.t("^O ouvrir   ^R récents   ^Espace insérer", "^O open   ^R recent   ^Space insert"), e.t("F2 menus   F1 raccourcis", "F2 menus   F1 shortcuts")]
     for i in 0..lines.len() {
         let w = x_of(lines[i], lines[i].len())
         let _ = terminal.put_str(mut g, (e.cols - w) / 2, row + 13 + i, lines[i], faint)
