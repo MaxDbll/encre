@@ -1,0 +1,460 @@
+/// Help to write Markdown: lists that go on, marks around text, and what the insert menu makes.
+namespace bled
+
+/// What starts a line: blanks and quotes up to `from`, then a list mark, then the text.
+@derive(Copy)
+pub struct Lead {
+    pub from: u64,
+    /// End of the list mark, `from` when there is none.
+    pub mark: u64,
+    /// The item's number, when it has one.
+    pub number: Option<u64>,
+    /// Where its `[ ]` box is, when it has one.
+    pub todo: Option<u64>,
+    pub text: u64,
+}
+
+pub fn lead_of(line: str) -> Lead {
+    let s: [u8] = line
+    let n = s.len()
+    let i = blank_len(line)
+    while i < n && (s[i] == '>' || s[i] == ' ') { i += 1 }
+    let none = Lead { from: i, mark: i, number: .None, todo: .None, text: i }
+    let mark = i
+    let number: Option<u64> = .None
+    if i < n && (s[i] == '-' || s[i] == '*' || s[i] == '+') {
+        mark += 1
+    } else {
+        while mark < n && s[mark] >= '0' && s[mark] <= '9' { mark += 1 }
+        if mark == i || mark - i > 9 || mark >= n || (s[mark] != '.' && s[mark] != ')') { return none }
+        number = .Some(std.num.parse_u64(line[i..mark]) ?? 0)
+        mark += 1
+    }
+    if mark >= n || s[mark] != ' ' { return none }
+    let text = mark + 1
+    let todo: Option<u64> = .None
+    if text + 3 <= n && s[text] == '[' && s[text + 2] == ']' && (s[text + 1] == ' ' || s[text + 1] == 'x' || s[text + 1] == 'X') {
+        todo = .Some(text)
+        text += 3
+        if text < n && s[text] == ' ' { text += 1 }
+    }
+    Lead { from: i, mark, number, todo, text }
+}
+
+/// What the next line of the same list or quote starts with.
+priv fn next_lead(line: str, l: Lead) -> str {
+    let out: str = line[0..l.from].clone()
+    if l.mark > l.from {
+        match l.number {
+            .Some(k) => out.push("${k + 1}${line[l.mark - 1..l.mark]}"),
+            .None => out.push(line[l.from..l.mark]),
+        }
+        out.push(" ")
+        if l.todo.is_some() { out.push("[ ] ") }
+    }
+    out
+}
+
+/// Whether the cursor is in Markdown text, not in the code of a fence.
+fn Editor.in_prose(mut e: Editor) -> bool {
+    if !is_markdown(e.ext) { return false }
+    let line = e.cur.line
+    !e.state_at(line).in_fence()
+}
+
+/// Enter in a list or a quote: goes on with it, or ends it on an empty item. False elsewhere.
+fn Editor.enter_list(mut e: Editor) -> bool {
+    if e.range().is_some() || !e.in_prose() { return false }
+    let at = e.cur
+    let s: str = e.doc.lines[at.line].clone()
+    let l = lead_of(s)
+    if at.col < l.text || s[0..l.text].trim().is_empty() { return false }
+    if s[l.text..s.len()].trim().is_empty() {
+        e.change(Pos { line: at.line, col: 0 }, Pos { line: at.line, col: s.len() }, "", false)
+    } else {
+        let next: str = "\n"
+        next.push(next_lead(s, l))
+        e.insert(next, false)
+    }
+    true
+}
+
+/// Ticks or unticks the box of `line`. False when it has none.
+fn Editor.tick(mut e: Editor, line: u64) -> bool {
+    let l = lead_of(e.doc.lines[line])
+    let .Some(at) = l.todo else { return false }
+    let mark = if e.doc.lines[line].byte(at + 1) == ' ' { "x" } else { " " }
+    let cur = e.cur
+    let anchor = e.anchor
+    e.change(Pos { line, col: at + 1 }, Pos { line, col: at + 2 }, mark, false)
+    e.carried(cur, anchor, 0, true)
+    true
+}
+
+/// Puts `left` and `right` around the selection, or takes them away when they are there.
+/// Without a selection, leaves the cursor between them.
+fn Editor.surround(mut e: Editor, left: str, right: str) {
+    let (a, b) = e.range() ?? (e.cur, e.cur)
+    let text = e.doc.text_range(a, b)
+    let n = text.len()
+    let l = left.len()
+    let r = right.len()
+    if n >= l + r && n > 0 && text.starts_with(left) && text.ends_with(right) {
+        e.change(a, b, text[l..n - r].clone(), false)
+        e.anchor = .Some(a)
+        return
+    }
+    let line: str = e.doc.lines[b.line].clone()
+    let size = line.len()
+    if a.line == b.line && a.col >= l && line[0..a.col].ends_with(left) && line[b.col..size].starts_with(right) {
+        let from = Pos { line: a.line, col: a.col - l }
+        e.change(from, Pos { line: b.line, col: b.col + r }, text, false)
+        if n > 0 { e.anchor = .Some(from) }
+        return
+    }
+    e.change(a, b, "$left$text$right", false)
+    let shift = if a.line == b.line { l } else { 0 }
+    e.cur = Pos { line: b.line, col: b.col + shift }
+    e.anchor = if n > 0 { .Some(Pos { line: a.line, col: a.col + l }) } else { .None }
+}
+
+/// Starts the touched lines with `mark`, in place of the list mark or heading they had.
+fn Editor.start_lines(mut e: Editor, mark: str, numbered: bool) {
+    let (first, last) = e.touched()
+    let out: str = ""
+    let k: u64 = 0
+    for i in first..=last {
+        if i > first { out.push("\n") }
+        let s: view str = e.doc.lines[i]
+        let n = s.len()
+        if first != last && s.trim().is_empty() { continue }
+        let l = lead_of(s)
+        let text = l.text
+        if text == l.from {
+            let level = run_len(s, text, '#')
+            if level > 0 && level <= 6 && text + level < n && s.byte(text + level) == ' ' { text += level + 1 }
+        }
+        out.push(s[0..l.from])
+        k += 1
+        if numbered { out.push("$k. ") } else { out.push(mark) }
+        out.push(s[text..n])
+    }
+    e.rewrite(first, last, out)
+}
+
+/// Quotes the touched lines.
+priv fn Editor.quote_lines(mut e: Editor) {
+    let (first, last) = e.touched()
+    let out: str = ""
+    for i in first..=last {
+        if i > first { out.push("\n") }
+        out.push(if e.doc.lines[i].is_empty() && first != last { ">" } else { "> " })
+        out.push(e.doc.lines[i])
+    }
+    e.rewrite(first, last, out)
+}
+
+/// Inserts a block on lines of its own, with blank lines around it, then selects `len` bytes at
+/// `at`, a place inside the block.
+fn Editor.insert_block(mut e: Editor, block: str, at: Pos, len: u64) {
+    let line = e.cur.line
+    let end = Pos { line, col: e.doc.lines[line].len() }
+    let empty = e.doc.lines[line].trim().is_empty()
+    let text: str = ""
+    let from = end
+    let start = line
+    if empty {
+        from = Pos { line, col: 0 }
+        if line > 0 && !e.doc.lines[line - 1].trim().is_empty() { text.push("\n"); start += 1 }
+    } else {
+        text.push("\n\n")
+        start += 2
+    }
+    text.push(block)
+    if line + 1 < e.doc.lines.len() && !e.doc.lines[line + 1].trim().is_empty() { text.push("\n") }
+    e.change(from, end, text, false)
+    e.go(Pos { line: start + at.line, col: at.col }, false)
+    if len > 0 {
+        e.anchor = .Some(e.cur)
+        e.cur = Pos { line: e.cur.line, col: e.cur.col + len }
+    }
+}
+
+priv fn Editor.fence(mut e: Editor) {
+    if e.range() is .None {
+        e.insert_block("```\n\n```", Pos { line: 1, col: 0 }, 0)
+        return
+    }
+    let (first, last) = e.touched()
+    let body = e.doc.text_range(Pos { line: first, col: 0 }, Pos { line: last, col: e.doc.lines[last].len() })
+    e.rewrite(first, last, "```\n$body\n```")
+    // Ready to type the language.
+    e.go(Pos { line: first, col: 3 }, false)
+}
+
+// --- Tables ---
+
+/// The bytes of each cell of a table row, blanks included; nothing when it is not one.
+priv fn cells_of(line: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let s: [u8] = line
+    let n = s.len()
+    let at = blank_len(line)
+    if at >= n || s[at] != '|' { return out }
+    let from = at + 1
+    let i = from
+    while i < n {
+        if s[i] == '\\' { i += 2; continue }
+        if s[i] == '|' { out.push((from, i)); from = i + 1 }
+        i += 1
+    }
+    // A last cell may lack its wall.
+    if from < n && !line[from..n].trim().is_empty() { out.push((from, n)) }
+    out
+}
+
+/// Tab in a table: lines its columns up and selects the next cell, or the one before. After the
+/// last cell, starts a new row. False outside a table.
+fn Editor.next_cell(mut e: Editor, back: bool) -> bool {
+    let here = e.cur
+    if !e.in_prose() || cells_of(e.doc.lines[here.line]).is_empty() { return false }
+    let first = here.line
+    while first > 0 && !cells_of(e.doc.lines[first - 1]).is_empty() { first -= 1 }
+    let last = here.line
+    while last + 1 < e.doc.lines.len() && !cells_of(e.doc.lines[last + 1]).is_empty() { last += 1 }
+
+    let rows: Vec<Vec<str>> = []
+    let rules: Vec<bool> = []
+    let wide: Vec<u64> = []
+    for i in first..=last {
+        let s: view str = e.doc.lines[i]
+        let rule = is_table_rule(s)
+        let row: Vec<str> = []
+        for (a, b) in cells_of(s) {
+            let text = s[a..b].trim().clone()
+            let k = row.len()
+            if wide.len() <= k { wide.push(3) }
+            if !rule { wide[k] = std.num.max(wide[k], x_of(text, text.len())) }
+            row.push(text)
+        }
+        rows.push(row)
+        rules.push(rule)
+    }
+    let cols = wide.len()
+
+    // Where to go.
+    let r = here.line - first
+    let c: u64 = 0
+    let k: u64 = 0
+    for (a, _) in cells_of(e.doc.lines[here.line]) {
+        if a <= here.col { c = k }
+        k += 1
+    }
+    if back {
+        if c > 0 { c -= 1 } else {
+            let up = r
+            while up > 0 && (up == r || rules[up]) { up -= 1 }
+            if up < r && !rules[up] { r = up; c = cols - 1 }
+        }
+    } else if c + 1 < cols {
+        c += 1
+    } else {
+        c = 0
+        r += 1
+        while r < rows.len() && rules[r] { r += 1 }
+        if r >= rows.len() { rows.push([]); rules.push(false); r = rows.len() - 1 }
+    }
+
+    let margin: str = e.doc.lines[first][0..blank_len(e.doc.lines[first])].clone()
+    let out: str = ""
+    let at: u64 = 0
+    let len: u64 = 0
+    for i in 0..rows.len() {
+        if i > 0 { out.push("\n") }
+        let start = out.len()
+        out.push(margin)
+        out.push("|")
+        for k in 0..cols {
+            let text: str = if k < rows[i].len() { rows[i][k].clone() } else { "" }
+            if rules[i] {
+                out.push(if text.starts_with(":") { ":" } else { "-" })
+                for _d in 0..wide[k] { out.push("-") }
+                out.push(if text.ends_with(":") && text.len() > 1 { ":" } else { "-" })
+            } else {
+                out.push(" ")
+                if i == r && k == c { at = out.len() - start; len = text.len() }
+                out.push(text)
+                for _d in x_of(text, text.len())..wide[k] + 1 { out.push(" ") }
+            }
+            out.push("|")
+        }
+    }
+    let from = Pos { line: first, col: 0 }
+    let to = Pos { line: last, col: e.doc.lines[last].len() }
+    if e.doc.text_range(from, to) != out { e.change(from, to, out, false) }
+    e.go(Pos { line: first + r, col: at }, false)
+    if len > 0 { e.go(Pos { line: first + r, col: at + len }, true) }
+    true
+}
+
+// --- Insert menu ---
+
+@derive(Copy, Eq)
+pub enum Act { Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Lang { at: u64 } }
+
+pub struct Item { pub name: str, pub hint: str, pub words: str, pub act: Act }
+
+/// The open menu: what was typed to narrow it, and the picked row.
+pub struct Menu {
+    pub typed: str,
+    pub pick: u64,
+    /// Whether it lists languages, over the bar, rather than what to insert.
+    pub langs: bool,
+}
+
+priv fn all_items() -> Vec<Item> {
+    [
+        Item { name: "Case à cocher", hint: "- [ ]", words: "checkbox tache todo", act: .Boxes },
+        Item { name: "Tableau", hint: "| |", words: "table", act: .Table },
+        Item { name: "Code (bloc)", hint: "```", words: "bloc de code", act: .Fence },
+        Item { name: "Citation", hint: ">", words: "quote", act: .Quote },
+        Item { name: "Liste à puces", hint: "-", words: "liste a puces bullet", act: .Bullets },
+        Item { name: "Liste numérotée", hint: "1.", words: "liste numerotee", act: .Numbers },
+        Item { name: "Titre 1", hint: "#", words: "heading h1", act: .Head1 },
+        Item { name: "Titre 2", hint: "##", words: "heading h2", act: .Head2 },
+        Item { name: "Titre 3", hint: "###", words: "heading h3", act: .Head3 },
+        Item { name: "Lien", hint: "[ ]( )", words: "link url", act: .Link },
+        Item { name: "Image", hint: "![ ]( )", words: "photo", act: .Image },
+        Item { name: "Séparateur", hint: "---", words: "separateur ligne", act: .Rule },
+        Item { name: "Gras", hint: "^B", words: "bold", act: .Bold },
+        Item { name: "Italique", hint: "^I", words: "italic", act: .Italic },
+        Item { name: "Barré", hint: "~~", words: "barre strike", act: .Strike },
+        Item { name: "Code en ligne", hint: "`", words: "mono", act: .Mono },
+    ]
+}
+
+/// The languages one can pick. The hint is the extension that stands for each, the words the others.
+fn lang_items() -> Vec<Item> {
+    let known = [
+        ("Markdown", "md", "markdown"), ("Texte", "txt", "plain log"), ("Blood", "blood", ""), ("C", "c", "h m mm"),
+        ("C++", "cpp", "cc cxx hpp hxx"), ("C#", "cs", "csharp"), ("CSS", "css", "scss"), ("Dart", "dart", ""),
+        ("Diff", "diff", "patch"), ("Go", "go", ""), ("INI", "ini", "conf"), ("Java", "java", ""), ("JavaScript", "js", "mjs cjs jsx"),
+        ("JSON", "json", "jsonc json5"), ("Kotlin", "kt", "kts"), ("Lua", "lua", ""), ("Nix", "nix", ""), ("PHP", "php", ""),
+        ("Python", "py", "py3"), ("Ruby", "rb", ""), ("Rust", "rs", ""), ("Shell", "sh", "bash zsh fish ksh"), ("SQL", "sql", ""),
+        ("Swift", "swift", ""), ("TOML", "toml", ""), ("TypeScript", "ts", "tsx mts cts"), ("YAML", "yaml", "yml"), ("Zig", "zig", ""),
+    ]
+    let out: Vec<Item> = []
+    for (name, ext, more) in known {
+        out.push(Item { name: name.clone(), hint: ".$ext", words: "$ext $more", act: .Lang { at: out.len() } })
+    }
+    out
+}
+
+/// The place in `lang_items` of an extension's language.
+priv fn lang_at(ext: str) -> Option<u64> {
+    if ext.is_empty() { return .None }
+    let items = lang_items()
+    for i in 0..items.len() { if " ${items[i].words} ".contains(" $ext ") { return .Some(i) } }
+    .None
+}
+
+/// What the bar calls the text's language.
+fn lang_name(ext: str) -> str {
+    match lang_at(ext) {
+        .Some(i) => lang_items()[i].name.clone(),
+        .None => if lang_of_ext(ext).is_empty() { "Texte" } else { ext.clone() },
+    }
+}
+
+/// Lists the languages, on the current one.
+fn Editor.list_langs(mut e: Editor) {
+    e.menu = .Some(Menu { typed: "", pick: lang_at(e.ext) ?? 1, langs: true })
+}
+
+priv fn Editor.set_lang(mut e: Editor, at: u64) {
+    let dotted = lang_items()[at].hint.clone()
+    e.ext = dotted[1..dotted.len()].clone()
+    e.states.clear()
+    e.aim()
+}
+
+/// The items that match what was typed: names that start with it first.
+pub fn Menu.items(m: Menu) -> Vec<Item> {
+    let first: Vec<Item> = []
+    let rest: Vec<Item> = []
+    for it in move (if m.langs { lang_items() } else { all_items() }) {
+        match try "${it.name} ${it.words}".find_fold_from(m.typed, 0) {
+            .Ok(at) => if at == 0 { first.push(it) } else { rest.push(it) },
+            .Err(_) => {},
+        }
+    }
+    first.append_move(rest)
+    first
+}
+
+fn Editor.make(mut e: Editor, act: Act) {
+    match act {
+        .Head1 => e.start_lines("# ", false),
+        .Head2 => e.start_lines("## ", false),
+        .Head3 => e.start_lines("### ", false),
+        .Bullets => e.start_lines("- ", false),
+        .Numbers => e.start_lines("", true),
+        .Boxes => e.start_lines("- [ ] ", false),
+        .Quote => e.quote_lines(),
+        .Table => e.insert_block(
+            "| Colonne 1 | Colonne 2 | Colonne 3 |\n|-----------|-----------|-----------|\n|           |           |           |",
+            Pos { line: 0, col: 2 }, 9),
+        .Fence => e.fence(),
+        .Rule => {
+            e.insert_block("---", Pos { line: 0, col: 3 }, 0)
+            let at = e.cur
+            if at.line + 1 < e.doc.lines.len() { e.go(Pos { line: at.line + 1, col: 0 }, false) } else { e.insert("\n", false) }
+        },
+        .Bold => e.surround("**", "**"),
+        .Italic => e.surround("*", "*"),
+        .Strike => e.surround("~~", "~~"),
+        .Mono => e.surround("`", "`"),
+        .Link => e.link("["),
+        .Image => e.link("!["),
+        .Lang { at } => e.set_lang(at),
+    }
+}
+
+/// Inserts a link. The selection becomes its text, and the cursor goes where the address is due.
+fn Editor.link(mut e: Editor, open: str) {
+    let named = e.range().is_some()
+    e.surround(open, "]()")
+    if named {
+        let at = e.cur
+        e.go(Pos { line: at.line, col: at.col + 2 }, false)
+    }
+}
+
+/// A key while the menu is open. False closes it and lets the key do its usual work.
+fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool {
+    let .Some(m) = std.mem.take(mut e.menu) else { return false }
+    let items = m.items()
+    let n = items.len()
+    if code == terminal.KEY_ESCAPE { return true }
+    if code == terminal.KEY_ENTER || code == terminal.KEY_TAB {
+        if n > 0 { e.make(items[std.num.min(m.pick, n - 1)].act) }
+        return true
+    }
+    if code == terminal.KEY_UP {
+        m.pick = if m.pick > 0 { m.pick - 1 } else if n > 0 { n - 1 } else { 0 }
+    } else if code == terminal.KEY_DOWN {
+        m.pick = if m.pick + 1 < n { m.pick + 1 } else { 0 }
+    } else if code == terminal.KEY_BACKSPACE {
+        let size = m.typed.len()
+        if size == 0 { return true }
+        m.typed = m.typed[0..prev_cluster(m.typed, size)].clone()
+        m.pick = 0
+    } else if is_text(code) && mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0 {
+        m.typed.push_scalar(code)
+        m.pick = 0
+    } else {
+        return false
+    }
+    e.menu = .Some(m)
+    true
+}

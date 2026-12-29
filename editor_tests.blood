@@ -1,0 +1,268 @@
+namespace bled
+
+priv fn saved_text(e: Editor) -> str { e.doc.to_bytes().to_str() ?? "?" }
+
+priv fn type_all(mut e: Editor, text: str) needs { std.sys.Fs } {
+    for c in text.chars() { e.key(if c == '\n' { terminal.KEY_ENTER } else { c }, 0) }
+}
+
+priv fn screen_row(mut e: Editor, cols: u64, rows: u64, row: u64) -> str {
+    let g = terminal.new_grid(cols, rows)
+    e.draw(mut g)
+    let out: str = ""
+    for c in 0..cols { out.push(terminal.cell_text(g, c, row)) }
+    out.trim().clone()
+}
+
+test "type, save, reopen" {
+    provide { std.sys.MemFs } {
+        let e = Editor.open("a.txt")?
+        type_all(mut e, "salut é\nfin")
+        e.key('s', terminal.MOD_CTRL)
+        assert !e.doc.is_dirty()
+        assert std.sys.Fs.read_text("a.txt")? == "salut é\nfin"
+        let again = Editor.open("a.txt")?
+        assert again.doc.lines.len() == 2
+    }
+}
+
+test "a file changed on disk needs a second save" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("a.txt", "un")?
+        let e = Editor.open("a.txt")?
+        type_all(mut e, "x")
+        std.sys.write_text("a.txt", "autre chose")?
+        e.key('s', terminal.MOD_CTRL)
+        assert std.sys.Fs.read_text("a.txt")? == "autre chose"
+        e.key('s', terminal.MOD_CTRL)
+        assert std.sys.Fs.read_text("a.txt")? == "xun"
+    }
+}
+
+test "quitting with changes asks first" {
+    provide { std.sys.MemFs } {
+        let e = Editor.open("a.txt")?
+        type_all(mut e, "x")
+        e.key('q', terminal.MOD_CTRL)
+        assert !e.done
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert !e.done
+        e.key('q', terminal.MOD_CTRL)
+        e.key('o', 0)
+        assert e.done
+        assert std.sys.Fs.read_text("a.txt")? == "x"
+    }
+}
+
+test "enter keeps the indent and opens blocks" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("", "a.rs", 40, 5)
+        type_all(mut e, "fn a() {\nb\nc")
+        assert saved_text(e) == "fn a() {\n    b\n    c"
+    }
+}
+
+test "select, cut, paste, shift, undo" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("un\ndeux\n", "", 40, 5)
+        e.key(terminal.KEY_DOWN, terminal.MOD_SHIFT)
+        e.key('x', terminal.MOD_CTRL)
+        assert saved_text(e) == "deux\n"
+        e.key(terminal.KEY_END, terminal.MOD_CTRL)
+        e.key('v', terminal.MOD_CTRL)
+        assert e.clip_wanted
+        e.paste_clip(.None)
+        assert saved_text(e) == "deux\nun\n"
+        e.key('a', terminal.MOD_CTRL)
+        e.key(terminal.KEY_TAB, 0)
+        assert saved_text(e) == "    deux\n    un\n"
+        e.key(terminal.KEY_TAB, terminal.MOD_SHIFT)
+        assert saved_text(e) == "deux\nun\n"
+        for _i in 0..4u64 { e.key('z', terminal.MOD_CTRL) }
+        assert saved_text(e) == "un\ndeux\n"
+    }
+}
+
+test "find and go to line" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("a\nb\nmot\n", "", 40, 5)
+        e.key('f', terminal.MOD_CTRL)
+        type_all(mut e, "MOT\n")
+        assert e.cur == Pos { line: 2, col: 3 }
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.key('g', terminal.MOD_CTRL)
+        type_all(mut e, "2\n")
+        assert e.cur == Pos { line: 1, col: 0 }
+    }
+}
+
+test "the screen shows the text, wide characters and the bar" {
+    let e = Editor.new("\tlet x = 1\n日本 ok\n", "a.rs", 60, 6)
+    assert screen_row(mut e, 60, 6, 1) == "1      let x = 1"
+    assert screen_row(mut e, 60, 6, 2).ends_with("ok")
+    assert screen_row(mut e, 60, 6, 0) == "a.rs"
+    assert screen_row(mut e, 60, 6, 5).starts_with("^S")
+}
+
+test "tiny screens and long lines never trap" {
+    provide { std.sys.MemFs } {
+        for cols in 1..=12u64 { for name in ["x.rs", "x.md"] {
+            for rows in 1..=5u64 {
+                let e = Editor.new("\tabcdefghijkl日本日本\n\nz", name, cols, rows)
+                for k in [terminal.KEY_END, terminal.KEY_DOWN, terminal.KEY_DOWN, terminal.KEY_UP, terminal.KEY_PAGE_DOWN] {
+                    let _ = screen_row(mut e, cols, rows, 0)
+                    e.key(k, terminal.MOD_SHIFT)
+                }
+                e.mouse(terminal.MOUSE_PRESS, 0, 9, 0, 0)
+                e.mouse(terminal.MOUSE_SCROLL_DOWN, 0, 0, 0, 0)
+                e.key('f', terminal.MOD_CTRL)
+                type_all(mut e, "introuvable\n")
+                let _ = screen_row(mut e, cols, rows, 0)
+                assert e.doc.lines.len() == 3
+                e.key(terminal.KEY_ESCAPE, 0)
+                e.key(' ', CTRL)
+                for _k in 0..18u64 { let _ = screen_row(mut e, cols, rows, 0); e.key(terminal.KEY_DOWN, 0) }
+                e.mouse(terminal.MOUSE_PRESS, 0, 1, 0, 0)
+                let _ = screen_row(mut e, cols, rows, 0)
+            }
+        } }
+    }
+}
+
+priv const CTRL: u8 = 4
+priv const SHIFT: u8 = 1
+priv const ALT: u8 = 2
+
+test "words: move, select, delete" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("un deux trois", "", 40, 5)
+        e.key(terminal.KEY_RIGHT, CTRL)
+        assert e.cur.col == 2
+        e.key(terminal.KEY_RIGHT, CTRL | SHIFT)
+        type_all(mut e, "!")
+        assert saved_text(e) == "un! trois"
+        e.key(terminal.KEY_DELETE, CTRL)
+        assert saved_text(e) == "un!"
+        e.key(terminal.KEY_BACKSPACE, CTRL)
+        assert saved_text(e) == ""
+    }
+}
+
+test "clicks select a word, then a line" {
+    let e = Editor.new("un deux\ntrois", "", 40, 5)
+    for k in 1..=3u64 { e.mouse(terminal.MOUSE_PRESS, 9, 1, 0, k * 1000) }
+    assert e.anchor == .Some(Pos { line: 0, col: 0 }) && e.cur == Pos { line: 1, col: 0 }
+    e.mouse(terminal.MOUSE_PRESS, 9, 1, 0, 5_000_000_000)
+    assert e.anchor is .None
+    e.mouse(terminal.MOUSE_PRESS, 9, 1, 0, 5_100_000_000)
+    assert e.anchor == .Some(Pos { line: 0, col: 3 }) && e.cur == Pos { line: 0, col: 7 }
+}
+
+test "move, duplicate and delete lines" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("a\nb\nc", "", 40, 9)
+        e.key(terminal.KEY_DOWN, ALT)
+        assert saved_text(e) == "b\na\nc" && e.cur.line == 1
+        e.key(terminal.KEY_DOWN, ALT)
+        e.key(terminal.KEY_DOWN, ALT)
+        assert saved_text(e) == "b\nc\na" && e.cur.line == 2
+        e.key(terminal.KEY_UP, ALT)
+        assert saved_text(e) == "b\na\nc"
+        e.key(terminal.KEY_DOWN, ALT | SHIFT)
+        assert saved_text(e) == "b\na\na\nc" && e.cur.line == 2
+        e.key('K', CTRL | SHIFT)
+        assert saved_text(e) == "b\na\nc"
+        e.key('K', CTRL | SHIFT)
+        assert saved_text(e) == "b\na"
+        e.key('a', CTRL)
+        e.key('K', CTRL | SHIFT)
+        assert saved_text(e) == ""
+        for _i in 0..7u64 { e.key('z', CTRL) }
+        assert saved_text(e) == "a\nb\nc"
+    }
+}
+
+test "comment and uncomment" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("  a\n\n    b", "x.rs", 40, 9)
+        e.key('a', CTRL)
+        e.key('/', CTRL)
+        assert saved_text(e) == "  // a\n\n  //   b"
+        e.key(':', CTRL)
+        assert saved_text(e) == "  a\n\n    b"
+        let p = Editor.new("a", "x.py", 40, 9)
+        p.key(terminal.KEY_END, 0)
+        p.key('/', CTRL)
+        assert saved_text(p) == "# a" && p.cur.col == 3
+    }
+}
+
+test "a line cut without selection goes back above the cursor" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("a\nb\nc", "", 40, 9)
+        e.key('x', CTRL)
+        assert saved_text(e) == "b\nc"
+        e.key(terminal.KEY_DOWN, 0)
+        e.key('v', CTRL)
+        e.paste_clip(.Some("a\n"))
+        assert saved_text(e) == "b\na\nc" && e.cur == Pos { line: 2, col: 0 }
+        e.key('v', CTRL)
+        e.paste_clip(.Some("ailleurs"))
+        assert saved_text(e) == "b\na\nailleursc"
+    }
+}
+
+test "select a word, then its next match" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("mot x\nmot", "", 40, 9)
+        e.key('d', CTRL)
+        e.key('d', CTRL)
+        assert e.anchor == .Some(Pos { line: 1, col: 0 }) && e.cur == Pos { line: 1, col: 3 }
+        e.key(terminal.KEY_F1 + 2, 0)
+        assert e.cur == Pos { line: 0, col: 3 }
+    }
+}
+
+test "clicking the title switches between the name and the full path" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/projet/src")?
+        std.sys.write_text("/projet/src/é.rs", "")?
+        let e = Editor.open("/projet/src/../src/é.rs")?
+        assert screen_row(mut e, 40, 6, 0) == "é.rs"
+        // Beside the title, nothing happens.
+        e.mouse(terminal.MOUSE_PRESS, 2, 0, 0, 0)
+        assert screen_row(mut e, 40, 6, 0) == "é.rs"
+        e.mouse(terminal.MOUSE_PRESS, 18, 0, 0, 0)
+        assert screen_row(mut e, 40, 6, 0) == "/projet/src/é.rs"
+        assert screen_row(mut e, 9, 6, 0) == "…src/é.rs"
+        let _ = screen_row(mut e, 40, 6, 0)
+        e.mouse(terminal.MOUSE_PRESS, 12, 0, 0, 0)
+        type_all(mut e, "x")
+        assert screen_row(mut e, 40, 6, 0) == "é.rs •"
+    }
+}
+
+test "markdown shows formatted away from the cursor" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("ici\n# Un **titre**\n- [ ] a [lien](u)\n- *b*\n---\n> q\n", "n.md", 40, 12)
+        assert screen_row(mut e, 40, 12, 2) == "2  Un titre"
+        assert screen_row(mut e, 40, 12, 3) == "3  ☐ a lien"
+        assert screen_row(mut e, 40, 12, 4) == "4  • b"
+        assert screen_row(mut e, 40, 12, 5).ends_with("───")
+        assert screen_row(mut e, 40, 12, 6) == "6  ▎ q"
+        // The click lands on the text under it, and that line then shows its marks.
+        e.mouse(terminal.MOUSE_PRESS, 8, 2, 0, 1000)
+        assert e.cur == Pos { line: 1, col: 7 }
+        assert screen_row(mut e, 40, 12, 2) == "2  # Un **titre**"
+        assert screen_row(mut e, 40, 12, 3) == "3  ☐ a lien"
+        // A second click on the same cell still means the word first clicked.
+        e.mouse(terminal.MOUSE_PRESS, 8, 2, 0, 2000)
+        assert e.anchor == .Some(Pos { line: 1, col: 7 }) && e.cur == Pos { line: 1, col: 12 }
+        e.key('a', CTRL)
+        assert screen_row(mut e, 40, 12, 4) == "4  - *b*"
+        e.key(terminal.KEY_HOME, CTRL)
+        e.key('e', CTRL)
+        assert screen_row(mut e, 40, 12, 2) == "2  # Un **titre**"
+        assert !e.doc.is_dirty()
+    }
+}

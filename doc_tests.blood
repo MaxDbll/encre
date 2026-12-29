@@ -1,0 +1,76 @@
+namespace bled
+
+priv fn text_of(d: Doc) -> str { d.to_bytes().to_str() ?? "?" }
+
+test "a file comes back byte for byte" {
+    for t in ["", "\n", "a", "a\n", "a\n\nb", "é\r\nb\r\n", "mixed\r\nb\n"] {
+        assert text_of(Doc.from_text(t)) == t
+    }
+}
+
+test "replace across lines, undo and redo" {
+    let d = Doc.from_text("one\ntwo\nthree\n")
+    let end = d.replace(Pos { line: 0, col: 1 }, Pos { line: 2, col: 2 }, "X\nY", false)
+    assert end == Pos { line: 1, col: 1 }
+    assert text_of(d) == "oX\nYree\n"
+    assert d.is_dirty()
+    let _ = d.undo_step()
+    assert text_of(d) == "one\ntwo\nthree\n"
+    assert !d.is_dirty()
+    let _ = d.redo_step()
+    assert text_of(d) == "oX\nYree\n"
+}
+
+test "typed characters undo together" {
+    let d = Doc.from_text("")
+    let p = Pos { line: 0, col: 0 }
+    for c in ["a", "é", "b"] { p = d.replace(p, p, c, true) }
+    assert text_of(d) == "aéb"
+    let _ = d.undo_step()
+    assert text_of(d) == ""
+}
+
+test "an edit after undoing a save stays dirty" {
+    let d = Doc.from_text("")
+    let z = Pos { line: 0, col: 0 }
+    let _ = d.replace(z, z, "a", false)
+    d.mark_saved()
+    let _ = d.undo_step()
+    let _ = d.replace(z, z, "b", false)
+    assert d.is_dirty()
+}
+
+test "clusters move as one" {
+    let s = "aé👨‍👩‍👧z"
+    let n = s.len()
+    assert prev_cluster(s, n) == n - 1
+    assert prev_cluster(s, n - 1) == 3
+    assert next_cluster(s, 3) == n - 1
+    assert prev_cluster(s, 3) == 1
+    assert prev_cluster(s, 1) == 0
+}
+
+test "find goes round and ignores case" {
+    let d = Doc.from_text("foo\nbar Foo\n")
+    assert d.find("FOO", Pos { line: 0, col: 1 }) == .Some(Pos { line: 1, col: 4 })
+    assert d.find("foo", Pos { line: 1, col: 5 }) == .Some(Pos { line: 0, col: 0 })
+    assert d.find("nope", Pos { line: 0, col: 0 }) == .None
+}
+
+test "random edits all undo" (seed: u64, mut random: std.Tape) {
+    let start = "ab\ncdé\n\nf"
+    let d = Doc.from_text(start)
+    let pieces = ["x", "\n", "é\ny", ""]
+    let steps: u64 = 0
+    for _k in 0..12u64 {
+        let a = d.clamp(Pos { line: random.pick(d.lines.len()), col: random.pick(5) })
+        let b = d.clamp(Pos { line: random.pick(d.lines.len()), col: random.pick(5) })
+        let (lo, hi) = if b.before(a) { (b, a) } else { (a, b) }
+        let end = d.replace(lo, hi, pieces[random.pick(4)], random.pick(2) == 0)
+        assert d.clamp(end) == end
+    }
+    while d.undo_step() is .Some(_) { steps += 1 }
+    assert text_of(d) == start
+    while steps > 0 { let _ = d.redo_step(); steps -= 1 }
+    assert d.redo_step() is .None
+}

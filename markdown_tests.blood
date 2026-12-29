@@ -1,0 +1,368 @@
+namespace bled
+
+
+priv fn md(text: str) -> Editor { Editor.new(text, "n.md", 40, 20) }
+
+priv fn write_keys(mut e: Editor, text: str) needs { std.sys.Fs } {
+    for c in text.chars() { e.key(if c == '\n' { terminal.KEY_ENTER } else { c }, 0) }
+}
+
+priv fn body(e: Editor) -> str { e.doc.to_bytes().to_str() ?? "?" }
+
+priv fn rows_of(mut e: Editor, cols: u64, rows: u64) -> Vec<str> {
+    let g = terminal.new_grid(cols, rows)
+    e.draw(mut g)
+    let out: Vec<str> = []
+    for r in 0..rows {
+        let line: str = ""
+        for c in 0..cols { line.push(terminal.cell_text(g, c, r)) }
+        out.push(line.trim().clone())
+    }
+    out
+}
+
+/// Opens the menu, types `word` and takes the first item.
+priv fn choose(mut e: Editor, word: str) needs { std.sys.Fs } {
+    e.key(' ', CTRL)
+    write_keys(mut e, word)
+    e.key(terminal.KEY_ENTER, 0)
+}
+
+test "enter goes on with lists and quotes, and ends them" {
+    provide { std.sys.MemFs } {
+        let e = md("")
+        write_keys(mut e, "- a\nb\n\nfin")
+        assert body(e) == "- a\n- b\nfin"
+        e = md("- [x] fait")
+        e.key(terminal.KEY_END, 0)
+        write_keys(mut e, "\nsuite")
+        assert body(e) == "- [x] fait\n- [ ] suite"
+        e = md("  9. neuf")
+        e.key(terminal.KEY_END, 0)
+        write_keys(mut e, "\ndix")
+        assert body(e) == "  9. neuf\n  10. dix"
+        e = md("> cite")
+        e.key(terminal.KEY_END, 0)
+        write_keys(mut e, "\nx")
+        assert body(e) == "> cite\n> x"
+        // Neither prose that ends with a colon nor fenced code starts a list.
+        e = md("")
+        write_keys(mut e, "voici :\nla")
+        assert body(e) == "voici :\nla"
+        e = md("```\n- a")
+        e.key(terminal.KEY_END, CTRL)
+        write_keys(mut e, "\nb")
+        assert body(e) == "```\n- a\nb"
+    }
+}
+
+test "tab nests a list item" {
+    provide { std.sys.MemFs } {
+        let e = md("- a")
+        e.key(terminal.KEY_END, 0)
+        e.key(terminal.KEY_TAB, 0)
+        assert body(e) == "    - a" && e.cur.col == 7
+        e.key(terminal.KEY_TAB, SHIFT)
+        assert body(e) == "- a"
+    }
+}
+
+test "bold and italic go on and off" {
+    provide { std.sys.MemFs } {
+        let e = md("un mot")
+        e.key(terminal.KEY_END, SHIFT)
+        e.key('b', CTRL)
+        assert body(e) == "**un mot**"
+        e.key('b', CTRL)
+        assert body(e) == "un mot"
+        e.key('i', CTRL)
+        assert body(e) == "*un mot*"
+        let f = md("")
+        f.key('b', CTRL)
+        write_keys(mut f, "x")
+        assert body(f) == "**x**"
+    }
+}
+
+test "boxes tick by key and by click" {
+    provide { std.sys.MemFs } {
+        let e = md("ici\n- [ ] a")
+        let _ = rows_of(mut e, 40, 8)
+        e.mouse(terminal.MOUSE_PRESS, 5, 2, 0, 0)
+        assert body(e) == "ici\n- [x] a" && e.cur == Pos { line: 0, col: 0 }
+        e.key(terminal.KEY_DOWN, 0)
+        e.key('t', CTRL)
+        assert body(e) == "ici\n- [ ] a"
+        e.key(terminal.KEY_UP, 0)
+        e.key('t', CTRL)
+        assert body(e) == "- [ ] ici\n- [ ] a"
+    }
+}
+
+test "the menu makes blocks" {
+    provide { std.sys.MemFs } {
+        let e = md("texte")
+        choose(mut e, "tabl")
+        assert body(e).starts_with("texte\n\n| Colonne 1 | Colonne 2 |")
+        // The first title is selected, ready to be typed over.
+        write_keys(mut e, "Nom")
+        assert e.doc.lines[2].starts_with("| Nom | Colonne 2")
+        e = md("")
+        choose(mut e, "code")
+        write_keys(mut e, "x")
+        assert body(e) == "```\nx\n```"
+        e = md("a\nb")
+        e.key('a', CTRL)
+        choose(mut e, "code")
+        write_keys(mut e, "rust")
+        assert body(e) == "```rust\na\nb\n```"
+        e = md("avant\n\napres")
+        e.key(terminal.KEY_DOWN, 0)
+        choose(mut e, "sépa")
+        assert body(e) == "avant\n\n---\n\napres"
+    }
+}
+
+test "the menu starts lines, in place of their old mark" {
+    provide { std.sys.MemFs } {
+        let e = md("- a\n- b")
+        e.key('a', CTRL)
+        choose(mut e, "checkbox")
+        assert body(e) == "- [ ] a\n- [ ] b"
+        choose(mut e, "numerotee")
+        assert body(e) == "1. a\n2. b"
+        choose(mut e, "citation")
+        assert body(e) == "> 1. a\n> 2. b"
+        e = md("## t")
+        choose(mut e, "titre 3")
+        assert body(e) == "### t"
+        e = md("site")
+        e.key(terminal.KEY_END, SHIFT)
+        choose(mut e, "lien")
+        write_keys(mut e, "u")
+        assert body(e) == "[site](u)"
+    }
+}
+
+test "the menu narrows, moves, clicks and closes" {
+    provide { std.sys.MemFs } {
+        let e = md("")
+        e.key(' ', CTRL)
+        assert rows_of(mut e, 60, 14)[2] == "Insérer :"
+        assert rows_of(mut e, 60, 14)[3].starts_with("Case à cocher")
+        e.key(terminal.KEY_DOWN, 0)
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.menu is .None && body(e) == ""
+        e.key(' ', CTRL)
+        write_keys(mut e, "zzz")
+        assert rows_of(mut e, 60, 14)[2] == "Rien pour : zzz"
+        e.key(terminal.KEY_ENTER, 0)
+        assert body(e) == ""
+        e.key(' ', CTRL)
+        let _ = rows_of(mut e, 60, 14)
+        e.mouse(terminal.MOUSE_PRESS, 10, 6, 0, 0)
+        assert body(e) == "> " && e.menu is .None
+    }
+}
+
+test "long paragraphs wrap at words and line up with their item" {
+    provide { std.sys.MemFs } {
+        // 20 columns: 5 for the numbers, 14 for the text.
+        let e = md("- un deux trois quatre\nfin")
+        let r = rows_of(mut e, 20, 8)
+        assert r[1] == "1  - un deux" && r[2] == "trois quatre" && r[3] == "2  fin"
+        // Up and down go through the rows of the same line.
+        e.key(terminal.KEY_DOWN, 0)
+        assert e.cur == Pos { line: 0, col: 10 }
+        e.key(terminal.KEY_DOWN, 0)
+        assert e.cur.line == 1
+        e.key(terminal.KEY_UP, 0)
+        assert e.cur == Pos { line: 0, col: 10 }
+        let _ = rows_of(mut e, 20, 8)
+        e.mouse(terminal.MOUSE_PRESS, 9, 2, 0, 0)
+        assert e.cur == Pos { line: 0, col: 12 }
+    }
+}
+
+test "the cursor stays on screen in wrapped text" (seed: u64, mut random: std.Tape) {
+    provide { std.sys.MemFs } {
+        let text: str = ""
+        for _k in 0..8u64 {
+            for _w in 0..random.pick(20) { text.push(["mot ", "- ", "**gras** ", "日本", "\t", "longmotsansespace"][random.pick(6)]) }
+            text.push("\n")
+        }
+        let e = md(text)
+        let keys = [terminal.KEY_DOWN, terminal.KEY_UP, terminal.KEY_PAGE_DOWN, terminal.KEY_PAGE_UP, terminal.KEY_END, terminal.KEY_RIGHT]
+        for _k in 0..30u64 {
+            let g = terminal.new_grid(12 + random.pick(20), 4 + random.pick(6))
+            e.draw(mut g)
+            assert g.cursor_visible && g.cursor_row >= 1 && g.cursor_row + 1 < g.rows && g.cursor_col >= 5
+            if random.pick(4) == 0 { e.mouse(if random.pick(2) == 0 { terminal.MOUSE_SCROLL_DOWN } else { terminal.MOUSE_SCROLL_UP }, 6, 2, 0, 0) }
+            else { e.key(keys[random.pick(6)], 0) }
+        }
+    }
+}
+
+test "tab goes through a table and lines it up" {
+    provide { std.sys.MemFs } {
+        let e = md("")
+        choose(mut e, "tabl")
+        write_keys(mut e, "Nom")
+        e.key(terminal.KEY_TAB, 0)
+        write_keys(mut e, "Âge")
+        e.key(terminal.KEY_TAB, 0)
+        e.key(terminal.KEY_TAB, 0)
+        write_keys(mut e, "Zoé-Élisabeth")
+        for _k in 0..3u64 { e.key(terminal.KEY_TAB, 0) }
+        write_keys(mut e, "日本")
+        e.key(terminal.KEY_TAB, 0)
+        let want = "| Nom           | Âge | Colonne 3 |\n|---------------|-----|-----------|\n| Zoé-Élisabeth |     |           |\n| 日本          |     |           |"
+        assert body(e) == want
+        e.key(terminal.KEY_TAB, SHIFT)
+        write_keys(mut e, "x")
+        assert e.doc.lines[3].starts_with("| x ")
+        // An empty row is not the line under the titles.
+        e = md("ici\n|  | |")
+        assert rows_of(mut e, 40, 8)[2] == "2  │  │ │"
+        e = md("| a | b |\n|:--|--:|\n| c | d")
+        e.key(terminal.KEY_TAB, 0)
+        assert body(e) == "| a   | b   |\n|:----|----:|\n| c   | d   |"
+        assert e.anchor == .Some(Pos { line: 0, col: 8 }) && e.cur == Pos { line: 0, col: 9 }
+    }
+}
+
+test "a picture's address" {
+    assert picture_in("![a](b.png)") == .Some("b.png")
+    assert picture_in("- ![a](<b c.png> \"titre\")") == .Some("b c.png")
+    assert picture_in("voir ![a](b.png)") is .None && picture_in("![a](b.png) ici") is .None
+    assert picture_in("![](") is .None && picture_in("![]()") is .None && picture_in("") is .None
+}
+
+test "pictures take rows, shrink to fit and keep the cursor right" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("a\n![x](/p.png)\nb", "n.md", 40, 20)
+        e.cell_w = 10
+        e.cell_h = 20
+        let _ = rows_of(mut e, 40, 20)
+        assert e.wants_picture() && e.load_picture() is .None
+        assert rows_of(mut e, 40, 20)[3] == "image introuvable : /p.png"
+        let png = image.png_encode(image.Image { w: 1000, h: 100, pixels: Vec.filled<u8>(400_000, 9) }) catch { _ => return }
+        std.sys.Fs.write("/q.png", png.clone()) catch { _ => return }
+        e = Editor.new("a\n![x](/q.png)\nb", "n.md", 40, 20)
+        e.cell_w = 10
+        e.cell_h = 20
+        let _ = rows_of(mut e, 40, 20)
+        assert e.load_picture() is .Some(_)
+        // 34 columns of 10 pixels: 340 by 34, so 2 rows.
+        let r = rows_of(mut e, 40, 20)
+        assert e.pics[0].cols == 34 && e.pics[0].rows == 2
+        assert r[2] == "2  x" && r[5] == "3  b"
+        assert e.place_pictures().contains("c=34,r=2") && e.place_pictures() == ""
+        // A click on the picture goes to its line.
+        e.mouse(terminal.MOUSE_PRESS, 6, 4, 0, 0)
+        assert e.cur.line == 1
+        for _k in 0..6u64 { e.mouse(terminal.MOUSE_SCROLL_DOWN, 6, 4, 0, 0); let _ = rows_of(mut e, 40, 20) }
+    }
+}
+
+test "pictures come from a path or the clipboard" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/n/une photo.png", "x") catch { _ => return }
+        let e = Editor.new("", "/n/t.md", 40, 20)
+        e.paste_any("'/n/une photo.png'\n")
+        assert body(e) == "![une photo](une%20photo.png)"
+        e.paste_png("y")
+        assert e.doc.lines[2] == "![t-image-1](t-image-1.png)"
+        assert (std.sys.Fs.read_text("/n/t-image-1.png") catch { _ => "" }) == "y"
+        e = Editor.new("", "", 40, 20)
+        e.paste_png("y")
+        assert !e.note.is_empty()
+    }
+}
+
+test "a picture's width is read, hidden and changed by keys" {
+    provide { std.sys.MemFs } {
+        assert width_in("![a|400](b)") == .Some((3, 7, 400)) && width_in("- ![|50](b)") == .Some((4, 7, 50))
+        assert width_in("![a400](b)") is .None && width_in("![a|](b)") is .None && width_in("a|4](b)") is .None
+        let png = image.png_encode(image.Image { w: 100, h: 100, pixels: Vec.filled<u8>(40_000, 9) }) catch { _ => return }
+        std.sys.Fs.write("/q.png", png) catch { _ => return }
+        let e = Editor.new("a\n![x|200](/q.png)\n![y](/q.png)", "n.md", 60, 40)
+        e.cell_w = 10
+        e.cell_h = 20
+        let _ = rows_of(mut e, 60, 40)
+        while e.wants_picture() { let _ = e.load_picture() }
+        assert rows_of(mut e, 60, 40)[2] == "2  x"
+        // The same file at two sizes.
+        assert e.pics.len() == 2 && e.pics[0].cols == 20 && e.pics[0].rows == 10 && e.pics[1].cols == 10 && e.pics[1].rows == 5
+        e.key(terminal.KEY_DOWN, 0)
+        e.key(terminal.KEY_END, 0)
+        e.key(terminal.KEY_RIGHT, 2)
+        assert e.doc.lines[1] == "![x|250](/q.png)" && e.cur.col == 16
+        let _ = rows_of(mut e, 60, 40)
+        assert e.pics.len() == 2 && e.pics[0].cols == 25
+        e.key(terminal.KEY_LEFT, 2)
+        e.key(terminal.KEY_LEFT, 2)
+        assert e.doc.lines[1] == "![x|150](/q.png)"
+        for _k in 0..5u64 { e.key(terminal.KEY_LEFT, 2) }
+        assert e.doc.lines[1] == "![x|50](/q.png)"
+        for _k in 0..20u64 { e.key(terminal.KEY_RIGHT, 2) }
+        let _ = rows_of(mut e, 60, 40)
+        assert e.pics.len() == 2 && e.pics[0].cols <= 54
+        e.key(terminal.KEY_DOWN, 0)
+        e.key(terminal.KEY_RIGHT, 2)
+        assert e.doc.lines[2] == "![y|150](/q.png)"
+    }
+}
+
+test "pictures of the web wait for a click" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("a\n![x](https://moi@site.fr/p.png?a)\nb", "n.md", 80, 20)
+        e.cell_w = 10
+        e.cell_h = 20
+        assert rows_of(mut e, 80, 20)[3] == "▸ image de site.fr : cliquer pour la charger"
+        assert !e.wants_picture() && e.next_online() is .None
+        e.mouse(terminal.MOUSE_PRESS, 8, 3, 0, 0)
+        assert e.cur.line == 0 && rows_of(mut e, 80, 20)[3] == "chargement…"
+        assert e.next_online() == .Some(0) && e.next_online() is .None
+        e.mouse(terminal.MOUSE_PRESS, 8, 3, 0, 0)
+        assert e.next_online() is .None
+        e.not_received(0)
+        e.mouse(terminal.MOUSE_PRESS, 8, 3, 0, 0)
+        assert e.next_online() == .Some(0)
+        assert e.take_picture(0, "pas une image") is .None && e.pics[0].state == .Failed
+    }
+}
+
+test "a new text is Markdown, and the bar changes its language" {
+    provide { std.sys.MemFs } {
+        let e = Editor.open("") catch { _ => return }
+        write_keys(mut e, "- a\nb")
+        assert body(e) == "- a\n- b"
+        let r = rows_of(mut e, 80, 24)
+        assert r[23].ends_with("Markdown  Ligne 2/2  Col 4")
+        // The word is on the right: 27 columns and a blank.
+        e.mouse(terminal.MOUSE_PRESS, 55, 23, 0, 0)
+        assert rows_of(mut e, 80, 24)[7].ends_with("Langage :")
+        write_keys(mut e, "pyth")
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.ext == "py" && rows_of(mut e, 80, 24)[23].contains(" Python  Ligne")
+        e.key('/', CTRL)
+        assert e.doc.lines[1] == "# - b"
+        // Saving without an extension keeps the choice; with one, the name wins.
+        e.key('s', CTRL)
+        write_keys(mut e, "/essai\n")
+        assert e.path == "/essai" && e.ext == "py"
+        e.key('s', CTRL)
+        assert e.ext == "py"
+        e = Editor.open("") catch { _ => return }
+        e.key('s', CTRL)
+        write_keys(mut e, "/a.rs\n")
+        assert e.ext == "rs" && rows_of(mut e, 80, 24)[23].contains(" Rust  Ligne")
+        // By keys, with a click on an item.
+        e.key('l', CTRL | SHIFT)
+        let _ = rows_of(mut e, 80, 24)
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.ext == "rs" && e.menu is .None
+        assert ext_of("./dossier.d/Makefile") == "" && lang_name("") == "Texte"
+    }
+}

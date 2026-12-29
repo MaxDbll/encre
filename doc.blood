@@ -1,0 +1,227 @@
+/// Text model: lines, edits and undo history. It knows nothing about the terminal.
+namespace bled
+
+/// A place in the text: a line and a byte offset in it, always on a character boundary.
+@derive(Copy, Eq, Show)
+pub struct Pos { pub line: u64, pub col: u64 }
+
+pub fn Pos.before(a: Pos, b: Pos) -> bool {
+    a.line < b.line || (a.line == b.line && a.col < b.col)
+}
+
+/// One reversible change: at `at`, `removed` was replaced by `inserted`.
+pub struct Edit { pub at: Pos, pub removed: str, pub inserted: str, pub typing: bool }
+
+/// An open text. `lines` always holds at least one line, and joining them with the line ending
+/// gives back the file byte for byte.
+pub struct Doc {
+    pub lines: Vec<str>,
+    pub crlf: bool,
+    priv undo: Vec<Edit>,
+    priv redo: Vec<Edit>,
+    /// Undo depth that matches the file on disk, `None` once that state is out of reach.
+    priv saved: Option<u64>,
+    /// Whether the next typed character may join the last edit.
+    priv merge: bool,
+}
+
+/// Splits on `\n`; "a\n" gives "a" and "".
+priv fn split_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = text.len()
+    let from: u64 = 0
+    while true {
+        let end = std.text.find_byte_in(text, from, n, '\n')
+        out.push(text[from..end].clone())
+        if end >= n { break }
+        from = end + 1
+    }
+    out
+}
+
+/// Whether every line ending is `\r\n`. A mixed file stays as it is.
+priv fn is_crlf(text: str) -> bool {
+    let n = text.len()
+    let from: u64 = 0
+    let seen = false
+    while from < n {
+        let end = std.text.find_byte_in(text, from, n, '\n')
+        if end >= n { break }
+        if end == 0 || text.byte(end - 1) != '\r' { return false }
+        seen = true
+        from = end + 1
+    }
+    seen
+}
+
+pub fn Doc.from_text(text: str) -> Doc {
+    let crlf = is_crlf(text)
+    let lines = if crlf { split_lines(text.replace("\r\n", "\n")) } else { split_lines(text) }
+    Doc { lines, crlf, undo: [], redo: [], saved: .Some(0), merge: false }
+}
+
+/// The file's bytes.
+pub fn Doc.to_bytes(d: Doc) -> std.bytes.Bytes {
+    let size: u64 = 0
+    for l in d.lines { size += l.len() + 2 }
+    let out = std.bytes.Bytes.with_capacity(size)
+    for i in 0..d.lines.len() {
+        if i > 0 { out.push_str(if d.crlf { "\r\n" } else { "\n" }) }
+        out.push_str(d.lines[i])
+    }
+    out
+}
+
+pub fn Doc.is_dirty(d: Doc) -> bool {
+    match d.saved { .Some(depth) => depth != d.undo.len(), .None => true }
+}
+
+pub fn Doc.mark_saved(mut d: Doc) {
+    d.saved = .Some(d.undo.len())
+    d.merge = false
+}
+
+/// Ends the current typing group, so that the next character starts a new undo step.
+pub fn Doc.break_group(mut d: Doc) { d.merge = false }
+
+pub fn Doc.end(d: Doc) -> Pos {
+    let last = d.lines.len() - 1
+    Pos { line: last, col: d.lines[last].len() }
+}
+
+/// The nearest valid place to `p`.
+pub fn Doc.clamp(d: Doc, p: Pos) -> Pos {
+    if p.line >= d.lines.len() { return d.end() }
+    let len = d.lines[p.line].len()
+    if p.col >= len { return Pos { line: p.line, col: len } }
+    Pos { line: p.line, col: d.lines[p.line].floor_char_boundary(p.col) }
+}
+
+/// The text between two places, lines joined with `\n`.
+pub fn Doc.text_range(d: Doc, a: Pos, b: Pos) -> str {
+    if a.line == b.line { return d.lines[a.line][a.col..b.col].clone() }
+    let first = d.lines[a.line].len()
+    let out: str = d.lines[a.line][a.col..first].clone()
+    for i in a.line + 1..b.line {
+        out.push("\n")
+        out.push(d.lines[i])
+    }
+    out.push("\n")
+    out.push(d.lines[b.line][0..b.col])
+    out
+}
+
+/// Replaces the text between `a` and `b`, without history. Returns the end of the new text.
+priv fn Doc.splice(mut d: Doc, a: Pos, b: Pos, text: str) -> Pos {
+    let joined: str = d.lines[a.line][0..a.col].clone()
+    joined.push(text)
+    let tail_len = d.lines[b.line].len() - b.col
+    let last = d.lines[b.line].len()
+    joined.push(d.lines[b.line][b.col..last])
+    let fresh = split_lines(joined)
+    let added = fresh.len()
+    let end = Pos { line: a.line + added - 1, col: fresh[added - 1].len() - tail_len }
+    if added == b.line - a.line + 1 {
+        let i = a.line
+        for l in move fresh {
+            d.lines[i] = l
+            i += 1
+        }
+        return end
+    }
+    let old = std.mem.take(mut d.lines)
+    let out = Vec.with_capacity<str>(old.len() + added)
+    let rest = std.mem.take(mut fresh)
+    let i: u64 = 0
+    for l in move old {
+        if i == a.line { out.append_move(std.mem.take(mut rest)) }
+        if i < a.line || i > b.line { out.push(l) }
+        i += 1
+    }
+    d.lines = out
+    end
+}
+
+/// The end of `text` once inserted at `at`.
+priv fn end_of(at: Pos, text: str) -> Pos {
+    let line = at.line
+    let col = at.col
+    let bytes: [u8] = text
+    for b in bytes {
+        if b == '\n' { line += 1; col = 0 } else { col += 1 }
+    }
+    Pos { line, col }
+}
+
+/// Replaces the text between `a` and `b` and records it. Returns the end of the new text.
+/// Consecutive `typing` edits are undone together.
+pub fn Doc.replace(mut d: Doc, a: Pos, b: Pos, text: str, typing: bool) -> Pos {
+    if a == b && text.is_empty() { return a }
+    let removed = d.text_range(a, b)
+    let end = d.splice(a, b, text)
+    d.redo.clear()
+    if d.saved is .Some(depth) && depth > d.undo.len() { d.saved = .None }
+    let n = d.undo.len()
+    if typing && d.merge && n > 0 && removed.is_empty() && d.undo[n - 1].typing
+        && end_of(d.undo[n - 1].at, d.undo[n - 1].inserted) == a
+    {
+        d.undo[n - 1].inserted.push(text)
+    } else {
+        d.undo.push(Edit { at: a, removed, inserted: text.clone(), typing })
+    }
+    d.merge = typing
+    end
+}
+
+/// Undoes the last step. Returns the start of the change and where the cursor goes.
+pub fn Doc.undo_step(mut d: Doc) -> Option<(Pos, Pos)> {
+    let e = d.undo.pop() catch { NotFound { .. } => return .None }
+    let cur = d.splice(e.at, end_of(e.at, e.inserted), e.removed)
+    let at = e.at
+    d.redo.push(e)
+    d.merge = false
+    .Some((at, cur))
+}
+
+pub fn Doc.redo_step(mut d: Doc) -> Option<(Pos, Pos)> {
+    let e = d.redo.pop() catch { NotFound { .. } => return .None }
+    let cur = d.splice(e.at, end_of(e.at, e.removed), e.inserted)
+    let at = e.at
+    d.undo.push(e)
+    d.merge = false
+    .Some((at, cur))
+}
+
+/// The character boundary before `col`, one whole grapheme cluster back.
+pub fn prev_cluster(s: str, col: u64) -> u64 {
+    // Clusters only read forwards: start again from a nearby ASCII byte, or from the start.
+    let from = col
+    while from > 0 {
+        from -= 1
+        if from + 1 < col && s.byte(from) < 128 { break }
+    }
+    let at = from
+    while at < col {
+        let end = s.cluster_at(at).end
+        if end >= col { break }
+        at = end
+    }
+    at
+}
+
+pub fn next_cluster(s: str, col: u64) -> u64 {
+    if col >= s.len() { s.len() } else { s.cluster_at(col).end }
+}
+
+/// The next match after `from`, going round the end of the text. Ignores case.
+pub fn Doc.find(d: Doc, needle: str, from: Pos) -> Option<Pos> {
+    if needle.is_empty() { return .None }
+    let n = d.lines.len()
+    for k in 0..=n {
+        let line = (from.line + k) % n
+        let start = if k == 0 { std.num.min(from.col, d.lines[line].len()) } else { 0u64 }
+        let hit = try d.lines[line].find_fold_from(needle, start)
+        if hit is .Ok(col) { return .Some(Pos { line, col }) }
+    }
+    .None
+}

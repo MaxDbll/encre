@@ -1,0 +1,67 @@
+namespace bled
+
+/// The pieces painted on the last of `lines`, as "start-end" and a letter for the style.
+priv fn painted(ext: str, lines: Vec<str>) -> str {
+    let c = Colours.for_ext(ext)
+    let spans: Vec<syntax.Span> = []
+    let out: Vec<Paint> = []
+    for l in lines { c.line(l, mut spans, mut out) }
+    let last: view str = lines[lines.len() - 1]
+    let text: str = ""
+    let end = std.u64.MAX
+    let style = terminal.default_style()
+    for p in out {
+        if p.style == terminal.default_style() { continue }
+        // Neighbours of one style read as one piece.
+        if p.start != end || p.style != style {
+            if !text.is_empty() { text.push("> ") }
+            text.push("<")
+        }
+        text.push(last[p.start..p.end])
+        end = p.end
+        style = p.style
+    }
+    if !text.is_empty() { text.push(">") }
+    text
+}
+
+test "markdown blocks" {
+    assert painted("md", ["# Un `mot`"]) == "<# > <Un > <`mot`>"
+    assert painted("md", ["## Titre"]) == "<## Titre>"
+    assert painted("md", ["#hashtag"]) == ""
+    assert painted("md", ["- [x] fait"]) == "<-> <[x]>"
+    assert painted("md", ["12. douze"]) == "<12.>"
+    assert painted("md", ["> cité"]) == "<>>"
+    assert painted("md", ["---"]) == "<--->"
+    assert painted("md", ["| a | b |"]) == "<|> <|> <|>"
+}
+
+test "markdown inside a paragraph" {
+    assert painted("md", ["un **gras** et *penché* et `code`"]) == "<**gras**> <*penché*> <`code`>"
+    assert painted("md", ["mon_nom_long et 2 * 3 * 4"]) == ""
+    assert painted("md", ["voir [ici](x.md), https://a.fr/b)"]) == "<[ici]> <(x.md)> <https://a.fr/b>"
+    assert painted("md", ["\\*pas\\* ouvert **"]) == ""
+    assert painted("md", ["é **à** é"]) == "<**à**>"
+}
+
+test "a fence colours its own language, then closes" {
+    assert painted("md", ["```rust", "let x"]) == "<let>"
+    assert painted("md", ["```", "# pas un titre"]) == ""
+    assert painted("md", ["```rust", "let x", "```", "let **x**"]) == "<**x**>"
+}
+
+test "odd markdown never traps" (seed: u64, mut random: std.Tape) {
+    let bits = ["*", "**", "_", "`", "~~", "[", "](", ")", "<!--", "-->", "\\", "é", " ", "a", "|", "#", ">", "- ", "1.", "https://", "```"]
+    let text: str = ""
+    for _k in 0..24u64 { text.push(bits[random.pick(bits.len())]) }
+    let c = Colours.for_ext("md")
+    let spans: Vec<syntax.Span> = []
+    let out: Vec<Paint> = []
+    for _k in 0..2u64 { c.line(text, mut spans, mut out) }
+    let last: u64 = 0
+    for p in out {
+        assert p.start >= last && p.end > p.start && p.end <= text.len()
+        assert text.is_char_boundary(p.start) && text.is_char_boundary(p.end)
+        last = p.end
+    }
+}

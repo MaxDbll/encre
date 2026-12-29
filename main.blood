@@ -1,0 +1,187 @@
+/// `bled [FILE]`: a small terminal editor that starts at once.
+namespace bled
+
+/// Gives `text` to the system clipboard: `wl-copy` on Wayland, else through the terminal.
+priv fn clip_put(mut h: terminal.Host, wayland: bool, text: str) needs { std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    let sent = false
+    if wayland {
+        let cmd = std.sys.command("wl-copy")
+        // It stays behind to serve the text: it must not hold our pipes.
+        cmd.stdout = .Null
+        cmd.stderr = .Null
+        sent = try {
+            let c = std.sys.spawn_stdin(cmd)?
+            c.write_all(text) catch { std.sys.IoError { .. } => {} }
+            std.sys.PipeChild.close_exit(move c)? == .Code(0)
+        } catch { std.sys.IoError { .. } => false }
+    }
+    if !sent { let _ = h.write(terminal.clip_seq(text)) }
+}
+
+/// The system clipboard's text, when it can be read.
+priv fn clip_get(wayland: bool) -> Option<str> needs { std.sys.Process } {
+    if !wayland { return .None }
+    let cmd = std.sys.command("wl-paste")
+    cmd.args = ["--no-newline", "--type", "text"]
+    cmd.timeout_ns = 1_000_000_000
+    let out = std.sys.Process.run(cmd) catch { _ => return .None }
+    if out.stdout.is_empty() { .None } else { .Some(out.stdout.clone()) }
+}
+
+/// The system clipboard's picture, when it holds one and no text.
+priv fn clip_png(wayland: bool) -> Option<Vec<u8>> needs { std.sys.Process } {
+    if !wayland { return .None }
+    let cmd = std.sys.command("wl-paste")
+    cmd.args = ["--list-types"]
+    cmd.timeout_ns = 1_000_000_000
+    let types = std.sys.Process.run(cmd) catch { _ => return .None }
+    if !types.stdout.contains("image/png") || types.stdout.contains("text/plain") { return .None }
+    cmd.args = ["--type", "image/png"]
+    cmd.timeout_ns = 5_000_000_000
+    let out = std.sys.run_bytes(cmd, 64 * 1024 * 1024) catch { _ => return .None }
+    if out.stdout.is_empty() || out.truncated || out.timed_out { .None } else { .Some(out.stdout.clone()) }
+}
+
+/// A picture on its way from the web.
+struct Fetch { pic: u64, child: std.sys.IoChild, got: std.bytes.Bytes }
+
+const MOST_FETCHED: u64 = 64 * 1024 * 1024
+
+/// Starts `curl` on `src`, so that keys go on being read meanwhile.
+priv fn fetch(pic: u64, src: str) -> Option<Fetch> needs { std.sys.Process } {
+    let cmd = std.sys.command("curl")
+    cmd.args = [
+        "--silent", "--fail", "--location", "--globoff", "--max-redirs", "5", "--max-time", "30",
+        "--max-filesize", "$MOST_FETCHED", "--proto", "=http,https", "--proto-redir", "=http,https",
+        "--url", src.replace(" ", "%20"),
+    ]
+    let how = std.sys.SpawnOptions.piped()
+    how.stdin = .Null
+    how.stderr = .Null
+    cmd.stderr = .Null
+    let child = std.sys.spawn_io(cmd, how) catch { _ => return .None }
+    .Some(Fetch { pic, child, got: std.bytes.Bytes.new() })
+}
+
+priv fn stop(move f: Option<Fetch>) needs { std.sys.Process } {
+    if move f is .Some(f) {
+        let Fetch { child, .. } = move f
+        std.sys.IoChild.abort(move child)
+    }
+}
+
+/// Takes what has come. True when nothing more will.
+priv fn Fetch.pump(mut f: Fetch) -> bool {
+    // Bounded, so that a fast network does not hold the keys.
+    for _k in 0..64u64 {
+        if f.got.len() > MOST_FETCHED { return true }
+        let n = f.child.read_stdout_within(mut f.got, 0) catch { std.sys.IoError { kind, .. } => return kind != .TimedOut }
+        if n == 0 { return true }
+    }
+    false
+}
+
+/// Whether the terminal places pictures by characters, as `pictures.blood` needs.
+priv fn shows_pictures(c: terminal.Caps) -> bool {
+    c.resolve_image_protocol() == .Kitty && c.kind is .Kitty | .Ghostty | .Libghostty
+}
+
+priv fn edit(mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    let h = terminal.Host.open()
+    if !h.is_tty() {
+        let _ = terminal.Host.close(move h)
+        return false
+    }
+    let size = h.size()
+    let u = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
+    let _ = h.set_cursor_shape(.Bar)
+    let wayland = std.sys.Env.var("WAYLAND_DISPLAY").is_some()
+    let input = Vec.filled<u8>(65536, 0)
+    let rev: u64 = 0
+    let coming: Option<Fetch> = .None
+    while !e.done {
+        if is_markdown(e.ext) && shows_pictures(u.caps) {
+            let now = h.size()
+            e.cell_w = now.ws_xpixel.to_u64() / std.num.max(now.ws_col.to_u64(), 1)
+            e.cell_h = now.ws_ypixel.to_u64() / std.num.max(now.ws_row.to_u64(), 1)
+            e.look_for_picture()
+        }
+        e.draw(mut u.grid)
+        let places = e.place_pictures()
+        if !places.is_empty() && !h.write(places) { break }
+        rev += 1
+        let frame = u.present(rev)
+        if !h.show(mut u, frame) { break }
+        // One picture at a time, so that keys are never kept waiting for long.
+        let due = u.wait_deadline(0)
+        if e.wants_picture() {
+            if e.load_picture() is .Some(data) && !h.write(data.view_of()) { break }
+            due = h.now() + 1
+        }
+        let now: Option<Fetch> = match std.mem.take(mut coming) {
+            .Some(f) => .Some(move f),
+            .None => if e.next_online() is .Some(i) {
+                let started = fetch(i, e.pics[i].src)
+                if started is .None { e.not_received(i); due = h.now() + 1 }
+                started
+            } else { .None },
+        }
+        if move now is .Some(f) {
+            if f.pump() {
+                let i = f.pic
+                let Fetch { child, got: bytes, .. } = move f
+                let whole = bytes.len() <= MOST_FETCHED
+                let end = if whole { std.sys.IoChild.close_exit(move child) catch { _ => .Unknown } } else {
+                    std.sys.IoChild.abort(move child)
+                    std.sys.Exit.Unknown
+                }
+                if end == .Code(0) {
+                    if e.take_picture(i, bytes.view_of()) is .Some(data) && !h.write(data.view_of()) { break }
+                } else { e.not_received(i) }
+                due = h.now() + 1
+            } else {
+                // Nothing was there: it was taken above.
+                stop(std.mem.replace(mut coming, Option<Fetch>.Some(move f)))
+                let soon = h.now() + 20_000_000
+                if due == 0 || due > soon { due = soon }
+            }
+        }
+        let got = h.read(due, mut input.view_of_mut())
+        if got < 0 { break }
+        u.keys_from_host(h)
+        while !e.done {
+            match u.read_event(input.view_of()[0..got.to_u64()]) {
+                .None => break,
+                .Key { code, mods, kind, .. } => if kind != terminal.KEY_RELEASE { e.key(code, mods) },
+                .Mouse { kind, button, col, row, mods, .. } => if button == 0 || kind >= terminal.MOUSE_SCROLL_UP { e.mouse(kind, col.to_u64(), row.to_u64(), mods, std.perf.now_ns()) },
+                .Paste { span } => {
+                    let text = std.text.from_utf8_lossy(u.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()])
+                    e.paste_any(text)
+                },
+                .Background { light, .. } => e.light = light,
+                _ => {},
+            }
+            if e.clip_out is .Some(text) { clip_put(mut h, wayland, text) }
+            e.clip_out = .None
+            if e.clip_wanted {
+                if e.takes_picture() && clip_png(wayland) is .Some(png) { e.paste_png(png) } else { e.paste_clip(clip_get(wayland)) }
+            }
+        }
+    }
+    stop(move coming)
+    let _ = h.write(e.drop_pictures())
+    let _ = terminal.Host.close(move h)
+    true
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+        let args = std.os.args()
+        let path = if args.is_empty() { "" } else { args[0].clone() }
+        let e = Editor.open(path) catch {
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("bled: $path n'est pas du texte UTF-8"); return 1 },
+            std.sys.IoError { path: p, kind } => { std.sys.Stdio.eprintln("bled: impossible d'ouvrir $p ($kind)"); return 1 },
+        }
+        if edit(mut e) { 0 } else { std.sys.Stdio.eprintln("bled: il faut un terminal"); 1 }
+    }
+}
