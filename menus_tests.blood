@@ -118,7 +118,7 @@ test "recent files are kept, listed and forgotten" {
         }
         let e = open_at("/h/f5.md")
         e.remember()
-        assert e.recents.len() == 10 && e.recents[0] == "/h/f5.md" && e.recents[1] == "/h/f11.md"
+        assert e.recents.len() == 10 && e.recents[0].path == "/h/f5.md" && e.recents[1].path == "/h/f11.md"
         e.key('r', CTRL)
         let r = rows_of(mut e, 80, 24)
         assert r[1].ends_with(" Récents :") && r[2] == "~/f11.md"
@@ -289,5 +289,61 @@ test "the menus change language, all of it, and the choice is kept" {
         f.config_file = "/h/c/config"
         f.read_config()
         assert f.english && f.tongue_set
+    }
+}
+
+test "a file opens again where the cursor was, and Ctrl+Tab swaps the last two" {
+    provide { std.sys.MemFs } {
+        let long: str = ""
+        for i in 0..200u64 { long.push("ligne $i é\n") }
+        put("/h/a b.md", long)
+        put("/h/b.md", "un\ndeux")
+        // A list written before places were kept.
+        put("/h/state/recents", "/h/perdu.md\n/h/b.md\n")
+        let e = open_at("/h/a b.md")
+        e.remember()
+        e.go(Pos { line: 120, col: 4 }, false)
+        // Nothing unsaved: no question. The lost file is passed over, not made again.
+        e.key(terminal.KEY_TAB, CTRL)
+        assert e.path == "/h/b.md" && e.prompt is .None && e.cur == Pos { line: 0, col: 0 }
+        e.remember()
+        e.go(Pos { line: 1, col: 2 }, false)
+        e.key(terminal.KEY_TAB, CTRL)
+        assert e.path == "/h/a b.md" && e.cur == Pos { line: 120, col: 4 }
+        let r = rows_of(mut e, 80, 24)
+        assert r[0].contains("Ligne 121/") && r[8].contains("ligne") && r[18].contains("ligne")
+        e.remember()
+        // Unsaved text asks first. Escape stays, "n" gives it up, "o" saves it.
+        write_keys(mut e, "x")
+        e.key(terminal.KEY_TAB, CTRL)
+        assert e.prompt is .Leave && e.path == "/h/a b.md"
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.path == "/h/a b.md" && e.doc.is_dirty()
+        e.key(terminal.KEY_TAB, CTRL)
+        write_keys(mut e, "n")
+        assert e.path == "/h/b.md" && e.cur == Pos { line: 1, col: 2 }
+        assert (std.sys.Fs.read_text("/h/a b.md") catch { _ => "" }) == long
+        e.remember()
+        write_keys(mut e, "y")
+        e.key(terminal.KEY_TAB, CTRL)
+        write_keys(mut e, "o")
+        assert e.path == "/h/a b.md" && (std.sys.Fs.read_text("/h/b.md") catch { _ => "" }) == "un\ndeyux"
+        e.remember()
+        // The file got shorter meanwhile, and a broken list is no trouble.
+        e.go(Pos { line: 150, col: 9 }, false)
+        e.keep_place()
+        put("/h/a b.md", "é")
+        let f = open_at("/h/a b.md")
+        f.find_place()
+        assert f.cur.line == 0
+        let _ = rows_of(mut f, 80, 24)
+        put("/h/state/recents", "x:y /h/b.md\n:\n99999999999999999999999:1 /h/a b.md\n/\n")
+        let g = open_at("/h/b.md")
+        g.find_place()
+        assert g.cur == Pos { line: 0, col: 0 }
+        // With no other file there is only a word.
+        put("/h/state/recents", "/h/b.md\n")
+        g.key(terminal.KEY_TAB, CTRL)
+        assert g.path == "/h/b.md" && !g.note.is_empty()
     }
 }

@@ -22,6 +22,9 @@ priv fn bar_of(kind: MenuKind) -> Option<u64> {
 /// An open menu: its items, what was typed to narrow them, and the picked row.
 pub struct Menu { pub kind: MenuKind, pub list: Vec<Item>, pub typed: str, pub pick: u64 }
 
+/// A file opened lately, and where the cursor was in it.
+pub struct Recent { pub path: str, pub at: Pos }
+
 /// What waits for the text to be saved or given up.
 pub enum Next { Quit, New, Open { path: str } }
 
@@ -185,26 +188,50 @@ fn Editor.ask_open(mut e: Editor) needs { std.sys.Fs } {
 fn Editor.list_recents(mut e: Editor) needs { std.sys.Fs } {
     e.read_recents()
     let list: Vec<Item> = []
-    for p in e.recents {
-        if p == e.full { continue }
-        list.push(Item { name: e.short(p), hint: "", words: "", act: .File, path: p.clone() })
+    for r in e.recents {
+        if r.path == e.full || !is_there(r.path) { continue }
+        list.push(Item { name: e.short(r.path), hint: "", words: "", act: .File, path: r.path.clone() })
     }
     if list.is_empty() { e.note = e.t("Aucun autre fichier récent", "No other recent file"); return }
     list.push(Item { name: e.t("Effacer cette liste", "Clear this list"), hint: "", words: "", act: .Forget })
     e.open_menu(.Recents, move list, 0)
 }
 
+/// Whether a file still exists: opening a lost one would start an empty text under its name.
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+
+/// Goes back to the file that was open before this one.
+fn Editor.open_last(mut e: Editor) needs { std.sys.Fs } {
+    e.read_recents()
+    let last = ""
+    for r in e.recents { if last.is_empty() && r.path != e.full && is_there(r.path) { last = r.path.clone() } }
+    if last.is_empty() { e.note = e.t("Aucun autre fichier récent", "No other recent file"); return }
+    e.leave(.Open { path: last })
+}
+
+/// Reads the list. A line is `LINE:COLUMN PATH`, both counted from 0, or only a path.
 priv fn Editor.read_recents(mut e: Editor) needs { std.sys.Fs } {
     if e.recents_file.is_empty() { return }
     let text = std.sys.Fs.read_text(e.recents_file) catch { _ => return }
     e.recents.clear()
-    for l in text.split("\n") { if l.starts_with("/") && e.recents.len() < MOST_RECENTS { e.recents.push(l.clone()) } }
+    for l in text.split("\n") {
+        if e.recents.len() >= MOST_RECENTS { break }
+        let from = l.find("/") catch { _ => continue }
+        let place = l[0..from].trim()
+        let at = Pos { line: 0, col: 0 }
+        let colon = place.find(":") catch { _ => place.len() }
+        if colon < place.len() {
+            at.line = std.num.parse_u64(place[0..colon]) ?? 0
+            at.col = std.num.parse_u64(place[colon + 1..place.len()]) ?? 0
+        }
+        e.recents.push(Recent { path: l[from..l.len()].clone(), at })
+    }
 }
 
 priv fn Editor.write_recents(e: Editor) needs { std.sys.Fs } {
     if e.recents_file.is_empty() { return }
     let text: str = ""
-    for p in e.recents { text.push("$p\n") }
+    for r in e.recents { text.push("${r.at.line}:${r.at.col} ${r.path}\n") }
     // Losing this list is no reason to disturb who writes.
     try {
         std.sys.Fs.make_dir_all(std.path.parent(e.recents_file) catch { _ => return })?
@@ -262,11 +289,38 @@ pub fn Editor.remember(mut e: Editor) needs { std.sys.Fs } {
     if e.disk is .None || e.remembered == e.full { return }
     e.remembered = e.full.clone()
     e.read_recents()
-    let list: Vec<str> = [e.full.clone()]
-    for p in e.recents { if p != e.full && list.len() < MOST_RECENTS { list.push(p.clone()) } }
-    if list == e.recents { return }
+    if !e.recents.is_empty() && e.recents[0].path == e.full { return }
+    let list: Vec<Recent> = [Recent { path: e.full.clone(), at: e.cur }]
+    for r in e.recents { if r.path != e.full && list.len() < MOST_RECENTS { list.push(Recent { path: r.path.clone(), at: r.at }) } }
     e.recents = list
     e.write_recents()
+}
+
+/// Notes where the cursor is, for the next time this file opens.
+pub fn Editor.keep_place(mut e: Editor) needs { std.sys.Fs } {
+    if e.disk is .None { return }
+    // Another window may have changed the list.
+    e.read_recents()
+    for i in 0..e.recents.len() {
+        if e.recents[i].path == e.full && e.recents[i].at != e.cur {
+            e.recents[i].at = e.cur
+            e.write_recents()
+            return
+        }
+    }
+}
+
+/// Goes back to where the cursor was. The file may have changed since: `go` stays inside it.
+pub fn Editor.find_place(mut e: Editor) needs { std.sys.Fs } {
+    if e.disk is .None { return }
+    e.read_recents()
+    let at = Pos { line: 0, col: 0 }
+    for r in e.recents { if r.path == e.full { at = r.at } }
+    if at == (Pos { line: 0, col: 0 }) { return }
+    e.go(at, false)
+    // Some text shows above it, unless it all fits.
+    let rows = e.text_rows()
+    if e.cur.line >= rows { e.top = e.cur.line - rows / 2 }
 }
 
 /// Goes to `next`, after asking what to do of unsaved changes.
@@ -278,6 +332,7 @@ fn Editor.leave(mut e: Editor, move next: Next) needs { std.sys.Fs } {
 /// Does what was waiting.
 fn Editor.go_next(mut e: Editor) needs { std.sys.Fs } {
     let .Some(next) = std.mem.take(mut e.next) else { return }
+    if !(next is .Quit) { e.keep_place() }
     match next {
         .Quit => e.done = true,
         .New => {
@@ -290,6 +345,7 @@ fn Editor.go_next(mut e: Editor) needs { std.sys.Fs } {
                 std.sys.IoError { .. } => { e.note = e.t("Impossible d'ouvrir ${e.short(path)}", "Cannot open ${e.short(path)}"); return },
             }
             e.become(move other)
+            e.find_place()
         },
     }
 }
@@ -364,6 +420,7 @@ fn Editor.open_bar(mut e: Editor, at: u64) {
             key_item(e.t("Nouveau", "New"), "^N", 'n', c),
             key_item(e.t("Ouvrir…", "Open…"), "^O", 'o', c),
             key_item(e.t("Récents…", "Recent…"), "^R", 'r', c),
+            key_item(e.t("Fichier précédent", "Previous file"), "^Tab", terminal.KEY_TAB, c),
             key_item(e.t("Enregistrer", "Save"), "^S", 's', c),
             key_item(e.t("Enregistrer sous…", "Save as…"), e.t("^Maj S", "^Shift S"), 's', s),
             key_item(e.t("Quitter", "Quit"), "^Q", 'q', c),
@@ -609,7 +666,7 @@ fn Editor.draw_menu(mut e: Editor, mut g: terminal.Grid) {
 /// The page of shortcuts, over the text until a key or a click.
 fn Editor.draw_help(e: Editor, mut g: terminal.Grid) {
     let lines = [
-        ("F10", e.t("menus (ou souris en haut)", "menus (or mouse at the top)")), ("^N  ^O  ^R", e.t("nouveau, ouvrir, récents", "new, open, recent")), (e.t("^S  ^Maj S", "^S  ^Shift S"), e.t("enregistrer, sous un autre nom", "save, under another name")),
+        ("F10", e.t("menus (ou souris en haut)", "menus (or mouse at the top)")), ("^N  ^O  ^R", e.t("nouveau, ouvrir, récents", "new, open, recent")), ("^Tab", e.t("fichier précédent", "previous file")), (e.t("^S  ^Maj S", "^S  ^Shift S"), e.t("enregistrer, sous un autre nom", "save, under another name")),
         ("^Z  ^Y", e.t("annuler, rétablir", "undo, redo")), ("^X  ^C  ^V", e.t("couper, copier, coller", "cut, copy, paste")), ("^F  F3  ^G", e.t("chercher, suivant, aller à la ligne", "find, next, go to line")),
         ("^← ^→", e.t("sauter un mot (Maj pour sélectionner)", "jump a word (Shift to select)")), ("^L  ^D  ^A", e.t("prendre la ligne, le mot, tout", "take the line, the word, all")),
         ("Alt ↑ ↓", e.t("déplacer la ligne (Maj la copie)", "move the line (Shift copies it)")), (e.t("^Maj K  ^/", "^Shift K ^/"), e.t("supprimer, commenter la ligne", "delete, comment the line")), (e.t("^Maj L", "^Shift L"), e.t("changer de langage", "change the file type")),

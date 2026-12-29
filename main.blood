@@ -93,6 +93,9 @@ priv fn edit(mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Pro
         return false
     }
     let size = h.size()
+    e.cols = size.ws_col.to_u64()
+    e.rows = size.ws_row.to_u64()
+    e.find_place()
     let u = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
     let _ = h.set_cursor_shape(.Bar)
     let wayland = std.sys.Env.var("WAYLAND_DISPLAY").is_some()
@@ -174,6 +177,7 @@ priv fn edit(mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Pro
     stop(move coming)
     let _ = h.write(e.drop_pictures())
     let _ = terminal.Host.close(move h)
+    e.keep_place()
     true
 }
 

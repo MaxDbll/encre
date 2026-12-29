@@ -49,7 +49,7 @@ pub struct Editor {
     /// The folder last listed, and the home one.
     pub folder: str,
     pub home: str,
-    pub recents: Vec<str>,
+    pub recents: Vec<Recent>,
     /// Where they are kept, empty for nowhere, and the last file added.
     pub recents_file: str,
     pub remembered: str,
@@ -702,6 +702,11 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     }
     if f10 {
         if e.menu.is_some() { e.menu = .None } else if e.head() > 0 { e.open_bar(0) }
+        return
+    }
+    if ctrl && code == terminal.KEY_TAB {
+        e.menu = .None
+        e.open_last()
         return
     }
     if e.menu.is_some() && e.menu_key(code, mods) { return }

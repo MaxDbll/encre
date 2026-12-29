@@ -28,6 +28,7 @@ bench/startup.py fichier.rs MOT 30 ./bled vi nano   # temps d'ouverture
 | Souris tout en haut, ou F10 | la barre de menus |
 | F1 | tous les raccourcis |
 | Ctrl+N, Ctrl+O, Ctrl+R | nouveau texte, ouvrir un fichier, fichiers récents |
+| Ctrl+Tab | revenir au fichier précédent |
 | Ctrl+Maj+S | enregistrer sous un autre nom |
 | Ctrl+Espace | Markdown : menu d'insertion (tableau, case, code, citation, titres, lien…) |
 | Ctrl+B, Ctrl+I, Ctrl+T | Markdown : gras, italique, cocher (ou clic sur la case) |
@@ -50,6 +51,6 @@ bench/startup.py fichier.rs MOT 30 ./bled vi nano   # temps d'ouverture
 
 Couleurs de la fenêtre (`window/kitty.conf`) reprises de blood-lang.org. Dans un autre terminal, bled suit le rouge et les couleurs de ce terminal.
 
-Les 10 derniers fichiers ouverts sont notés dans `~/.local/state/bled/recents`. « Effacer cette liste » (Ctrl+R) la vide.
+Les 10 derniers fichiers ouverts, avec la place du curseur, sont notés dans `~/.local/state/bled/recents`. « Effacer cette liste » (Ctrl+R) la vide.
 
 Le sous-menu Affichage, Infos place les infos (position et langage) en haut, en bas ou nulle part, et montre ou non la ligne, la colonne et le langage. « Langue de l'interface » passe bled en anglais ou en français ; sans choix, bled suit la langue du système. Tout est noté dans `~/.config/bled/config`.
