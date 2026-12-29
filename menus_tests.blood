@@ -218,7 +218,7 @@ test "the infos go up, down or away, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.read_config()
         assert e.infos == .Bottom
-        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nnumbers = on\nmarks = on\nautre = 1\n"
+        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nnumbers = on\nhint = on\nmarks = on\nautre = 1\n"
         e.infos = .Hidden
         for l in rows_of(mut e, 80, 10) { assert !l.contains("  Ln 1") && !l.contains("Markdown") }
     }
@@ -446,6 +446,49 @@ test "the numbers of the lines hide, and clicks still land right" {
                 g.mouse(terminal.MOUSE_PRESS, cols - 1, rows - 1, 0, 0)
             } }
         }
+    }
+}
+
+test "the main keys show at the start, until a key or a click, unless hidden" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un\ndeux")
+        for way in 0..4u64 {
+            let e = open_at("/h/a.md")
+            e.hint = true
+            let r = rows_of(mut e, 80, 10)
+            assert r[9] == "F2 menus   F1 raccourcis   ^Q quitter" && r[1] == "1  un"
+            if way == 0 { e.key(terminal.KEY_DOWN, 0) }
+            else if way == 1 { e.mouse(terminal.MOUSE_PRESS, 6, 2, 0, 0) }
+            else if way == 2 { e.mouse(terminal.MOUSE_PRESS, 6, 9, 0, 0) }
+            else { e.paste("x") }
+            assert rows_of(mut e, 80, 10)[9] == ""
+            // A click on it only takes it away.
+            assert e.cur.line == (if way < 2 { 1 } else { 0u64 })
+        }
+        // The infos share its row.
+        let e = open_at("/h/a.md")
+        e.hint = true
+        e.infos = .Bottom
+        let r = rows_of(mut e, 80, 10)
+        assert r[9].starts_with("F2 menus") && r[9].ends_with("Markdown")
+        // The welcome tells it already, when it has the room.
+        e = open_at("")
+        e.hint = true
+        assert rows_of(mut e, 80, 24)[23] == "" && rows_of(mut e, 80, 10)[9].starts_with("F2 menus")
+        for cols in 1..=12u64 { for rows in 1..=8u64 { let _ = rows_of(mut e, cols, rows) } }
+        // Hidden from the menu for good.
+        e = open_at("/h/a.md")
+        e.config_file = "/h/c/config"
+        e.key(F10, 0)
+        e.key(terminal.KEY_LEFT, 0)
+        for _k in 0..5u64 { e.key(terminal.KEY_DOWN, 0) }
+        assert rows_of(mut e, 80, 14)[6].ends_with("Masquer l'aide au départ")
+        e.key(terminal.KEY_ENTER, 0)
+        let f = open_at("/h/a.md")
+        f.config_file = "/h/c/config"
+        f.read_config()
+        f.hint = true
+        assert f.no_hint && rows_of(mut f, 80, 10)[9] == ""
     }
 }
 

@@ -119,7 +119,7 @@ Click, drag, double-click for a word, triple-click for a line, Shift+click, whee
 
 ## Settings
 
-Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, the Markdown marks, and the language of the interface (English or French). encre follows the language of your system until you choose.
+Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, the hint at the start, the Markdown marks, and the language of the interface (English or French). encre follows the language of your system until you choose.
 
 The choices are kept in `~/.config/encre/config`, which you can also edit:
 
@@ -127,6 +127,7 @@ The choices are kept in `~/.config/encre/config`, which you can also edit:
 infos = top
 show = line total column type
 numbers = on
+hint = on
 marks = on
 language = en
 ```
@@ -134,6 +135,7 @@ language = en
 - `infos`: `top`, `bottom` or `hidden`
 - `show`: leave a word out to hide it; `total` is the number of lines
 - `numbers`: `on` or `off`, the line numbers on the left
+- `hint`: `on` shows the main keys at the bottom when encre starts, until the first key or click
 - `marks`: `on` keeps `#`, `**` and the others in sight, in grey; with `off`, only the line you are on shows them
 - `language`: `en` or `fr`
 

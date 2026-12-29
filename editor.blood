@@ -68,6 +68,10 @@ pub struct Editor {
     pub ticked: bool,
     /// Whether the lines go without their numbers.
     pub no_numbers: bool,
+    /// Whether the main keys show at the bottom, until the first key or click.
+    pub hint: bool,
+    /// Whether they never do.
+    pub no_hint: bool,
     /// Whether the menus and messages are in English rather than French.
     pub english: bool,
     /// Whether that was chosen, and not taken from the system.
@@ -159,7 +163,7 @@ pub fn Editor.new(text: str, path: str, cols: u64, rows: u64) -> Editor {
     let doc = Doc.from_text(text)
     let indent = indent_of(doc)
     Editor {
-        doc, path: path.clone(), full: path.clone(), title_full: false, cur: Pos { line: 0, col: 0 }, anchor: .None, want: 0, top: 0, left: 0, skip: 0, cells: [], starts: [], hang: 0, menu: .None, next: .None, over_top: false, help: false, folder: "", pictures_from: "", home: "", recents: [], recents_file: "", remembered: "", infos: .Top, no_line: false, total: false, no_column: false, no_lang: false, ticked: false, no_numbers: false, english: false, tongue_set: false, config_file: "", out: "", era: 0, pics: [], pic: .None, on_pic: false, marks: [], cell_w: 0, cell_h: 0,
+        doc, path: path.clone(), full: path.clone(), title_full: false, cur: Pos { line: 0, col: 0 }, anchor: .None, want: 0, top: 0, left: 0, skip: 0, cells: [], starts: [], hang: 0, menu: .None, next: .None, over_top: false, help: false, folder: "", pictures_from: "", home: "", recents: [], recents_file: "", remembered: "", infos: .Top, no_line: false, total: false, no_column: false, no_lang: false, ticked: false, no_numbers: false, hint: false, no_hint: false, english: false, tongue_set: false, config_file: "", out: "", era: 0, pics: [], pic: .None, on_pic: false, marks: [], cell_w: 0, cell_h: 0,
         ext: ext_of(path), states: [], spans: [], paints: [], prompt: .None, input: "", note: "", clip: "",
         clip_out: .None, clip_wanted: false, clip_line: false, sought: "", click_at: 0, click_pos: Pos { line: 0, col: 0 }, click_cell: (0, 0), clicks: 0, disk: .None, indent, cols, rows, show_marks: true, light: false, done: false,
     }
@@ -348,6 +352,7 @@ priv fn Editor.forget_colours(mut e: Editor, line: u64) {
 }
 
 fn Editor.change(mut e: Editor, a: Pos, b: Pos, text: str, typing: bool) {
+    e.hint = false
     let end = e.doc.replace(a, b, text, typing)
     e.forget_colours(a.line)
     e.anchor = .None
@@ -696,6 +701,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     let bar = code == terminal.KEY_F1 + 1 || code == terminal.KEY_F1 + 9
     if code >= terminal.KEY_F1 && code <= 0xF8FF && !f1 && !f3 && !bar { return }
     e.note = ""
+    e.hint = false
     // Whoever types is done with the mouse.
     e.over_top = false
     if e.help { e.help = false; return }
@@ -859,6 +865,10 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
     let press = kind == terminal.MOUSE_PRESS
     if kind == terminal.MOUSE_MOVE { e.hover(col, row); return }
     e.over_top = row == 0
+    if e.shows_hint() {
+        e.hint = false
+        if press && row + 1 == e.rows { return }
+    }
     if press && e.help { e.help = false; return }
     if e.menu.is_some() {
         // A menu keeps the mouse to itself.
@@ -1080,7 +1090,13 @@ fn Editor.head(e: Editor) -> u64 { if e.rows >= 4 { 1 } else { 0 } }
 fn Editor.t(e: Editor, fr: str, en: str) -> str { if e.english { en.clone() } else { fr.clone() } }
 
 /// Rows of the bottom bar. Unless it holds the infos, it is only there to ask or tell something.
-fn Editor.foot(e: Editor) -> u64 { if e.rows > 1 && (e.infos == .Bottom && !(e.no_line && e.no_column && e.no_lang) || !(e.prompt is .None) || !e.note.is_empty()) { 1 } else { 0 } }
+fn Editor.foot(e: Editor) -> u64 { if e.rows > 1 && (e.infos == .Bottom && !(e.no_line && e.no_column && e.no_lang) || !(e.prompt is .None) || !e.note.is_empty() || e.shows_hint()) { 1 } else { 0 } }
+
+/// Whether the main keys show at the bottom. The welcome already tells them.
+fn Editor.shows_hint(e: Editor) -> bool { e.hint && !e.no_hint && e.rows >= 6 && e.prompt is .None && e.note.is_empty() && !(e.is_blank() && e.has_welcome()) }
+
+/// Whether the window has room for the welcome.
+priv fn Editor.has_welcome(e: Editor) -> bool { e.rows >= 20 && e.cols >= 50 }
 
 fn Editor.text_rows(e: Editor) -> u64 { std.num.max(e.rows, e.head() + e.foot() + 1) - e.head() - e.foot() }
 
@@ -1378,7 +1394,7 @@ const DROP: [str; 10] = [
 ]
 
 priv fn Editor.draw_welcome(e: Editor, mut g: terminal.Grid) {
-    if e.rows < 20 || e.cols < 50 { return }
+    if !e.has_welcome() { return }
     let red = terminal.default_style()
     red.fg = terminal.ansi(terminal.ANSI_RED)
     let faint = terminal.default_style()
@@ -1399,7 +1415,9 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     let bar = terminal.default_style()
     bar.bg = terminal.palette(if e.light { 254 } else { 236 })
     bar.fg = terminal.palette(if e.light { 240 } else { 250 })
-    for i in 0..e.cols { let _ = terminal.put_str(mut g, i, row, " ", bar) }
+    let hint = e.shows_hint()
+    // Alone, the hint goes without the band, to stay discreet.
+    if !hint || e.infos == .Bottom { for i in 0..e.cols { let _ = terminal.put_str(mut g, i, row, " ", bar) } }
     let told = bar
     told.fg = terminal.Color.Default
     let ask = match e.prompt {
@@ -1419,6 +1437,11 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
         return
     }
     let left = " ${e.note}"
+    if hint {
+        left = e.t(" F2 menus   F1 raccourcis   ^Q quitter", " F2 menus   F1 shortcuts   ^Q quit")
+        if e.infos != .Bottom { told = terminal.default_style() }
+        told.fg = terminal.ansi(terminal.ANSI_BRIGHT_BLACK)
+    }
     let _ = terminal.put_str_range(mut g, 0, row, e.cols, left, 0, left.len(), told)
     if e.infos == .Bottom { e.draw_infos(mut g, row, bar) }
 }
