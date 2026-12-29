@@ -1,4 +1,4 @@
-namespace bled
+namespace encre
 
 priv const F10: u32 = terminal.KEY_F1 + 9
 
@@ -46,7 +46,7 @@ test "the bar shows under the mouse or with F10, and its menus run" {
         e.key(terminal.KEY_ESCAPE, 0)
         assert e.menu is .None
         e.key(terminal.KEY_F1, 0)
-        assert rows_of(mut e, 80, 24)[2].contains("RACCOURCIS") && rows_of(mut e, 80, 24)[2].ends_with("bled $VERSION")
+        assert rows_of(mut e, 80, 24)[2].contains("RACCOURCIS") && rows_of(mut e, 80, 24)[2].ends_with("encre $VERSION")
         e.key('x', 0)
         assert !e.help && body(e) == "un"
     }
@@ -402,18 +402,18 @@ test "an emptied text without a name is a fresh start, an emptied file is not" {
     provide { std.sys.MemFs } {
         let e = open_at("")
         write_keys(mut e, "ab")
-        assert !rows_of(mut e, 80, 24)[14].contains("BLED") && rows_of(mut e, 80, 24)[0].contains("Sans nom •")
+        assert !rows_of(mut e, 80, 24)[14].contains("ENCRE") && rows_of(mut e, 80, 24)[0].contains("Sans nom •")
         e.key(terminal.KEY_BACKSPACE, 0)
         e.key(terminal.KEY_BACKSPACE, 0)
         let r = rows_of(mut e, 80, 24)
-        assert r[14].ends_with("BLED") && !r[0].contains("•")
+        assert r[14].ends_with("ENCRE") && !r[0].contains("•")
         // What was taken away can still come back.
         e.key('z', CTRL)
         assert !body(e).is_empty()
         e.key('y', CTRL)
         // Two empty lines are a text.
         write_keys(mut e, "\n")
-        assert !rows_of(mut e, 80, 24)[14].contains("BLED")
+        assert !rows_of(mut e, 80, 24)[14].contains("ENCRE")
         e.key('q', CTRL)
         assert e.prompt is .Leave && !e.done
         e.key(terminal.KEY_ESCAPE, 0)
@@ -423,7 +423,7 @@ test "an emptied text without a name is a fresh start, an emptied file is not" {
         put("/h/a.md", "x")
         let f = open_at("/h/a.md")
         f.key(terminal.KEY_DELETE, 0)
-        assert body(f) == "" && !rows_of(mut f, 80, 24)[14].contains("BLED")
+        assert body(f) == "" && !rows_of(mut f, 80, 24)[14].contains("ENCRE")
         f.key('q', CTRL)
         assert f.prompt is .Leave && !f.done
     }

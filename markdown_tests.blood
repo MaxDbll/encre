@@ -1,4 +1,4 @@
-namespace bled
+namespace encre
 
 
 priv fn md(text: str) -> Editor { Editor.new(text, "n.md", 40, 20) }
@@ -369,12 +369,12 @@ test "a new text is Markdown, and the bar changes its language" {
 test "the welcome leaves with the first letter, and a title is a label" {
     provide { std.sys.MemFs } {
         let e = Editor.open("") catch { _ => return }
-        assert rows_of(mut e, 80, 24)[14] == "BLED"
+        assert rows_of(mut e, 80, 24)[14] == "ENCRE"
         write_keys(mut e, "# T\n")
         let g = terminal.new_grid(80, 24)
         e.draw(mut g)
         // A blank on both sides, in place of the mark.
         assert terminal.cell_text(g, 5, 1) == " " && terminal.cell_text(g, 6, 1) == "T"
-        assert !rows_of(mut e, 80, 24)[14].contains("BLED")
+        assert !rows_of(mut e, 80, 24)[14].contains("ENCRE")
     }
 }

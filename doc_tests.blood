@@ -1,4 +1,4 @@
-namespace bled
+namespace encre
 
 priv fn text_of(d: Doc) -> str { d.to_bytes().to_str() ?? "?" }
 

@@ -1,4 +1,4 @@
-namespace bled
+namespace encre
 
 /// The pieces painted on the last of `lines`, as "start-end" and a letter for the style.
 priv fn painted(ext: str, lines: Vec<str>) -> str {

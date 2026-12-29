@@ -1,6 +1,6 @@
 /// Pictures under Markdown lines, through the Kitty graphics protocol: the terminal holds the
 /// pixels, and special characters in the grid say which part of which picture goes where.
-namespace bled
+namespace encre
 
 @derive(Copy, Eq)
 pub enum PicState {

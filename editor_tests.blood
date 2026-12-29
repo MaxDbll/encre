@@ -1,4 +1,4 @@
-namespace bled
+namespace encre
 
 priv fn saved_text(e: Editor) -> str { e.doc.to_bytes().to_str() ?? "?" }
 

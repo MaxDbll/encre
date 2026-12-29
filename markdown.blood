@@ -1,5 +1,5 @@
 /// Help to write Markdown: lists that go on, marks around text, and what the insert menu makes.
-namespace bled
+namespace encre
 
 /// What starts a line: blanks and quotes up to `from`, then a list mark, then the text.
 @derive(Copy)

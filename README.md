@@ -1,12 +1,14 @@
-# bled
+# encre
 
 **A Markdown editor for the terminal, ready in 2 milliseconds.**
 
-bled opens before you notice, shows your Markdown formatted while you write it, and uses the shortcuts you already know. It is written in [Blood](https://github.com/anomalyco/blood).
+encre opens before you notice, shows your Markdown formatted while you write it, and uses the shortcuts you already know. It is written in [Blood](https://github.com/anomalyco/blood).
 
-![bled showing a Markdown file with a to-do list, a table, code and a picture](docs/bled.png)
+*Encre* is French for ink. "Sang d'encre", blood of ink, is what you make when you worry: this editor is here so you don't.
 
-## Why bled
+![encre showing a Markdown file with a to-do list, a table, code and a picture](docs/encre.png)
+
+## Why encre
 
 - **Instant.** 1.7 ms from launch to text on screen, against 4.0 ms for `vi` and 5.4 ms for `nano` on the same machine.
 - **Nothing to learn.** Ctrl+S, Ctrl+Z, Shift to select, a mouse that works, and a menu bar when you want one.
@@ -14,24 +16,24 @@ bled opens before you notice, shows your Markdown formatted while you write it, 
 - **Your files stay yours.** Plain text, no account, and nothing is downloaded unless you click.
 - **Code too.** Syntax colours for more than twenty languages.
 
-## What bled is not
+## What encre is not
 
 An IDE. There is no code completion, no plugins and no tabs. One window holds one file, and Ctrl+Tab goes back to the previous one.
 
 ## Install
 
-You need Blood 0.0.26. bled has only been tried on Linux.
+You need Blood 0.0.26. encre has only been tried on Linux.
 
 ```sh
-blood build -o ./bled
-./bled notes.md          # in the terminal you are in
-./bled-window notes.md   # in its own window, without a title bar (needs Kitty)
+blood build -o ./encre
+./encre notes.md          # in the terminal you are in
+./encre-window notes.md   # in its own window, without a title bar (needs Kitty)
 ```
 
 To call it from anywhere, link both commands into a folder of your `PATH`:
 
 ```sh
-ln -s "$PWD/bled" "$PWD/bled-window" ~/.local/bin/
+ln -s "$PWD/encre" "$PWD/encre-window" ~/.local/bin/
 ```
 
 Pictures need Kitty or Ghostty. On Wayland, copy and paste use `wl-clipboard`. Pictures from the web are loaded with `curl`.
@@ -44,7 +46,7 @@ Move the mouse to the top row, or press F10. The bar goes away by itself.
 
 ## Shortcuts
 
-F1 shows the main ones inside bled, with its version. `bled --version` prints it too.
+F1 shows the main ones inside encre, with its version. `encre --version` prints it too.
 
 ### Files
 
@@ -55,7 +57,7 @@ F1 shows the main ones inside bled, with its version. `bled --version` prints it
 | Ctrl+S, Ctrl+Shift+S | save, save under another name |
 | Ctrl+Q or Ctrl+W | quit |
 
-bled asks before it leaves a text with unsaved changes. A file opens again where the cursor was.
+encre asks before it leaves a text with unsaved changes. A file opens again where the cursor was.
 
 ### Editing
 
@@ -92,9 +94,9 @@ Click, drag, double-click for a word, triple-click for a line, Shift+click, whee
 
 ## Settings
 
-Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, and the language of the interface (English or French). bled follows the language of your system until you choose.
+Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, and the language of the interface (English or French). encre follows the language of your system until you choose.
 
-The choices are kept in `~/.config/bled/config`, which you can also edit:
+The choices are kept in `~/.config/encre/config`, which you can also edit:
 
 ```
 infos = top
@@ -108,19 +110,19 @@ language = en
 - `numbers`: `on` or `off`, the line numbers on the left
 - `language`: `en` or `fr`
 
-The last 10 files, with the place of the cursor, are kept in `~/.local/state/bled/recents`. "Clear this list" in the recent files (Ctrl+R) empties it.
+The last 10 files, with the place of the cursor, are kept in `~/.local/state/encre/recents`. "Clear this list" in the recent files (Ctrl+R) empties it.
 
-The colours of `bled-window` are in `window/kitty.conf`, after blood-lang.org. In any other terminal, bled uses the colours of that terminal.
+The colours of `encre-window` are in `window/kitty.conf`, after blood-lang.org. In any other terminal, encre uses the colours of that terminal.
 
 ## Development
 
 ```sh
 blood check
 blood test
-bench/startup.py FILE WORD 30 ./bled vi nano   # time to open; WORD is on the first screen of FILE
+bench/startup.py FILE WORD 30 ./encre vi nano   # time to open; WORD is on the first screen of FILE
 ```
 
-To release a version, change its number in `package.blood` and in `VERSION` (`editor.blood`), a test checks that they match, then tag the commit: `git tag -a v0.1.0 -m "bled 0.1.0"`.
+To release a version, change its number in `package.blood` and in `VERSION` (`editor.blood`), a test checks that they match, then tag the commit: `git tag -a v0.1.0 -m "encre 0.1.0"`.
 
 | File | Content |
 |---|---|

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Opens encre in its own window, without a title bar: encre-window [FILE]
+here=$(dirname "$(realpath "$0")")
+# After an error, keep the window open long enough to read it.
+exec kitty --config "$here/window/kitty.conf" --class encre --title "${1:-encre}" \
+    sh -c '"$0" "$@" || { case "${LC_ALL:-${LC_MESSAGES:-$LANG}}" in fr*) m="Entrée pour fermer" ;; *) m="Enter to close" ;; esac; printf "\n%s " "$m"; read -r _; }' "$here/encre" "$@"

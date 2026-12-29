@@ -1,7 +1,7 @@
 Package {
-    name: "bled"
+    name: "encre"
     version: "0.1.0"
-    entry: "bled.main"
+    entry: "encre.main"
     ffi: Ffi {}
     deps: [Dep { name: "syntax", source: .Blood }, Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }, Dep { name: "image", source: .Blood }, Dep { name: "ui.tokens", source: .Blood }]
 }

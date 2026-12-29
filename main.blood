@@ -1,5 +1,5 @@
-/// `bled [FILE]`: a small terminal editor that starts at once.
-namespace bled
+/// `encre [FILE]`: a small terminal editor that starts at once.
+namespace encre
 
 /// Gives `text` to the system clipboard: `wl-copy` on Wayland, else through the terminal.
 priv fn clip_put(mut h: terminal.Host, wayland: bool, text: str) needs { std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
@@ -186,10 +186,10 @@ priv fn set_up(mut e: Editor) needs { std.sys.Env, std.sys.Fs } {
     e.home = std.sys.Env.var("HOME") ?? ""
     let state = std.sys.Env.var("XDG_STATE_HOME") ?? ""
     if state.is_empty() && !e.home.is_empty() { state = "${e.home}/.local/state" }
-    if !state.is_empty() { e.recents_file = "$state/bled/recents" }
+    if !state.is_empty() { e.recents_file = "$state/encre/recents" }
     let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
     if config.is_empty() && !e.home.is_empty() { config = "${e.home}/.config" }
-    if !config.is_empty() { e.config_file = "$config/bled/config" }
+    if !config.is_empty() { e.config_file = "$config/encre/config" }
     // French for a French system, unless the menus chose.
     for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         let v = std.sys.Env.var(name) ?? ""
@@ -204,24 +204,24 @@ pub fn main() -> u8 {
         let path = if args.is_empty() { "" } else { args[0].clone() }
         // A file of that name still opens as `./--version`.
         if path == "--version" || path == "-V" {
-            std.sys.Stdio.write_out("bled $VERSION\n") catch { _ => return 1 }
+            std.sys.Stdio.write_out("encre $VERSION\n") catch { _ => return 1 }
             return 0
         }
         let e = Editor.open(path) catch {
             std.Malformed { .. } => {
                 let n = Editor.new("", "", 80, 24)
                 set_up(mut n)
-                std.sys.Stdio.eprintln(n.t("bled: $path n'est pas du texte UTF-8", "bled: $path is not UTF-8 text"))
+                std.sys.Stdio.eprintln(n.t("encre: $path n'est pas du texte UTF-8", "encre: $path is not UTF-8 text"))
                 return 1
             },
             std.sys.IoError { path: p, kind } => {
                 let n = Editor.new("", "", 80, 24)
                 set_up(mut n)
-                std.sys.Stdio.eprintln(n.t("bled: impossible d'ouvrir $p ($kind)", "bled: cannot open $p ($kind)"))
+                std.sys.Stdio.eprintln(n.t("encre: impossible d'ouvrir $p ($kind)", "encre: cannot open $p ($kind)"))
                 return 1
             },
         }
         set_up(mut e)
-        if edit(mut e) { 0 } else { std.sys.Stdio.eprintln(e.t("bled: il faut un terminal", "bled: a terminal is needed")); 1 }
+        if edit(mut e) { 0 } else { std.sys.Stdio.eprintln(e.t("encre: il faut un terminal", "encre: a terminal is needed")); 1 }
     }
 }

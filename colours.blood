@@ -1,5 +1,5 @@
 /// Colours for one line at a time: code through the `syntax` package, Markdown here.
-namespace bled
+namespace encre
 
 /// What a formatted line draws in place of the bytes themselves.
 @derive(Copy, Eq)

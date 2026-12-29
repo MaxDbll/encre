@@ -1,5 +1,5 @@
 /// Text model: lines, edits and undo history. It knows nothing about the terminal.
-namespace bled
+namespace encre
 
 /// A place in the text: a line and a byte offset in it, always on a character boundary.
 @derive(Copy, Eq, Show)
