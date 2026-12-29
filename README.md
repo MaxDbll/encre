@@ -17,7 +17,7 @@ encre opens before you notice, shows your Markdown formatted while you write it,
 
 *Encre* is French for ink. "Sang d'encre", blood of ink, is what you make when you worry: this editor is here so you don't.
 
-![encre showing a Markdown file with a to-do list, a table, code and a picture](docs/encre.png)
+![In a terminal, encre opens weekend.md; Ctrl+Space inserts a picture picked from a folder, then Ctrl+E hides the Markdown marks](docs/demo.gif)
 
 ## Why encre
 
@@ -26,6 +26,12 @@ encre opens before you notice, shows your Markdown formatted while you write it,
 - **Markdown as you mean it.** Headings, bold, code and pictures show formatted, with the marks in grey. Ctrl+E hides the marks and draws the tables and to-do boxes; only the line you are on then shows its own.
 - **Your files stay yours.** Plain text, no account, and nothing is downloaded unless you click.
 - **Code too.** Syntax colours for more than twenty languages.
+
+With the marks hidden:
+
+![encre showing a Markdown file with a to-do list, a table, code and a picture](docs/encre.png)
+
+Without a file:
 
 ![encre without a file: a red drop and the first shortcuts](docs/welcome.png)
 
