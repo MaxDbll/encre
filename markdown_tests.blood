@@ -378,3 +378,44 @@ test "the welcome leaves with the first letter, and a title is a label" {
         assert !rows_of(mut e, 80, 24)[14].contains("ENCRE")
     }
 }
+
+test "a click ticks a box, drawn or raw, and beside it only moves the cursor" {
+    provide { std.sys.MemFs } {
+        let e = md("ici\n- [ ] a\n  - [x] b")
+        let _ = rows_of(mut e, 40, 8)
+        // The blank after the drawn box, then a shaking hand.
+        e.mouse(terminal.MOUSE_PRESS, 6, 2, 0, 0)
+        e.mouse(terminal.MOUSE_DRAG, 6, 2, 0, 0)
+        e.mouse(terminal.MOUSE_DRAG, 7, 2, 0, 0)
+        assert body(e) == "ici\n- [x] a\n  - [x] b" && e.range() is .None && e.cur.line == 0
+        // The text after it takes the cursor, and the line shows its marks.
+        e.mouse(terminal.MOUSE_PRESS, 7, 2, 0, 0)
+        assert body(e) == "ici\n- [x] a\n  - [x] b" && e.cur.line == 1
+        assert rows_of(mut e, 40, 8)[2] == "2  - [x] a"
+        for col in 7..=9u64 { e.mouse(terminal.MOUSE_PRESS, col, 2, 0, 0) }
+        assert body(e) == "ici\n- [ ] a\n  - [x] b"
+        // The dash and the letter are only text.
+        e.mouse(terminal.MOUSE_PRESS, 5, 2, 0, 0)
+        assert e.cur == Pos { line: 1, col: 0 }
+        e.mouse(terminal.MOUSE_PRESS, 11, 2, 0, 0)
+        assert body(e) == "ici\n- [ ] a\n  - [x] b" && e.cur == Pos { line: 1, col: 6 }
+        // In a block of code it is code.
+        let f = md("ici\n```\n- [ ] a\n```\n- [ ] b")
+        for _k in 0..2u64 {
+            let _ = rows_of(mut f, 40, 8)
+            f.mouse(terminal.MOUSE_PRESS, 7, 3, 0, 0)
+        }
+        assert f.cur.line == 2
+        f.mouse(terminal.MOUSE_PRESS, 5, 5, 0, 0)
+        assert body(f) == "ici\n```\n- [ ] a\n```\n- [x] b"
+        // Raw everywhere, and in code, where it is no box.
+        e.live = false
+        let _ = rows_of(mut e, 40, 8)
+        e.mouse(terminal.MOUSE_PRESS, 10, 3, 0, 0)
+        assert body(e) == "ici\n- [ ] a\n  - [ ] b"
+        e.ext = "rs"
+        let _ = rows_of(mut e, 40, 8)
+        e.mouse(terminal.MOUSE_PRESS, 10, 3, 0, 0)
+        assert body(e) == "ici\n- [ ] a\n  - [ ] b"
+    }
+}
