@@ -156,8 +156,11 @@ To release a version, change its number in `package.blood` and in `VERSION` (`ed
 | File | Content |
 |---|---|
 | `doc.blood` | the text and its history, without anything of the terminal |
-| `editor.blood` | keys, layout and drawing |
-| `menus.blood` | the menu bar, opening files, recent files, settings and help |
+| `editor.blood` | the state, edits, keys and mouse |
+| `screen.blood` | cutting lines into rows, and drawing |
+| `files.blood` | opening, saving, folders and recent files |
+| `menus.blood` | the menu bar, the lists and the page of shortcuts |
+| `settings.blood` | what the menus choose, and its file |
 | `markdown.blood` | help with writing Markdown, and the insert menu |
 | `pictures.blood` | pictures under the text |
 | `colours.blood` | syntax colours, Markdown included |
