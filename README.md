@@ -41,21 +41,40 @@ An IDE. There is no code completion, no plugins and no tabs. One window holds on
 
 ## Install
 
-You need Blood 0.0.26. encre runs on Linux and on macOS (tried on Apple silicon).
+### Linux, ready to run
+
+Nothing to compile, and no need for Blood. One program of 2 MB that needs no library, for any Linux on a 64-bit PC (x86-64):
+
+```sh
+mkdir -p ~/.local/share ~/.local/bin
+curl -fL https://github.com/MaxDbll/encre/releases/latest/download/encre-linux-x86_64.tar.gz | tar -xz -C ~/.local/share
+ln -sf ~/.local/share/encre/encre ~/.local/share/encre/encre-window ~/.local/bin/
+```
+
+Then:
+
+```sh
+encre notes.md          # in the terminal you are in
+encre-window notes.md   # in its own window, without a title bar (needs Kitty)
+```
+
+If the command is not found, `~/.local/bin` is not in your `PATH`: open a new session, or add it there.
+
+To update, run the same lines again. To remove encre, delete `~/.local/share/encre` and the two links in `~/.local/bin`.
+
+### macOS, or from the source
+
+You need [Blood](https://github.com/anomalyco/blood) 0.0.26. encre runs on Linux and on macOS (tried on Apple silicon).
 
 ```sh
 git clone https://github.com/MaxDbll/encre
 cd encre
 blood build -o ./encre
-./encre notes.md          # in the terminal you are in
-./encre-window notes.md   # in its own window, without a title bar (needs Kitty)
+mkdir -p ~/.local/bin
+ln -sf "$PWD/encre" "$PWD/encre-window" ~/.local/bin/
 ```
 
-To call it from anywhere, link both commands into a folder of your `PATH`:
-
-```sh
-ln -s "$PWD/encre" "$PWD/encre-window" ~/.local/bin/
-```
+### What some features need
 
 Pictures need Kitty or Ghostty. On Wayland, copy and paste use `wl-clipboard`; macOS has what it takes. Pictures from the web are loaded with `curl`.
 
@@ -151,7 +170,7 @@ blood test
 bench/startup.py FILE WORD 30 ./encre vi nano   # time to open; WORD is on the first screen of FILE
 ```
 
-To release a version, change its number in `package.blood` and in `VERSION` (`editor.blood`), a test checks that they match, then tag the commit: `git tag -a vX.Y.Z -m "encre X.Y.Z"`. New features raise the middle number, fixes alone the last one.
+To release a version, change its number in `package.blood` and in `VERSION` (`editor.blood`), a test checks that they match, then tag the commit: `git tag -a vX.Y.Z -m "encre X.Y.Z"`. New features raise the middle number, fixes alone the last one. `./release.sh` then builds the archive for Linux (it needs Podman the first time), to attach to the release on GitHub.
 
 | File | Content |
 |---|---|
