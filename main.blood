@@ -1,11 +1,20 @@
 /// `encre [FILE]`: a small terminal editor that starts at once.
 namespace encre
 
-/// Gives `text` to the system clipboard: `wl-copy` on Wayland, else through the terminal.
+/// Runs one of the clipboard tools of macOS, which lose accents without a UTF-8 locale.
+priv fn mac_clip(tool: str) -> std.sys.Command {
+    let cmd = std.sys.command("env")
+    cmd.args = ["LC_ALL=en_US.UTF-8", tool.clone()]
+    cmd.timeout_ns = 1_000_000_000
+    cmd
+}
+
+/// Gives `text` to the system clipboard: `wl-copy` on Wayland, `pbcopy` on macOS, else through the
+/// terminal.
 priv fn clip_put(mut h: terminal.Host, wayland: bool, text: str) needs { std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
     let sent = false
-    if wayland {
-        let cmd = std.sys.command("wl-copy")
+    if wayland || std.os.macos() {
+        let cmd = if wayland { std.sys.command("wl-copy") } else { mac_clip("pbcopy") }
         // It stays behind to serve the text: it must not hold our pipes.
         cmd.stdout = .Null
         cmd.stderr = .Null
@@ -20,9 +29,9 @@ priv fn clip_put(mut h: terminal.Host, wayland: bool, text: str) needs { std.sys
 
 /// The system clipboard's text, when it can be read.
 priv fn clip_get(wayland: bool) -> Option<str> needs { std.sys.Process } {
-    if !wayland { return .None }
-    let cmd = std.sys.command("wl-paste")
-    cmd.args = ["--no-newline", "--type", "text"]
+    if !wayland && !std.os.macos() { return .None }
+    let cmd = if wayland { std.sys.command("wl-paste") } else { mac_clip("pbpaste") }
+    if wayland { cmd.args = ["--no-newline", "--type", "text"] }
     cmd.timeout_ns = 1_000_000_000
     let out = std.sys.Process.run(cmd) catch { _ => return .None }
     if out.stdout.is_empty() { .None } else { .Some(out.stdout.clone()) }

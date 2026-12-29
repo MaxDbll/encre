@@ -9,7 +9,7 @@
 [![Version](https://img.shields.io/github/v/tag/MaxDbll/encre?label=version&color=e8324c&labelColor=151212)](https://github.com/MaxDbll/encre/tags)
 [![License](https://img.shields.io/github/license/MaxDbll/encre?label=license&color=e8324c&labelColor=151212)](LICENSE)
 [![Written in Blood](https://img.shields.io/badge/written%20in-Blood-e8324c?labelColor=151212)](https://github.com/anomalyco/blood)
-![Platform: Linux](https://img.shields.io/badge/platform-Linux-e8324c?labelColor=151212)
+![Platform: Linux and macOS](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-e8324c?labelColor=151212)
 
 </div>
 
@@ -35,7 +35,7 @@ An IDE. There is no code completion, no plugins and no tabs. One window holds on
 
 ## Install
 
-You need Blood 0.0.26. encre has only been tried on Linux.
+You need Blood 0.0.26. encre runs on Linux and on macOS (tried on Apple silicon).
 
 ```sh
 git clone https://github.com/MaxDbll/encre
@@ -51,7 +51,7 @@ To call it from anywhere, link both commands into a folder of your `PATH`:
 ln -s "$PWD/encre" "$PWD/encre-window" ~/.local/bin/
 ```
 
-Pictures need Kitty or Ghostty. On Wayland, copy and paste use `wl-clipboard`. Pictures from the web are loaded with `curl`.
+Pictures need Kitty or Ghostty. On Wayland, copy and paste use `wl-clipboard`; macOS has what it takes. Pictures from the web are loaded with `curl`.
 
 ## Menus
 
