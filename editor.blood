@@ -1288,9 +1288,9 @@ fn Editor.infos_text(e: Editor) -> str {
     let place = ""
     if !e.no_line { 
         let of = if e.total { "/${e.doc.lines.len()}" } else { "" }
-        place.push(" L${e.cur.line + 1}$of ")
+        place.push(" Ln ${e.cur.line + 1}$of ")
     }
-    if !e.no_column { place.push(" C$x ") }
+    if !e.no_column { place.push(" Col $x ") }
     let full = if e.no_lang { place.clone() } else { "$place ${e.file_type()} " }
     if taken + x_of(full, full.len()) <= e.cols { full }
     else if taken + x_of(place, place.len()) <= e.cols { place }

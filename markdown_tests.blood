@@ -339,7 +339,7 @@ test "a new text is Markdown, and the bar changes its language" {
         write_keys(mut e, "- a\nb")
         assert body(e) == "- a\n- b"
         let r = rows_of(mut e, 80, 24)
-        assert r[0].ends_with("L2  C4  Markdown")
+        assert r[0].ends_with("Ln 2  Col 4  Markdown")
         e.mouse(terminal.MOUSE_PRESS, 74, 0, 0, 0)
         assert rows_of(mut e, 80, 24)[1].ends_with("Langage :")
         write_keys(mut e, "pyth")
