@@ -168,7 +168,7 @@ test "the infos go up, down or away, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.read_config()
         assert e.infos == .Bottom
-        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bas\nmontre = ligne colonne langage\nautre = 1\n"
+        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nautre = 1\n"
         e.infos = .Hidden
         for l in rows_of(mut e, 80, 10) { assert !l.contains("Ligne") && !l.contains("Markdown") }
     }
@@ -245,5 +245,49 @@ test "the mouse opens the choices of the infos, and leaves them" {
                 assert e.menu is .Some(m) && m.kind is .Bar { .. } && m.pick == 0
             }
         }
+    }
+}
+
+test "the menus change language, all of it, and the choice is kept" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "abc")
+        let e = open_at("/h/a.md")
+        e.config_file = "/h/c/config"
+        e.key(F10, 0)
+        e.key(terminal.KEY_LEFT, 0)
+        for _k in 0..3u64 { e.key(terminal.KEY_DOWN, 0) }
+        e.key(terminal.KEY_RIGHT, 0)
+        assert rows_of(mut e, 100, 24)[4].ends_with("● Français")
+        e.key(terminal.KEY_DOWN, 0)
+        e.key(terminal.KEY_ENTER, 0)
+        let r = rows_of(mut e, 100, 24)
+        assert r[0].starts_with("File  Edit  Insert  View") && r[0].ends_with("Line 1/1  Col 1  Markdown") && r[5].ends_with("● English")
+        e.key(terminal.KEY_ESCAPE, 0)
+        // No French is left in any menu, list or question.
+        let seen = ""
+        for at in 0..4u64 { e.open_bar(at); for l in rows_of(mut e, 100, 24) { seen.push(l) } }
+        e.menu = .None
+        e.key(terminal.KEY_F1, 0)
+        for l in rows_of(mut e, 100, 30) { seen.push(l) }
+        e.key(terminal.KEY_ESCAPE, 0)
+        let keys: Vec<u32> = ['o', 'r', 'f', 'g', ' ']
+        for k in keys {
+            e.key(k, CTRL)
+            for l in rows_of(mut e, 100, 24) { seen.push(l) }
+            e.key(terminal.KEY_ESCAPE, 0)
+        }
+        for w in ["é", "è", "ê", "É", "à", "Maj", " la ", " de ", " un "] { assert !seen.contains(w) }
+        // Questions take "y"; another file and another window keep the language.
+        write_keys(mut e, "x")
+        e.key('n', CTRL)
+        assert rows_of(mut e, 100, 24)[23].starts_with("Save first? (y)es")
+        write_keys(mut e, "y")
+        assert e.path == "" && e.english && (std.sys.Fs.read_text("/h/a.md") catch { _ => "" }) == "xabc"
+        let r = rows_of(mut e, 100, 24)
+        assert r[0].contains("Untitled")
+        let f = open_at("/h/a.md")
+        f.config_file = "/h/c/config"
+        f.read_config()
+        assert f.english && f.tongue_set
     }
 }

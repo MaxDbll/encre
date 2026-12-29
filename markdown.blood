@@ -300,7 +300,7 @@ fn Editor.next_cell(mut e: Editor, back: bool) -> bool {
 // --- Insert menu ---
 
 @derive(Copy, Eq)
-pub enum Act { Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Lang { at: u64 }, Key { code: u32, mods: u8 }, FullPath, Place { to: Infos }, Show { what: Info }, Infos, Folder, File, Forget }
+pub enum Act { Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Lang { at: u64 }, Key { code: u32, mods: u8 }, FullPath, Place { to: Infos }, Show { what: Info }, Infos, Tongues, Tongue { english: bool }, Folder, File, Forget }
 
 pub struct Item {
     pub name: str,
@@ -313,31 +313,31 @@ pub struct Item {
 }
 
 /// What the insert menu offers.
-fn all_items() -> Vec<Item> {
+fn Editor.all_items(e: Editor) -> Vec<Item> {
     [
-        Item { name: "Case à cocher", hint: "- [ ]", words: "checkbox tache todo", act: .Boxes },
-        Item { name: "Tableau", hint: "| |", words: "table", act: .Table },
-        Item { name: "Code (bloc)", hint: "```", words: "bloc de code", act: .Fence },
-        Item { name: "Citation", hint: ">", words: "quote", act: .Quote },
-        Item { name: "Liste à puces", hint: "-", words: "liste a puces bullet", act: .Bullets },
-        Item { name: "Liste numérotée", hint: "1.", words: "liste numerotee", act: .Numbers },
-        Item { name: "Titre 1", hint: "#", words: "heading h1", act: .Head1 },
-        Item { name: "Titre 2", hint: "##", words: "heading h2", act: .Head2 },
-        Item { name: "Titre 3", hint: "###", words: "heading h3", act: .Head3 },
-        Item { name: "Lien", hint: "[ ]( )", words: "link url", act: .Link },
+        Item { name: e.t("Case à cocher", "To-do box"), hint: "- [ ]", words: "checkbox tache todo", act: .Boxes },
+        Item { name: e.t("Tableau", "Table"), hint: "| |", words: "table", act: .Table },
+        Item { name: e.t("Code (bloc)", "Code block"), hint: "```", words: "bloc de code", act: .Fence },
+        Item { name: e.t("Citation", "Quote"), hint: ">", words: "quote", act: .Quote },
+        Item { name: e.t("Liste à puces", "Bullet list"), hint: "-", words: "liste a puces bullet", act: .Bullets },
+        Item { name: e.t("Liste numérotée", "Numbered list"), hint: "1.", words: "liste numerotee", act: .Numbers },
+        Item { name: e.t("Titre 1", "Heading 1"), hint: "#", words: "heading h1", act: .Head1 },
+        Item { name: e.t("Titre 2", "Heading 2"), hint: "##", words: "heading h2", act: .Head2 },
+        Item { name: e.t("Titre 3", "Heading 3"), hint: "###", words: "heading h3", act: .Head3 },
+        Item { name: e.t("Lien", "Link"), hint: "[ ]( )", words: "link url", act: .Link },
         Item { name: "Image", hint: "![ ]( )", words: "photo", act: .Image },
-        Item { name: "Séparateur", hint: "---", words: "separateur ligne", act: .Rule },
-        Item { name: "Gras", hint: "^B", words: "bold", act: .Bold },
-        Item { name: "Italique", hint: "^I", words: "italic", act: .Italic },
-        Item { name: "Barré", hint: "~~", words: "barre strike", act: .Strike },
-        Item { name: "Code en ligne", hint: "`", words: "mono", act: .Mono },
+        Item { name: e.t("Séparateur", "Divider"), hint: "---", words: "separateur ligne", act: .Rule },
+        Item { name: e.t("Gras", "Bold"), hint: "^B", words: "bold", act: .Bold },
+        Item { name: e.t("Italique", "Italic"), hint: "^I", words: "italic", act: .Italic },
+        Item { name: e.t("Barré", "Strikethrough"), hint: "~~", words: "barre strike", act: .Strike },
+        Item { name: e.t("Code en ligne", "Inline code"), hint: "`", words: "mono", act: .Mono },
     ]
 }
 
 /// The languages one can pick. The hint is the extension that stands for each, the words the others.
 fn lang_items() -> Vec<Item> {
     let known = [
-        ("Markdown", "md", "markdown"), ("Texte", "txt", "plain log"), ("Blood", "blood", ""), ("C", "c", "h m mm"),
+        ("Markdown", "md", "markdown"), ("Texte", "txt", "text plain log"), ("Blood", "blood", ""), ("C", "c", "h m mm"),
         ("C++", "cpp", "cc cxx hpp hxx"), ("C#", "cs", "csharp"), ("CSS", "css", "scss"), ("Dart", "dart", ""),
         ("Diff", "diff", "patch"), ("Go", "go", ""), ("INI", "ini", "conf"), ("Java", "java", ""), ("JavaScript", "js", "mjs cjs jsx"),
         ("JSON", "json", "jsonc json5"), ("Kotlin", "kt", "kts"), ("Lua", "lua", ""), ("Nix", "nix", ""), ("PHP", "php", ""),
@@ -367,10 +367,18 @@ fn lang_name(ext: str) -> str {
     }
 }
 
+/// The name of the open text's type, in the user's language.
+fn Editor.file_type(e: Editor) -> str {
+    let name = lang_name(e.ext)
+    if name == "Texte" { e.t("Texte", "Text") } else { name }
+}
+
 /// Lists the languages, on the current one.
 fn Editor.list_langs(mut e: Editor) {
     let pick = lang_at(e.ext) ?? 1
-    e.open_menu(.Langs, lang_items(), pick)
+    let items = lang_items()
+    items[1].name = e.t("Texte", "Text")
+    e.open_menu(.Langs, move items, pick)
 }
 
 priv fn Editor.set_lang(mut e: Editor, at: u64) {
@@ -390,7 +398,8 @@ fn Editor.make(mut e: Editor, act: Act) {
         .Boxes => e.start_lines("- [ ] ", false),
         .Quote => e.quote_lines(),
         .Table => e.insert_block(
-            "| Colonne 1 | Colonne 2 | Colonne 3 |\n|-----------|-----------|-----------|\n|           |           |           |",
+            e.t("| Colonne 1 | Colonne 2 | Colonne 3 |\n|-----------|-----------|-----------|\n|           |           |           |",
+                "| Column 1  | Column 2  | Column 3  |\n|-----------|-----------|-----------|\n|           |           |           |"),
             Pos { line: 0, col: 2 }, 9),
         .Fence => e.fence(),
         .Rule => {

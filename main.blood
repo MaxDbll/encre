@@ -177,22 +177,42 @@ priv fn edit(mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Pro
     true
 }
 
+/// Finds the user's folders, language and choices.
+priv fn set_up(mut e: Editor) needs { std.sys.Env, std.sys.Fs } {
+    e.home = std.sys.Env.var("HOME") ?? ""
+    let state = std.sys.Env.var("XDG_STATE_HOME") ?? ""
+    if state.is_empty() && !e.home.is_empty() { state = "${e.home}/.local/state" }
+    if !state.is_empty() { e.recents_file = "$state/bled/recents" }
+    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if config.is_empty() && !e.home.is_empty() { config = "${e.home}/.config" }
+    if !config.is_empty() { e.config_file = "$config/bled/config" }
+    // French for a French system, unless the menus chose.
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        let v = std.sys.Env.var(name) ?? ""
+        if !v.is_empty() { e.english = !v.starts_with("fr"); break }
+    }
+    e.read_config()
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
         let args = std.os.args()
         let path = if args.is_empty() { "" } else { args[0].clone() }
         let e = Editor.open(path) catch {
-            std.Malformed { .. } => { std.sys.Stdio.eprintln("bled: $path n'est pas du texte UTF-8"); return 1 },
-            std.sys.IoError { path: p, kind } => { std.sys.Stdio.eprintln("bled: impossible d'ouvrir $p ($kind)"); return 1 },
+            std.Malformed { .. } => {
+                let n = Editor.new("", "", 80, 24)
+                set_up(mut n)
+                std.sys.Stdio.eprintln(n.t("bled: $path n'est pas du texte UTF-8", "bled: $path is not UTF-8 text"))
+                return 1
+            },
+            std.sys.IoError { path: p, kind } => {
+                let n = Editor.new("", "", 80, 24)
+                set_up(mut n)
+                std.sys.Stdio.eprintln(n.t("bled: impossible d'ouvrir $p ($kind)", "bled: cannot open $p ($kind)"))
+                return 1
+            },
         }
-        e.home = std.sys.Env.var("HOME") ?? ""
-        let state = std.sys.Env.var("XDG_STATE_HOME") ?? ""
-        if state.is_empty() && !e.home.is_empty() { state = "${e.home}/.local/state" }
-        if !state.is_empty() { e.recents_file = "$state/bled/recents" }
-        let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
-        if config.is_empty() && !e.home.is_empty() { config = "${e.home}/.config" }
-        if !config.is_empty() { e.config_file = "$config/bled/config" }
-        e.read_config()
-        if edit(mut e) { 0 } else { std.sys.Stdio.eprintln("bled: il faut un terminal"); 1 }
+        set_up(mut e)
+        if edit(mut e) { 0 } else { std.sys.Stdio.eprintln(e.t("bled: il faut un terminal", "bled: a terminal is needed")); 1 }
     }
 }

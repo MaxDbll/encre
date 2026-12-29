@@ -110,7 +110,7 @@ priv fn Editor.pic_of(mut e: Editor, src: str, wide: u64, add: bool) -> Option<u
     }
     if !add || e.pics.len() >= MOST_PICS { return .None }
     let online = is_online(src)
-    let why: str = if online { "▸ image de ${site_of(src)} : cliquer pour la charger" } else { "" }
+    let why: str = if online { e.t("▸ image de ${site_of(src)} : cliquer pour la charger", "▸ picture from ${site_of(src)}: click to load it") } else { "" }
     e.pics.push(Pic { src: src.clone(), wide, state: if online { .Online } else { .Wanted }, why, w: 0, h: 0, cols: 0, rows: 0, placed: false })
     .Some(e.pics.len() - 1)
 }
@@ -161,7 +161,7 @@ fn Editor.resize_picture(mut e: Editor, up: bool) -> bool {
     e.lay(at.line, true)
     let ready = e.pic is .Some(i) && e.pics[i].state == .Ready
     if !ready {
-        e.note = "L'image doit être affichée pour changer de taille"
+        e.note = e.t("L'image doit être affichée pour changer de taille", "The picture must be showing to change its size")
         return true
     }
     // From the size seen on screen, which the window may have shrunk.
@@ -185,7 +185,7 @@ fn Editor.resize_picture(mut e: Editor, up: bool) -> bool {
     e.change(Pos { line: at.line, col: from }, Pos { line: at.line, col: to }, mark, false)
     let col = if at.col >= to { at.col - to + from + mark.len() } else { std.num.min(at.col, from) }
     e.go(Pos { line: at.line, col }, false)
-    e.note = "Image : $wide pixels de large"
+    e.note = e.t("Image : $wide pixels de large", "Picture: $wide pixels wide")
     true
 }
 
@@ -378,7 +378,7 @@ pub fn Editor.load_picture(mut e: Editor) -> Option<std.bytes.Bytes> needs { std
     if i == e.pics.len() { return .None }
     let src = e.pics[i].src.clone()
     let file = std.sys.Fs.read_regular_bounded(picture_path(e.full, src), MOST_BYTES) catch {
-        _ => { e.pic_failed(i, "image introuvable : $src"); return .None },
+        _ => { e.pic_failed(i, e.t("image introuvable : $src", "picture not found: $src")); return .None },
     }
     e.take_picture(i, file.view_of())
 }
@@ -399,7 +399,7 @@ pub fn Editor.take_picture(mut e: Editor, i: u64, bytes: [u8]) -> Option<std.byt
             e.pics[i].h = p.h.to_u64()
             send_picture(id, "f=32,s=${p.w},v=${p.h}", p.pixels.view_of())
         }
-    } catch { _ => { e.pic_failed(i, "image illisible : ${e.pics[i].src}"); return .None } }
+    } catch { _ => { e.pic_failed(i, e.t("image illisible : ${e.pics[i].src}", "unreadable picture: ${e.pics[i].src}")); return .None } }
     e.pics[i].state = .Ready
     e.pics[i].placed = false
     .Some(sent)
@@ -414,7 +414,7 @@ pub fn Editor.next_online(mut e: Editor) -> Option<u64> {
 }
 
 pub fn Editor.not_received(mut e: Editor, i: u64) {
-    e.pic_failed(i, "image non reçue de ${site_of(e.pics[i].src)} : cliquer pour réessayer")
+    e.pic_failed(i, e.t("image non reçue de ${site_of(e.pics[i].src)} : cliquer pour réessayer", "no picture from ${site_of(e.pics[i].src)}: click to try again"))
 }
 
 pub fn Editor.wants_picture(e: Editor) -> bool {
@@ -478,7 +478,7 @@ pub fn Editor.paste_any(mut e: Editor, text: str) needs { std.sys.Fs } {
 pub fn Editor.paste_png(mut e: Editor, bytes: [u8]) needs { std.sys.Fs } {
     e.clip_wanted = false
     if e.path.is_empty() {
-        e.note = "Enregistre d'abord le texte : l'image se range à côté"
+        e.note = e.t("Enregistre d'abord le texte : l'image se range à côté", "Save the text first: the picture goes beside it")
         return
     }
     let folder = std.path.parent(e.full) catch { _ => "" }
@@ -493,6 +493,6 @@ pub fn Editor.paste_png(mut e: Editor, bytes: [u8]) needs { std.sys.Fs } {
         }
         write_file(path, bytes, 0o644)?
         e.insert_picture(path)
-        e.note = "Image rangée dans $stem-image-$k.png"
-    } catch { _ => e.note = "Impossible d'écrire l'image à côté du texte" }
+        e.note = e.t("Image rangée dans $stem-image-$k.png", "Picture saved as $stem-image-$k.png")
+    } catch { _ => e.note = e.t("Impossible d'écrire l'image à côté du texte", "Cannot write the picture beside the text") }
 }
