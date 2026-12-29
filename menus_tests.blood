@@ -2,14 +2,14 @@ namespace encre
 
 priv const F10: u32 = terminal.KEY_F1 + 9
 
-priv fn put(path: str, text: str) needs { std.sys.Fs } {
+fn put(path: str, text: str) needs { std.sys.Fs } {
     try {
         std.sys.Fs.make_dir_all(std.path.parent(path) catch { _ => return })?
         std.sys.write_text(path, text)?
     } catch { _ => {} }
 }
 
-priv fn open_at(path: str) -> Editor needs { std.sys.Fs } {
+fn open_at(path: str) -> Editor needs { std.sys.Fs } {
     let e = Editor.open(path) catch { _ => Editor.new("raté", "raté", 80, 24) }
     e.home = "/h"
     e.recents_file = "/h/state/recents"
@@ -59,7 +59,7 @@ test "the bar shows under the mouse or with F10, and its menus run" {
         assert e.menu is .None
         e.key(terminal.KEY_F1, 0)
         assert rows_of(mut e, 80, 24)[1].contains("RACCOURCIS") && rows_of(mut e, 80, 24)[1].ends_with("encre $VERSION")
-        assert rows_of(mut e, 80, 24)[22].contains("quitter")
+        assert rows_of(mut e, 80, 24)[23].contains("quitter")
         e.key('x', 0)
         assert !e.help && body(e) == "un"
     }

@@ -79,6 +79,8 @@ pub struct Editor {
     pub clip_out: Option<str> = .None,
     /// Ctrl+V was pressed: the caller answers with `paste_clip`.
     pub clip_wanted: bool = false,
+    /// An address or a file that the system still has to open.
+    pub open_out: Option<str> = .None,
     /// Whether `clip` is a whole line taken without a selection.
     clip_line: bool = false,
     /// What F3 looks for.
@@ -274,7 +276,7 @@ priv fn Editor.ahead(e: Editor) -> Pos {
     Pos { line: e.cur.line + 1, col: 0 }
 }
 
-priv fn is_word(b: u8) -> bool {
+fn is_word(b: u8) -> bool {
     b >= 128 || b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
@@ -750,6 +752,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
             }
         }
         else if c == 'g' { e.ask(.Goto) }
+        else if c == 'p' { e.list_headings() }
         return
     }
     // On a Mac, terminals send Option+←/→ as Alt+B and Alt+F, which jump over a word in a shell.
@@ -780,6 +783,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     else if code == terminal.KEY_END { e.go(if ctrl { e.doc.end() } else { e.doc.line_end(line) }, shift) }
     else if code == terminal.KEY_BACKSPACE { e.delete_to(if ctrl { e.word_back() } else { e.back() }) }
     else if code == terminal.KEY_DELETE { e.delete_to(if ctrl { e.word_ahead() } else { e.ahead() }) }
+    else if code == terminal.KEY_ENTER && alt && e.link_here() is .Some(to) { e.follow_link(to) }
     else if code == terminal.KEY_ENTER { e.enter() }
     else if code == terminal.KEY_TAB {
         let many = e.range() is .Some((a, b)) && a.line != b.line
@@ -865,6 +869,13 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
                 e.ticked = true
                 return
             }
+        }
+        if press && mods & terminal.MOD_CTRL != 0 && link_at(e.doc.lines[p.line], p.col) is .Some(to) {
+            e.go(p, false)
+            // Moving before the button goes up selects nothing.
+            e.ticked = true
+            e.follow_link(to)
+            return
         }
         if kind == terminal.MOUSE_DRAG || mods & terminal.MOD_SHIFT != 0 {
             e.go(p, true)

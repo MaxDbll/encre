@@ -5,7 +5,12 @@ namespace encre
 pub struct Recent { pub path: str, pub at: Pos }
 
 /// What waits for the text to be saved or given up.
-pub enum Next { Quit, New, Open { path: str } }
+pub enum Next {
+    Quit,
+    New,
+    /// A file, and the heading to go to when a link named one.
+    Open { path: str, heading: str },
+}
 
 const MOST_FILES: u64 = 5000
 const MOST_RECENTS: u64 = 10
@@ -97,13 +102,14 @@ fn Editor.go_next(mut e: Editor) needs { std.sys.Fs } {
             let fresh = Editor.open("") catch { _ => return }
             e.become(move fresh)
         },
-        .Open { path } => {
+        .Open { path, heading } => {
             let other = Editor.open(path) catch {
                 std.Malformed { .. } => { e.note = e.t("${e.short(path)} n'est pas du texte", "${e.short(path)} is not text"); return },
                 std.sys.IoError { .. } => { e.note = e.t("Impossible d'ouvrir ${e.short(path)}", "Cannot open ${e.short(path)}"); return },
             }
             e.become(move other)
             e.find_place()
+            if !heading.is_empty() { e.go_heading(heading) }
         },
     }
 }
@@ -162,7 +168,7 @@ priv fn Editor.read_folder(mut e: Editor, folder: str) -> Option<(Vec<str>, Vec<
 }
 
 /// The folder of the text, or the one encre was started from.
-priv fn Editor.here(e: Editor) -> str needs { std.sys.Fs } {
+fn Editor.here(e: Editor) -> str needs { std.sys.Fs } {
     if e.path.is_empty() { absolute(".") } else { std.path.parent(e.full) catch { _ => absolute(".") } }
 }
 
@@ -316,7 +322,7 @@ fn Editor.list_recents(mut e: Editor) needs { std.sys.Fs } {
 }
 
 /// Whether a file still exists: opening a lost one would start an empty text under its name.
-priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
+fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { _ => false } }
 
 /// Goes back to the file that was open before this one.
 fn Editor.open_last(mut e: Editor) needs { std.sys.Fs } {
@@ -324,7 +330,7 @@ fn Editor.open_last(mut e: Editor) needs { std.sys.Fs } {
     let last = ""
     for r in e.recents { if last.is_empty() && r.path != e.full && is_there(r.path) { last = r.path.clone() } }
     if last.is_empty() { e.note = e.t("Aucun autre fichier récent", "No other recent file"); return }
-    e.leave(.Open { path: last })
+    e.leave(.Open { path: last, heading: "" })
 }
 
 /// Reads the list. A line is `LINE:COLUMN PATH`, both counted from 0, or only a path.

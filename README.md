@@ -115,7 +115,7 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | Tab, Shift+Tab | indent or unindent the selected lines |
 | Ctrl+F, then Enter or F3 | find, next |
 | Ctrl+H, or Tab while finding | replace: Enter does one and shows the next, Ctrl+A does them all |
-| Ctrl+G | go to a line |
+| Ctrl+G, Ctrl+P | go to a line, go to a heading |
 
 ### Markdown
 
@@ -131,6 +131,7 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | Ctrl+Space then Enter in a table, or a right click | add, delete, move or align its rows and columns, or format it |
 | Alt+←/→ (Option on a Mac) on a picture | make it smaller or larger; the width is kept in the text, as `![name\|400](photo.png)` |
 | A click under a web picture | load it |
+| Ctrl+click on a link, or Alt+Enter in it | open it: a website in your browser, a note or a heading in encre |
 | Ctrl+E | show or hide the marks, as `#` and `**` |
 
 ### Mouse
@@ -182,6 +183,7 @@ To release a version, change its number in `package.blood` and in `VERSION` (`ed
 | `menus.blood` | the menu bar, the lists and the page of shortcuts |
 | `settings.blood` | what the menus choose, and its file |
 | `markdown.blood` | help with writing Markdown, and the insert menu |
+| `links.blood` | following links, and the list of headings |
 | `pictures.blood` | pictures under the text |
 | `colours.blood` | syntax colours, Markdown included |
 | `main.blood` | the terminal loop |

@@ -1,0 +1,116 @@
+namespace encre
+
+test "where links lead" {
+    let s = "- [ ] voir [un [vrai] site](https://a.fr/x_(y) \"titre\"), ![i](<mon image.png>) et `x` https://b.fr/c). Fin"
+    let at = s.find("[un")?
+    assert link_at(s, 3) is .None && link_at(s, at - 1) is .None
+    assert link_at(s, at) == .Some("https://a.fr/x_(y)") && link_at(s, s.find("titre")?) == .Some("https://a.fr/x_(y)")
+    let image = s.find("![i]")?
+    assert link_at(s, image) == .Some("mon image.png") && link_at(s, image + 3) == .Some("mon image.png")
+    let bare = s.find("https://b")?
+    assert link_at(s, bare - 1) is .None && link_at(s, bare + 5) == .Some("https://b.fr/c")
+    assert link_at(s, s.len() - 1) is .None && link_at(s, s.len()) is .None
+    // A picture that is a link, a sentence, escapes, and what is not a link.
+    assert link_at("[![x](p.png)](https://c.fr)", 5) == .Some("https://c.fr")
+    assert link_at("(voir http://d.fr/a?b=1.)", 10) == .Some("http://d.fr/a?b=1")
+    assert link_at("<mailto:a@b.fr>", 4) == .Some("mailto:a@b.fr")
+    for no in ["\\[a](b)", "[a] (b)", "[a](b", "[[[[", "[a]()", "](", "\\", "[\\", "xhttp:/", ""] {
+        for k in 0..=no.len() { assert link_at(no, k) is .None }
+    }
+}
+
+test "a link opens the web, a file, a folder or a heading" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "# Un\n[web](https://a.fr/b c)\n[note](d/ma%20note.md#la-suite)\n[court](d/b)\n[ici](#deux-c-est-l%C3%A0)\n[doc](d)\n[photo](p.png)\n[mal](sh:rm)\n[non](x.md)\n[app](d/x.desktop)\n## Deux, `c`-*est* là")
+        put("/h/d/ma note.md", "# La fin\n\n```\n# La suite\n```\n\n## La suite ##\nfin")
+        put("/h/d/b.md", "b")
+        put("/h/d/x.desktop", "[Desktop Entry]")
+        put("/h/p.png", "x")
+        let e = open_at("/h/a.md")
+        let alt = terminal.MOD_ALT
+        // With the mouse, and nothing is selected by a hand that shakes.
+        let g = e.gutter()
+        e.mouse(terminal.MOUSE_PRESS, g + 2, 2, terminal.MOD_CTRL, 0)
+        e.mouse(terminal.MOUSE_DRAG, g + 9, 2, terminal.MOD_CTRL, 0)
+        assert e.open_out == .Some("https://a.fr/b%20c") && e.range() is .None
+        e.open_out = .None
+        // By keys: a heading of this text.
+        e.go(Pos { line: 4, col: 2 }, false)
+        e.key(terminal.KEY_ENTER, alt)
+        assert e.cur == (Pos { line: 10, col: 0 })
+        // A picture goes to its viewer; what could start a program does not.
+        e.go(Pos { line: 6, col: 0 }, false)
+        e.key(terminal.KEY_ENTER, alt)
+        assert e.open_out == .Some("/h/p.png")
+        e.open_out = .None
+        e.go(Pos { line: 7, col: 1 }, false)
+        e.key(terminal.KEY_ENTER, alt)
+        assert e.open_out is .None && e.note.contains("sh:rm")
+        e.go(Pos { line: 8, col: 1 }, false)
+        e.key(terminal.KEY_ENTER, alt)
+        assert e.path == "/h/a.md" && e.note == "Introuvable : ~/x.md"
+        // From the menu, first in the list; a folder lists its files.
+        e.go(Pos { line: 5, col: 1 }, false)
+        e.key(' ', CTRL)
+        assert e.menu is .Some(m) && m.items()[0].name == "Ouvrir le lien"
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.menu is .Some(m) && m.kind == .Files && e.folder == "/h/d"
+        e.key(terminal.KEY_ESCAPE, 0)
+        // Without its extension, then back.
+        e.go(Pos { line: 3, col: 1 }, false)
+        e.key(terminal.KEY_ENTER, alt)
+        assert e.path == "/h/d/b.md"
+        e.remember()
+        e.keep_place()
+        // A file and its heading, after unsaved changes were given up. The one in a block of code is not it.
+        let f = open_at("/h/a.md")
+        f.go(Pos { line: 2, col: 1 }, false)
+        f.key('x', 0)
+        f.key(terminal.KEY_ENTER, alt)
+        assert f.prompt is .Leave && f.path == "/h/a.md"
+        f.key('n', 0)
+        assert f.path == "/h/d/ma note.md" && f.cur.line == 6
+        // A program opens as text at most.
+        let p = open_at("/h/a.md")
+        p.go(Pos { line: 9, col: 1 }, false)
+        p.key(terminal.KEY_ENTER, alt)
+        assert p.open_out is .None && p.path == "/h/d/x.desktop"
+        // Elsewhere, Alt+Enter is a new line as before.
+        let q = open_at("/h/d/b.md")
+        q.key(terminal.KEY_ENTER, alt)
+        assert body(q) == "\nb"
+    }
+}
+
+test "the headings are listed in order, and one goes there" {
+    provide { std.sys.MemFs } {
+        let text = "# Projet\n## Départ\n```sh\n# pas un titre\n```\n"
+        for i in 0..40u64 { text.push("ligne $i\n") }
+        text.push("### **Deux** [mots](x) ##\n#pas non plus\n####### ni ça\n##\n## Fin du projet\nx")
+        let e = Editor.new(text, "n.md", 80, 12)
+        e.go(Pos { line: 20, col: 0 }, false)
+        e.key('p', CTRL)
+        let r = rows_of(mut e, 80, 12)
+        assert r[1] == "1  # Projet" || r[1].contains("Aller au titre :")
+        assert e.menu is .Some(m) && m.pick == 1 && m.items().len() == 4 && m.items()[2].name == "    Deux mots"
+        // Narrowed, they keep the order of the text.
+        write_keys(mut e, "proj")
+        assert e.menu is .Some(m) && m.items().len() == 2 && m.items()[1].name == "  Fin du projet"
+        e.key(terminal.KEY_DOWN, 0)
+        e.key(terminal.KEY_ENTER, 0)
+        // Near the end, the screen stays full.
+        assert e.menu is .None && e.cur == (Pos { line: 49, col: 0 })
+        assert rows_of(mut e, 80, 12)[11].ends_with("x")
+        // Above, the heading comes first.
+        e.key('p', CTRL)
+        write_keys(mut e, "dép\n")
+        assert e.cur.line == 1 && rows_of(mut e, 80, 12)[1].contains("Départ")
+        // Nothing to list.
+        let f = Editor.new("rien", "n.md", 80, 12)
+        f.key('p', CTRL)
+        assert f.menu is .None && f.note == "Aucun titre dans ce texte"
+        let c = Editor.new("# x", "a.sh", 80, 12)
+        c.key('p', CTRL)
+        assert c.menu is .None && c.note.starts_with("Ctrl+P")
+    }
+}

@@ -192,7 +192,7 @@ test "tiny screens and long lines never trap" {
     }
 }
 
-priv const CTRL: u8 = 4
+const CTRL: u8 = 4
 priv const SHIFT: u8 = 1
 priv const ALT: u8 = 2
 

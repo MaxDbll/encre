@@ -51,6 +51,22 @@ priv fn clip_png(wayland: bool) -> Option<Vec<u8>> needs { std.sys.Process } {
     if out.stdout.is_empty() || out.truncated || out.timed_out { .None } else { .Some(out.stdout.clone()) }
 }
 
+/// Has the system open an address or a file. It goes on by itself after encre is closed.
+priv fn open_with_system(what: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("sh")
+    let how = if std.os.macos() { "open \"$$1\"" } else {
+        "command -v xdg-open || exit 1; if command -v setsid; then setsid xdg-open \"$$1\" & else nohup xdg-open \"$$1\" & fi"
+    }
+    cmd.args = ["-c", how, "sh", what.clone()]
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    cmd.timeout_ns = 5_000_000_000
+    try {
+        let c = std.sys.spawn_stdin(cmd)?
+        std.sys.PipeChild.close_exit(move c)? == .Code(0)
+    } catch { std.sys.IoError { .. } => false }
+}
+
 /// A picture on its way from the web.
 struct Fetch { era: u64, pic: u64, child: std.sys.IoChild, got: std.bytes.Bytes }
 
@@ -167,7 +183,7 @@ priv fn edit(mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Pro
             match u.read_event(input.view_of()[0..got.to_u64()]) {
                 .None => break,
                 .Key { code, mods, kind, .. } => if kind != terminal.KEY_RELEASE { e.key(code, mods) },
-                .Mouse { kind, button, col, row, mods, .. } => if button == 2 && kind == terminal.MOUSE_PRESS { e.right_click(col.to_u64(), row.to_u64()) } else if button == 0 || kind >= terminal.MOUSE_MOVE { e.mouse(kind, col.to_u64(), row.to_u64(), mods, std.perf.now_ns()) },
+                .Mouse { kind, button, col, row, mods, .. } => if button == 2 && kind == terminal.MOUSE_PRESS && mods & terminal.MOD_CTRL == 0 { e.right_click(col.to_u64(), row.to_u64()) } else if button == 0 || button == 2 || kind >= terminal.MOUSE_MOVE { e.mouse(kind, col.to_u64(), row.to_u64(), mods, std.perf.now_ns()) },
                 .Paste { span } => {
                     let text = std.text.from_utf8_lossy(u.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()])
                     e.paste_any(text)
@@ -177,6 +193,9 @@ priv fn edit(mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Pro
             }
             if e.clip_out is .Some(text) { clip_put(mut h, wayland, text) }
             e.clip_out = .None
+            if std.mem.take(mut e.open_out) is .Some(what) && !open_with_system(what) {
+                e.note = e.t("Rien pour ouvrir $what", "Nothing to open $what with")
+            }
             if e.clip_wanted {
                 if e.takes_picture() && clip_png(wayland) is .Some(png) { e.paste_png(png) } else { e.paste_clip(clip_get(wayland)) }
             }

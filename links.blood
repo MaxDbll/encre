@@ -1,0 +1,257 @@
+/// Links and headings: where a link leads, and going there.
+namespace encre
+
+/// Longer lines are not searched for links.
+const LINK_LINE: u64 = 20000
+
+/// The end of a link's text and of its address, for a link whose `[` is at `i`: the places of `]` and `)`.
+priv fn link_from(s: [u8], i: u64) -> Option<(u64, u64)> {
+    let n = s.len()
+    let mid = i
+    let depth: u64 = 0
+    while mid < n {
+        if s[mid] == '\\' { mid += 2; continue }
+        if s[mid] == '[' { depth += 1 }
+        if s[mid] == ']' {
+            depth -= 1
+            if depth == 0 { break }
+        }
+        mid += 1
+    }
+    if mid + 1 >= n || s[mid + 1] != '(' { return .None }
+    let end = mid + 1
+    let angled = false
+    depth = 0
+    while end < n {
+        if s[end] == '\\' { end += 2; continue }
+        if s[end] == '<' { angled = true } else if s[end] == '>' { angled = false }
+        if !angled && s[end] == '(' { depth += 1 }
+        if !angled && s[end] == ')' {
+            depth -= 1
+            if depth == 0 { return .Some((mid, end)) }
+        }
+        end += 1
+    }
+    .None
+}
+
+/// The address between the parentheses of a link, without its title.
+priv fn address_in(inside: str) -> str {
+    let t: view str = inside.trim()
+    if t.starts_with("<") {
+        match try t.find_from(">", 0) { .Ok(at) => return t[1..at].clone(), .Err(_) => {} }
+    }
+    for mark in [" \"", " '", " ("] {
+        match try t.find_from(mark, 0) { .Ok(at) => t = t[0..at].trim(), .Err(_) => {} }
+    }
+    t.to_owned()
+}
+
+/// Where the link at byte `col` of a line leads: one written `[text](address)`, or a bare address.
+pub fn link_at(line: str, col: u64) -> Option<str> {
+    let s: [u8] = line
+    let n = s.len()
+    if n > LINK_LINE { return .None }
+    let i: u64 = 0
+    while i < n && i <= col {
+        if s[i] == '\\' { i += 2; continue }
+        if s[i] == '[' && link_from(s, i) is .Some((mid, end)) {
+            if col <= end {
+                let to = address_in(line[mid + 2..end])
+                return if to.is_empty() { .None } else { .Some(to) }
+            }
+            i = end + 1
+            // A picture's `!` belongs to it.
+        } else if s[i] == '!' && i == col && i + 1 < n && s[i + 1] == '[' && link_from(s, i + 1) is .Some((mid, end)) {
+            return .Some(address_in(line[mid + 2..end]))
+        } else if (s[i] == 'h' || s[i] == 'm') && (i == 0 || !is_word(s[i - 1])) && (is_online(line[i..n]) || line[i..n].starts_with("mailto:")) {
+            let end = i
+            let open: u64 = 0
+            while end < n && s[end] > ' ' && s[end] != '<' && s[end] != '>' && s[end] != '"' && s[end] != '`' && s[end] != '|' {
+                if s[end] == '(' { open += 1 }
+                if s[end] == ')' {
+                    // The one of the sentence around it.
+                    if open == 0 { break }
+                    open -= 1
+                }
+                end += 1
+            }
+            while end > i && ".,;:!?'*_".contains(std.text.from_scalar(s[end - 1].to_u32())) { end -= 1 }
+            if col < end { return .Some(line[i..end].clone()) }
+            i = end + 1
+        } else { i += 1 }
+    }
+    .None
+}
+
+/// The link under the cursor, or right before it.
+fn Editor.link_here(e: Editor) -> Option<str> {
+    let line: view str = e.doc.lines[e.cur.line]
+    match link_at(line, e.cur.col) {
+        .Some(to) => .Some(to),
+        .None => if e.cur.col > 0 { link_at(line, e.cur.col - 1) } else { .None },
+    }
+}
+
+/// Whether an address names a program to open it with, as `mailto:`. A drive or a time does not.
+priv fn has_scheme(to: str) -> bool {
+    let at = to.find(":") catch { _ => return false }
+    if at < 2 { return false }
+    let s: [u8] = to[0..at]
+    for b in s { if !is_word(b) && b != '+' && b != '-' && b != '.' { return false } }
+    true
+}
+
+/// Goes where a link leads: the web, a file, a folder or a heading of the text.
+fn Editor.follow_link(mut e: Editor, to: str) needs { std.sys.Fs } {
+    let s: [u8] = to
+    for b in s { if b < ' ' || b == 127 { return } }
+    let low = std.text.lower(to)
+    if is_online(low) || low.starts_with("mailto:") {
+        e.open_out = .Some(to.replace(" ", "%20"))
+        e.note = e.t("Ouverture de $to", "Opening $to")
+        return
+    }
+    let local: view str = to
+    if low.starts_with("file://") { local = to[7..to.len()] }
+    else if has_scheme(to) {
+        // It could start any program.
+        e.note = e.t("encre n'ouvre pas ce genre de lien : $to", "encre does not open this kind of link: $to")
+        return
+    }
+    let cut = local.find("#") catch { _ => local.len() }
+    let heading = if cut < local.len() { local[cut + 1..local.len()].clone() } else { "" }
+    let file: str = ""
+    std.enc.push_percent_decode_lossy(mut file, local[0..cut])
+    let path = if file.is_empty() { e.full.clone() } else { std.path.normalize(std.path.join(e.here(), file)) }
+    if file.is_empty() || path == e.full {
+        if !heading.is_empty() { e.go_heading(heading) }
+        return
+    }
+    if is_folder(path) { let _ = e.list_files(path, false); return }
+    // Notes are often linked without their extension.
+    if !is_there(path) && is_there("$path.md") { path = "$path.md" }
+    if !is_there(path) { e.note = e.t("Introuvable : ${e.short(path)}", "Not found: ${e.short(path)}"); return }
+    // Only what a viewer shows leaves encre: anything else could be a program.
+    if is_picture(path) || ext_of(path).lower() == "pdf" {
+        e.note = e.t("Ouverture de ${e.short(path)}", "Opening ${e.short(path)}")
+        e.open_out = .Some(path)
+        return
+    }
+    e.leave(.Open { path, heading })
+}
+
+// --- Headings ---
+
+/// A heading: its line, how deep it is from 1, and its text without marks.
+pub struct Heading { pub line: u64, pub level: u64, pub text: str }
+
+/// `text` without the marks around its words, and with links as they read.
+priv fn plain_text(text: str) -> str {
+    let s: [u8] = text
+    let out: str = ""
+    let i: u64 = 0
+    let from: u64 = 0
+    while i < s.len() {
+        if s[i] == '[' && link_from(s, i) is .Some((mid, end)) {
+            out.push(text[from..i])
+            out.push(plain_text(text[i + 1..mid]))
+            i = end + 1
+            from = i
+            continue
+        }
+        if s[i] == '*' || s[i] == '`' {
+            out.push(text[from..i])
+            from = i + 1
+        }
+        i += 1
+    }
+    out.push(text[from..s.len()])
+    out.trim().clone()
+}
+
+/// The headings of a Markdown text, but for what looks like one in a block of code.
+pub fn headings(doc: Doc) -> Vec<Heading> {
+    let out: Vec<Heading> = []
+    let fence: u8 = 0
+    let fence_len: u64 = 0
+    for line in 0..doc.lines.len() {
+        let s: [u8] = doc.lines[line]
+        let at: u64 = 0
+        while at < s.len() && s[at] == ' ' { at += 1 }
+        if at > 3 || at == s.len() { continue }
+        let b = s[at]
+        if b != '#' && b != '`' && b != '~' { continue }
+        let end = at
+        while end < s.len() && s[end] == b { end += 1 }
+        let run = end - at
+        if b != '#' {
+            let rest = doc.lines[line][end..s.len()].trim()
+            if fence == 0 && run >= 3 && !(b == '`' && rest.contains("`")) { fence = b; fence_len = run }
+            else if fence == b && run >= fence_len && rest.is_empty() { fence = 0 }
+            continue
+        }
+        if fence != 0 || run > 6 || (end < s.len() && s[end] != ' ' && s[end] != '\t') { continue }
+        let text = doc.lines[line][end..s.len()].trim()
+        // The `#` that may close it.
+        let stop = text.len()
+        let t: [u8] = text
+        while stop > 0 && t[stop - 1] == '#' { stop -= 1 }
+        if stop > 0 && t[stop - 1] != ' ' { stop = text.len() }
+        out.push(Heading { line, level: run, text: plain_text(text[0..stop]) })
+    }
+    out
+}
+
+/// A heading as links name it: `My title, at last` is `my-title-at-last`.
+priv fn slug_of(text: str) -> str {
+    let out: str = ""
+    for c in std.text.lower(text).chars() {
+        if c == ' ' || c == '-' { out.push("-") }
+        else if c == '_' || std.text.is_alphanumeric(c) { out.push_scalar(c) }
+    }
+    out
+}
+
+/// Goes to the heading a link names after its `#`.
+fn Editor.go_heading(mut e: Editor, name: str) {
+    let wanted: str = ""
+    std.enc.push_percent_decode_lossy(mut wanted, name)
+    wanted = slug_of(wanted)
+    for h in headings(e.doc) {
+        if slug_of(h.text) == wanted { e.show_line(h.line); return }
+    }
+    e.note = e.t("Aucun titre pour #$name", "No heading for #$name")
+}
+
+/// Puts the cursor on `line`, and the line at the top when it was out of sight.
+fn Editor.show_line(mut e: Editor, line: u64) {
+    e.go(Pos { line, col: 0 }, false)
+    if e.screen_row().is_some() { return }
+    let rows = e.text_rows()
+    let tall: u64 = 0
+    let l = line
+    while l < e.doc.lines.len() && tall < rows { tall += e.height(l); l += 1 }
+    // Near the end of the text, the screen stays full.
+    let top = line
+    while tall < rows && top > 0 { top -= 1; tall += e.height(top) }
+    e.top = top
+    e.skip = 0
+}
+
+/// Lists the headings, on the one the cursor is under.
+fn Editor.list_headings(mut e: Editor) {
+    if !is_markdown(e.ext) { e.note = e.t("Ctrl+P ne sert que pour le Markdown", "Ctrl+P is only for Markdown"); return }
+    let list: Vec<Item> = []
+    let pick: u64 = 0
+    for h in headings(e.doc) {
+        if h.text.is_empty() { continue }
+        if h.line <= e.cur.line { pick = list.len() }
+        let name: str = ""
+        for _k in 1..h.level { name.push("  ") }
+        name.push(h.text)
+        list.push(Item { name, hint: "${h.line + 1}", words: "", act: .Heading { line: h.line } })
+    }
+    if list.is_empty() { e.note = e.t("Aucun titre dans ce texte", "No heading in this text"); return }
+    e.open_menu(.Outline, move list, pick)
+}

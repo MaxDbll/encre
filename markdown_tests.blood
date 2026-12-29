@@ -8,13 +8,13 @@ priv fn md(text: str) -> Editor {
     e
 }
 
-priv fn write_keys(mut e: Editor, text: str) needs { std.sys.Fs } {
+fn write_keys(mut e: Editor, text: str) needs { std.sys.Fs } {
     for c in text.chars() { e.key(if c == '\n' { terminal.KEY_ENTER } else { c }, 0) }
 }
 
-priv fn body(e: Editor) -> str { e.doc.to_bytes().to_str() ?? "?" }
+fn body(e: Editor) -> str { e.doc.to_bytes().to_str() ?? "?" }
 
-priv fn rows_of(mut e: Editor, cols: u64, rows: u64) -> Vec<str> {
+fn rows_of(mut e: Editor, cols: u64, rows: u64) -> Vec<str> {
     let g = terminal.new_grid(cols, rows)
     e.draw(mut g)
     let out: Vec<str> = []
