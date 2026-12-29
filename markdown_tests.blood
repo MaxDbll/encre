@@ -458,6 +458,13 @@ test "the table menu adds, drops, moves and aligns, one undo each" {
         assert e.doc.lines[3].starts_with("| x")
         edit_table(mut e, "monter")
         assert e.doc.lines[2].starts_with("| x ") && e.range().is_some() && e.cur.line == 2
+        // Only lined up, and nothing to undo when it already is.
+        e = md("|a|long titre|\n|-|-:|\n|c|d|")
+        edit_table(mut e, "format")
+        assert body(e) == "| a   | long titre |\n|-----|-----------:|\n| c   |          d |"
+        edit_table(mut e, "format")
+        e.key('z', CTRL)
+        assert body(e) == "|a|long titre|\n|-|-:|\n|c|d|"
         // From the titles, a row goes under them, and they can be neither dropped nor moved.
         e = md(start)
         edit_table(mut e, "ligne")

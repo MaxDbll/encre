@@ -35,7 +35,7 @@ pub enum Next { Quit, New, Open { path: str } }
 const MENU_WIDTH: u64 = 30
 const FILES_WIDTH: u64 = 64
 const MENU_ROWS: u64 = 9
-const TABLE_ROWS: u64 = 13
+const TABLE_ROWS: u64 = 14
 const MOST_FILES: u64 = 5000
 const MOST_RECENTS: u64 = 10
 

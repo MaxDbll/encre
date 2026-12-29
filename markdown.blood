@@ -378,6 +378,7 @@ fn Editor.open_table(mut e: Editor) -> bool {
         l.push(table_item(.AlignMiddle, e.t("Centrer", "Centre"), if side == .Middle { "●" } else { "" }, "aligner align center milieu"))
         l.push(table_item(.AlignRight, e.t("Aligner à droite", "Align right"), if side == .Right { "●" } else { "" }, "aligner a droite"))
     }
+    l.push(table_item(.Tidy, e.t("Remettre en forme", "Format the table"), "", "formater format aligner colonnes tidy"))
     e.open_menu(.Table, move l, 0)
     true
 }
@@ -425,6 +426,8 @@ priv fn Editor.edit_table(mut e: Editor, op: TableOp) {
             for i in 0..t.rows.len() { t.rows[i].swap(c, to) }
             t.col = to
         },
+        // Writing it back is enough.
+        .Tidy => {},
         .AlignLeft | .AlignMiddle | .AlignRight => {
             if body == 0 { return }
             t.rows[body - 1][c] = match op { .AlignMiddle => ":-:", .AlignRight => "--:", _ => ":--" }
@@ -442,7 +445,7 @@ priv enum Side { Left, Middle, Right }
 
 /// What the table menu does to the row or the column of the cursor.
 @derive(Copy, Eq)
-pub enum TableOp { RowAbove, RowBelow, RowDrop, RowUp, RowDown, ColLeft, ColRight, ColDrop, ColBack, ColOn, AlignLeft, AlignMiddle, AlignRight }
+pub enum TableOp { RowAbove, RowBelow, RowDrop, RowUp, RowDown, ColLeft, ColRight, ColDrop, ColBack, ColOn, AlignLeft, AlignMiddle, AlignRight, Tidy }
 
 @derive(Copy, Eq)
 pub enum Act { EditTable, Grid { op: TableOp }, Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Lang { at: u64 }, Key { code: u32, mods: u8 }, FullPath, LineNumbers, Place { to: Infos }, Show { what: Info }, Infos, Tongues, Tongue { english: bool }, Folder, File, Forget, SaveHere }
