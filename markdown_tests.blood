@@ -350,6 +350,9 @@ test "pictures of the web wait for a click" {
         e.not_received(0)
         e.mouse(terminal.MOUSE_PRESS, 8, 3, 0, 0)
         assert e.next_online() == .Some(0)
+        e.not_received(0)
+        e.english = true
+        assert e.ask_picture(0) && e.pics[0].why == "loading…"
         assert e.take_picture(0, "pas une image") is .None && e.pics[0].state == .Failed
     }
 }

@@ -144,7 +144,7 @@ fn Editor.ask_picture(mut e: Editor, i: u64) -> bool {
     if state != .Online && state != .Failed { return false }
     if is_online(e.pics[i].src) {
         e.pics[i].state = .Asked
-        e.pics[i].why = "chargement…"
+        e.pics[i].why = e.t("chargement…", "loading…")
     } else {
         e.pics[i].state = .Wanted
     }
