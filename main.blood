@@ -203,7 +203,7 @@ priv fn set_up(mut e: Editor) needs { std.sys.Env, std.sys.Fs } {
     // French for a French system, unless the menus chose.
     for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         let v = std.sys.Env.var(name) ?? ""
-        if !v.is_empty() { e.english = !v.starts_with("fr"); break }
+        if !v.is_empty() { e.prefs.english = !v.starts_with("fr"); break }
     }
     e.read_config()
 }

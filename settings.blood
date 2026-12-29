@@ -1,0 +1,86 @@
+/// What the menus choose, and the file that keeps it from one time to the next.
+namespace encre
+
+/// Where the language and the cursor's place show.
+@derive(Copy, Eq)
+pub enum Infos { Top, Bottom, Hidden }
+
+/// One of the infos, which the menus show or not.
+@derive(Copy, Eq)
+pub enum Info { Line, Total, Column, Lang }
+
+/// What the menus choose, and the file of settings keeps. The same for every text of a window.
+@derive(Copy)
+pub struct Prefs {
+    pub infos: Infos = .Top,
+    pub line: bool = true,
+    /// Whether the number of lines follows the line.
+    pub total: bool = false,
+    pub column: bool = true,
+    pub lang: bool = true,
+    /// The numbers of the lines.
+    pub numbers: bool = true,
+    /// Whether the main keys show at the start.
+    pub hint: bool = true,
+    /// Whether Markdown keeps its marks, as `#` and `**`, on every line and not only the cursor's.
+    pub marks: bool = true,
+    /// Whether the menus and messages are in English rather than French.
+    pub english: bool = false,
+    /// Whether that was chosen, and not taken from the system.
+    pub tongue_set: bool = false,
+}
+
+/// The settings the file may hold, one a line as `name = value`.
+const SETTINGS: [str; 6] = ["infos", "show", "numbers", "hint", "marks", "language"]
+
+/// The name a line of the file sets, empty when it sets none of `SETTINGS`, then its value.
+priv fn setting_in(line: str) -> (str, str) {
+    let at = line.find("=") catch { _ => return ("", "") }
+    let name = line[0..at].trim()
+    for known in SETTINGS { if name == known { return (name.clone(), line[at + 1..line.len()].trim().clone()) } }
+    ("", "")
+}
+
+/// Reads what was chosen in the menus. It runs before the first frame, so it stays one small file.
+pub fn Editor.read_config(mut e: Editor) needs { std.sys.Fs } {
+    if e.config_file.is_empty() { return }
+    let text = std.sys.Fs.read_text(e.config_file) catch { _ => return }
+    for l in text.split("\n") {
+        let (name, v) = setting_in(l)
+        if name == "infos" { e.prefs.infos = if v == "bottom" { .Bottom } else if v == "hidden" { .Hidden } else { .Top } }
+        else if name == "show" {
+            e.prefs.line = v.contains("line")
+            e.prefs.total = v.contains("total")
+            e.prefs.column = v.contains("column")
+            e.prefs.lang = v.contains("type")
+        }
+        else if name == "numbers" { e.prefs.numbers = v != "off" }
+        else if name == "hint" { e.prefs.hint = v != "off" }
+        else if name == "marks" { e.prefs.marks = v != "off" }
+        else if name == "language" {
+            e.prefs.english = v != "fr"
+            e.prefs.tongue_set = true
+        }
+    }
+}
+
+priv fn on_off(on: bool) -> str { if on { "on" } else { "off" } }
+
+/// Writes the choices, and leaves the other lines of the file as they are.
+fn Editor.write_config(mut e: Editor) needs { std.sys.Fs } {
+    if e.config_file.is_empty() { return }
+    let old = std.sys.Fs.read_text(e.config_file) catch { _ => "" }
+    let p = e.prefs
+    let text = "infos = ${match p.infos { .Top => "top", .Bottom => "bottom", .Hidden => "hidden" }}\nshow ="
+    if p.line { text.push(" line") }
+    if p.total { text.push(" total") }
+    if p.column { text.push(" column") }
+    if p.lang { text.push(" type") }
+    text.push("\nnumbers = ${on_off(p.numbers)}\nhint = ${on_off(p.hint)}\nmarks = ${on_off(p.marks)}\n")
+    if p.tongue_set { text.push("language = ${if p.english { "en" } else { "fr" }}\n") }
+    for l in old.split("\n") { if !l.is_empty() && setting_in(l).0.is_empty() { text.push("$l\n") } }
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(e.config_file) catch { _ => return })?
+        write_file(e.config_file, text, 0o644)?
+    } catch { _ => e.note = e.t("Choix non enregistré : ${e.short(e.config_file)}", "Choice not saved: ${e.short(e.config_file)}") }
+}

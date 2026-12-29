@@ -251,7 +251,7 @@ test "clicking the title switches between the name and the full path" {
 test "markdown shows formatted away from the cursor" {
     provide { std.sys.MemFs } {
         let e = Editor.new("ici\n# Un **titre**\n- [ ] a [lien](u)\n- *b*\n---\n> q\n", "n.md", 40, 12)
-        e.show_marks = false
+        e.prefs.marks = false
         assert screen_row(mut e, 40, 12, 2) == "2   Un titre"
         assert screen_row(mut e, 40, 12, 3) == "3  ☐ a lien"
         assert screen_row(mut e, 40, 12, 4) == "4  • b"

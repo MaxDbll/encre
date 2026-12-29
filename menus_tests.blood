@@ -189,7 +189,7 @@ test "the infos go up, down or away, and the choice is kept" {
         let e = open_at("/h/a.md")
         e.config_file = "/h/c/config"
         e.read_config()
-        assert e.infos == .Top && rows_of(mut e, 80, 10)[0].ends_with("Ln 1  Col 1  Markdown")
+        assert e.prefs.infos == .Top && rows_of(mut e, 80, 10)[0].ends_with("Ln 1  Col 1  Markdown")
         // Display is the last menu, one step left of the first; the infos are its third item.
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
@@ -213,13 +213,13 @@ test "the infos go up, down or away, and the choice is kept" {
         e.key(terminal.KEY_ESCAPE, 0)
         // Another file in the window, then another window.
         e.key('n', CTRL)
-        assert e.infos == .Bottom
+        assert e.prefs.infos == .Bottom
         e = open_at("/h/a.md")
         e.config_file = "/h/c/config"
         e.read_config()
-        assert e.infos == .Bottom
+        assert e.prefs.infos == .Bottom
         assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nnumbers = on\nhint = on\nmarks = on\nautre = 1\n"
-        e.infos = .Hidden
+        e.prefs.infos = .Hidden
         for l in rows_of(mut e, 80, 10) { assert !l.contains("  Ln 1") && !l.contains("Markdown") }
     }
 }
@@ -258,21 +258,21 @@ test "each info shows or not, and the choice is kept" {
         let f = open_at("/h/a.md")
         f.config_file = "/h/c/config"
         f.read_config()
-        assert f.no_line && f.total && f.no_column && !f.no_lang
+        assert !f.prefs.line && f.prefs.total && !f.prefs.column && f.prefs.lang
         // Without the language a click there does nothing; with nothing left, no empty bar.
-        f.no_column = false
-        f.no_lang = true
+        f.prefs.column = true
+        f.prefs.lang = false
         assert rows_of(mut f, 80, 14)[0].ends_with("  Col 1")
         f.mouse(terminal.MOUSE_PRESS, 77, 0, 0, 0)
         assert f.menu is .None
-        f.infos = .Bottom
+        f.prefs.infos = .Bottom
         assert f.foot() == 1
-        f.no_column = true
+        f.prefs.column = false
         assert f.foot() == 0 && f.infos_text() == ""
         f.write_config()
-        f.no_line = false
+        f.prefs.line = true
         f.read_config()
-        assert f.no_line && f.no_column && f.no_lang
+        assert !f.prefs.line && !f.prefs.column && !f.prefs.lang
     }
 }
 
@@ -291,7 +291,7 @@ test "the mouse opens the choices of the infos, and leaves them" {
             // A tick by a click keeps it open.
             e.mouse(terminal.MOUSE_MOVE, right, 6, 0, 0)
             e.mouse(terminal.MOUSE_PRESS, right, 6, 0, 0)
-            assert e.no_line && e.menu is .Some(m) && m.kind is .Sub { .. } && m.pick == 3
+            assert !e.prefs.line && e.menu is .Some(m) && m.kind is .Sub { .. } && m.pick == 3
             let _ = rows_of(mut e, cols, 14)
             if cols > 20 {
                 // Its own row keeps it, another row of the first menu closes it, a click there runs.
@@ -342,13 +342,13 @@ test "the menus change language, all of it, and the choice is kept" {
         e.key('n', CTRL)
         assert rows_of(mut e, 100, 24)[23].starts_with("Save first? (y)es")
         write_keys(mut e, "y")
-        assert e.path == "" && e.english && (std.sys.Fs.read_text("/h/a.md") catch { _ => "" }) == "xabc"
+        assert e.path == "" && e.prefs.english && (std.sys.Fs.read_text("/h/a.md") catch { _ => "" }) == "xabc"
         let r = rows_of(mut e, 100, 24)
         assert r[0].contains("Untitled")
         let f = open_at("/h/a.md")
         f.config_file = "/h/c/config"
         f.read_config()
-        assert f.english && f.tongue_set
+        assert f.prefs.english && f.prefs.tongue_set
     }
 }
 
@@ -420,7 +420,7 @@ test "the numbers of the lines hide, and clicks still land right" {
         put("/h/a.md", "un\n- deux trois\n")
         let e = open_at("/h/a.md")
         e.config_file = "/h/c/config"
-        e.show_marks = false
+        e.prefs.marks = false
         assert rows_of(mut e, 80, 14)[1].starts_with("1")
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
@@ -434,12 +434,12 @@ test "the numbers of the lines hide, and clicks still land right" {
         let f = open_at("/h/a.md")
         f.config_file = "/h/c/config"
         f.read_config()
-        assert f.no_numbers
+        assert !f.prefs.numbers
         // Any size, long lines and code too.
         for name in ["/h/l.md", "/h/l.rs"] {
             put(name, "日本 un mot et encore un autre bien long\n\n\tcourt")
             let g = open_at(name)
-            g.no_numbers = true
+            g.prefs.numbers = false
             for cols in 1..=12u64 { for rows in 1..=5u64 {
                 let _ = rows_of(mut g, cols, rows)
                 g.key(terminal.KEY_DOWN, 0)
@@ -468,7 +468,7 @@ test "the main keys show at the start, until a key or a click, unless hidden" {
         // The infos share its row.
         let e = open_at("/h/a.md")
         e.hint = true
-        e.infos = .Bottom
+        e.prefs.infos = .Bottom
         let r = rows_of(mut e, 80, 10)
         assert r[9].starts_with("F2 menus") && r[9].ends_with("Markdown")
         // The welcome tells it already, when it has the room.
@@ -488,7 +488,7 @@ test "the main keys show at the start, until a key or a click, unless hidden" {
         f.config_file = "/h/c/config"
         f.read_config()
         f.hint = true
-        assert f.no_hint && rows_of(mut f, 80, 10)[9] == ""
+        assert !f.prefs.hint && rows_of(mut f, 80, 10)[9] == ""
     }
 }
 

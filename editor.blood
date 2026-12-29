@@ -6,116 +6,93 @@ pub enum Prompt { None, Find, Goto, Leave }
 /// The same as in `package.blood`, which a program cannot read once built. A test compares them.
 pub const VERSION: str = "0.1.0"
 
-/// Where the language and the cursor's place show.
-@derive(Copy, Eq)
-pub enum Infos { Top, Bottom, Hidden }
-
-/// One of the infos, which the menus show or not.
-@derive(Copy, Eq)
-pub enum Info { Line, Total, Column, Lang }
-
 pub struct Editor {
     pub doc: Doc,
     pub path: str,
     /// The same file from the root, for the title.
     priv full: str,
     /// Whether the title shows `full` instead of the file's name.
-    title_full: bool,
-    pub cur: Pos,
+    title_full: bool = false,
+    pub cur: Pos = Pos { line: 0, col: 0 },
     /// The other end of the selection.
-    pub anchor: Option<Pos>,
+    pub anchor: Option<Pos> = .None,
     /// Display column that up and down try to keep.
-    priv want: u64,
-    priv top: u64,
-    priv left: u64,
+    priv want: u64 = 0,
+    priv top: u64 = 0,
+    priv left: u64 = 0,
     /// Rows of line `top` hidden above the screen, when lines wrap.
-    priv skip: u64,
+    priv skip: u64 = 0,
     /// The pieces of the line last laid out by `lay`, and the first piece of each of its rows.
-    priv cells: Vec<Piece>,
-    priv starts: Vec<u64>,
+    priv cells: Vec<Piece> = [],
+    priv starts: Vec<u64> = [],
     /// Column where its rows start, but for the first.
-    priv hang: u64,
+    priv hang: u64 = 0,
     /// Pictures of the text, and the one under the line last laid out.
-    pub pics: Vec<Pic>,
-    pub pic: Option<u64>,
+    pub pics: Vec<Pic> = [],
+    pub pic: Option<u64> = .None,
     /// Whether `under` last fell on a picture rather than on text.
-    priv on_pic: bool,
-    priv marks: Vec<u32>,
+    priv on_pic: bool = false,
+    priv marks: Vec<u32> = [],
     /// A cell's size in pixels, 0 when the terminal shows no pictures.
-    pub cell_w: u64,
-    pub cell_h: u64,
+    pub cell_w: u64 = 0,
+    pub cell_h: u64 = 0,
     /// What waits for the text to be saved or given up.
-    pub next: Option<Next>,
+    pub next: Option<Next> = .None,
     /// Whether the mouse is on the top row, where the menu bar then shows.
-    pub over_top: bool,
-    pub help: bool,
+    pub over_top: bool = false,
+    pub help: bool = false,
     /// The folder last listed, and the home one.
-    pub folder: str,
+    pub folder: str = "",
     /// The folder of the last pictures listed.
-    pub pictures_from: str,
-    pub home: str,
-    pub recents: Vec<Recent>,
+    pub pictures_from: str = "",
+    pub home: str = "",
+    pub recents: Vec<Recent> = [],
     /// Where they are kept, empty for nowhere, and the last file added.
-    pub recents_file: str,
-    pub remembered: str,
-    pub infos: Infos,
-    pub no_line: bool,
-    /// Whether the number of lines follows the line.
-    pub total: bool,
-    pub no_column: bool,
-    pub no_lang: bool,
+    pub recents_file: str = "",
+    pub remembered: str = "",
+    pub prefs: Prefs = Prefs {},
     /// Whether the button went down on a to-do box.
-    pub ticked: bool,
-    /// Whether the lines go without their numbers.
-    pub no_numbers: bool,
+    pub ticked: bool = false,
     /// Whether the main keys show at the bottom, until the first key or click.
-    pub hint: bool,
-    /// Whether they never do.
-    pub no_hint: bool,
-    /// Whether the menus and messages are in English rather than French.
-    pub english: bool,
-    /// Whether that was chosen, and not taken from the system.
-    pub tongue_set: bool,
-    /// Where the choices of the menus are kept, empty for nowhere.
-    pub config_file: str,
+    pub hint: bool = false,
+    /// Where `prefs` are kept, empty for nowhere.
+    pub config_file: str = "",
     /// Commands for the terminal, and how many texts this window had before.
-    pub out: str,
-    pub era: u64,
+    pub out: str = "",
+    pub era: u64 = 0,
     /// The open menu.
-    pub menu: Option<Menu>,
+    pub menu: Option<Menu> = .None,
     priv ext: str,
     /// Colouring state at the start of each line already coloured, from line 0.
-    priv states: Vec<Colours>,
-    priv spans: Vec<syntax.Span>,
+    priv states: Vec<Colours> = [],
+    priv spans: Vec<syntax.Span> = [],
     /// The line being drawn.
-    priv paints: Vec<Paint>,
-    pub prompt: Prompt,
-    pub input: str,
-    pub note: str,
-    pub clip: str,
+    priv paints: Vec<Paint> = [],
+    pub prompt: Prompt = .None,
+    pub input: str = "",
+    pub note: str = "",
+    pub clip: str = "",
     /// Text the terminal still has to put in the system clipboard.
-    pub clip_out: Option<str>,
+    pub clip_out: Option<str> = .None,
     /// Ctrl+V was pressed: the caller answers with `paste_clip`.
-    pub clip_wanted: bool,
+    pub clip_wanted: bool = false,
     /// Whether `clip` is a whole line taken without a selection.
-    clip_line: bool,
+    clip_line: bool = false,
     /// What F3 looks for.
-    sought: str,
+    sought: str = "",
     /// The last click: when, where, and how many in a row.
-    priv click_at: u64,
-    priv click_pos: Pos,
-    priv click_cell: (u64, u64),
-    priv clicks: u64,
+    priv click_at: u64 = 0,
+    priv click_pos: Pos = Pos { line: 0, col: 0 },
+    priv click_cell: Option<(u64, u64)> = .None,
+    priv clicks: u64 = 0,
     /// The file as it was on disk when last read or written.
-    disk: Option<std.sys.Stat>,
+    disk: Option<std.sys.Stat> = .None,
     priv indent: str,
     pub cols: u64,
     pub rows: u64,
-    /// Whether Markdown keeps its marks, as `#` and `**`, on every line and not only the cursor's.
-    pub show_marks: bool,
     /// Whether the terminal's background is light.
-    pub light: bool,
-    pub done: bool,
+    pub light: bool = false,
+    pub done: bool = false,
 }
 
 /// One thing drawn on a wrapped line: bytes `at..end`, `w` columns wide.
@@ -162,11 +139,7 @@ fn indent_of(doc: Doc) -> str {
 pub fn Editor.new(text: str, path: str, cols: u64, rows: u64) -> Editor {
     let doc = Doc.from_text(text)
     let indent = indent_of(doc)
-    Editor {
-        doc, path: path.clone(), full: path.clone(), title_full: false, cur: Pos { line: 0, col: 0 }, anchor: .None, want: 0, top: 0, left: 0, skip: 0, cells: [], starts: [], hang: 0, menu: .None, next: .None, over_top: false, help: false, folder: "", pictures_from: "", home: "", recents: [], recents_file: "", remembered: "", infos: .Top, no_line: false, total: false, no_column: false, no_lang: false, ticked: false, no_numbers: false, hint: false, no_hint: false, english: false, tongue_set: false, config_file: "", out: "", era: 0, pics: [], pic: .None, on_pic: false, marks: [], cell_w: 0, cell_h: 0,
-        ext: ext_of(path), states: [], spans: [], paints: [], prompt: .None, input: "", note: "", clip: "",
-        clip_out: .None, clip_wanted: false, clip_line: false, sought: "", click_at: 0, click_pos: Pos { line: 0, col: 0 }, click_cell: (0, 0), clicks: 0, disk: .None, indent, cols, rows, show_marks: true, light: false, done: false,
-    }
+    Editor { doc, path: path.clone(), full: path.clone(), ext: ext_of(path), indent, cols, rows }
 }
 
 /// `path` from the root. Links stay as they are written.
@@ -760,8 +733,8 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         }
         else if c == 'e' {
             if is_markdown(e.ext) {
-                e.show_marks = !e.show_marks
-                e.note = if e.show_marks { e.t("Marques Markdown visibles", "Markdown marks shown") } else { e.t("Marques Markdown cachées", "Markdown marks hidden") }
+                e.prefs.marks = !e.prefs.marks
+                e.note = if e.prefs.marks { e.t("Marques Markdown visibles", "Markdown marks shown") } else { e.t("Marques Markdown cachées", "Markdown marks hidden") }
                 e.write_config()
             } else {
                 e.note = e.t("Ctrl+E ne sert que pour le Markdown", "Ctrl+E is only for Markdown")
@@ -881,14 +854,14 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
         let head = e.head()
         if row < head && press {
             if e.bar_press(col) { return }
-            if e.infos == .Top && e.on_lang(col) { e.list_langs(); return }
+            if e.prefs.infos == .Top && e.on_lang(col) { e.list_langs(); return }
             let title = e.title()
             let start = e.title_at(title)
             if col >= start && col < start + x_of(title, title.len()) { e.title_full = !e.title_full }
             return
         }
         if press && e.foot() == 1 && row + 1 == e.rows {
-            if e.infos == .Bottom && e.on_lang(col) { e.list_langs() }
+            if e.prefs.infos == .Bottom && e.on_lang(col) { e.list_langs() }
             return
         }
         let gut = e.gutter()
@@ -911,10 +884,10 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
             return
         }
         // Same cell rather than same text: the first click may have unfolded the line's marks.
-        let again = (col, row) == e.click_cell && now >= e.click_at && now - e.click_at < CLICK_NS
+        let again = e.click_cell == .Some((col, row)) && now >= e.click_at && now - e.click_at < CLICK_NS
         e.clicks = if again && e.clicks < 3 { e.clicks + 1 } else { 1 }
         e.click_at = now
-        e.click_cell = (col, row)
+        e.click_cell = .Some((col, row))
         if e.clicks == 1 { e.click_pos = p } else { p = e.click_pos }
         e.go(p, false)
         if e.clicks == 2 { e.pick_word(p) } else if e.clicks == 3 { e.pick_line() }
@@ -951,7 +924,7 @@ fn Editor.wraps(e: Editor) -> bool { is_markdown(e.ext) }
 
 /// Whether `line` is drawn formatted: Markdown, away from the cursor and the selection.
 priv fn Editor.formatted(e: Editor, line: u64) -> bool {
-    if e.show_marks || !is_markdown(e.ext) || line == e.cur.line { return false }
+    if e.prefs.marks || !is_markdown(e.ext) || line == e.cur.line { return false }
     match e.range() { .Some((a, b)) => line < a.line || line > b.line, .None => true }
 }
 
@@ -1087,13 +1060,13 @@ fn Editor.screen_row(mut e: Editor) -> Option<u64> {
 fn Editor.head(e: Editor) -> u64 { if e.rows >= 4 { 1 } else { 0 } }
 
 /// The text for the user, in their language. Both stand side by side, so none is forgotten.
-fn Editor.t(e: Editor, fr: str, en: str) -> str { if e.english { en.clone() } else { fr.clone() } }
+fn Editor.t(e: Editor, fr: str, en: str) -> str { if e.prefs.english { en.clone() } else { fr.clone() } }
 
 /// Rows of the bottom bar. Unless it holds the infos, it is only there to ask or tell something.
-fn Editor.foot(e: Editor) -> u64 { if e.rows > 1 && (e.infos == .Bottom && !(e.no_line && e.no_column && e.no_lang) || !(e.prompt is .None) || !e.note.is_empty() || e.shows_hint()) { 1 } else { 0 } }
+fn Editor.foot(e: Editor) -> u64 { if e.rows > 1 && (e.prefs.infos == .Bottom && (e.prefs.line || e.prefs.column || e.prefs.lang) || !(e.prompt is .None) || !e.note.is_empty() || e.shows_hint()) { 1 } else { 0 } }
 
 /// Whether the main keys show at the bottom. The welcome already tells them.
-fn Editor.shows_hint(e: Editor) -> bool { e.hint && !e.no_hint && e.rows >= 6 && e.prompt is .None && e.note.is_empty() && !(e.is_blank() && e.has_welcome()) }
+fn Editor.shows_hint(e: Editor) -> bool { e.hint && e.prefs.hint && e.rows >= 6 && e.prompt is .None && e.note.is_empty() && !(e.is_blank() && e.has_welcome()) }
 
 /// Whether the window has room for the welcome.
 priv fn Editor.has_welcome(e: Editor) -> bool { e.rows >= 20 && e.cols >= 50 }
@@ -1146,7 +1119,7 @@ priv fn Editor.middle_of(e: Editor, title: str) -> u64 {
 
 /// Columns before the text: the numbers of the lines, or a thin margin.
 fn Editor.gutter(e: Editor) -> u64 {
-    if e.no_numbers { return 1 }
+    if !e.prefs.numbers { return 1 }
     let digits: u64 = 1
     let n = e.doc.lines.len()
     while n >= 10 { n = n / 10; digits += 1 }
@@ -1220,7 +1193,7 @@ priv fn Editor.follow(mut e: Editor) {
 }
 
 priv fn Editor.draw_number(e: Editor, mut g: terminal.Grid, row: u64, line: u64) {
-    if e.no_numbers { return }
+    if !e.prefs.numbers { return }
     let num = terminal.default_style()
     num.fg = if line == e.cur.line { terminal.ansi(terminal.ANSI_RED) } else { terminal.ansi(terminal.ANSI_BRIGHT_BLACK) }
     let label = std.text.show(line + 1)
@@ -1331,7 +1304,7 @@ priv fn Editor.draw_line(e: Editor, mut g: terminal.Grid, row: u64, line: u64, s
 /// the message on the same row: the language goes first when the window is narrow, then the place.
 fn Editor.infos_text(e: Editor) -> str {
     let taken: u64 = 0
-    match e.infos {
+    match e.prefs.infos {
         .Hidden => return "",
         .Top => {
             if e.head() == 0 { return "" }
@@ -1345,12 +1318,12 @@ fn Editor.infos_text(e: Editor) -> str {
     }
     let x = x_of(e.doc.lines[e.cur.line], e.cur.col) + 1
     let place = ""
-    if !e.no_line { 
-        let of = if e.total { "/${e.doc.lines.len()}" } else { "" }
+    if e.prefs.line {
+        let of = if e.prefs.total { "/${e.doc.lines.len()}" } else { "" }
         place.push(" Ln ${e.cur.line + 1}$of ")
     }
-    if !e.no_column { place.push(" Col $x ") }
-    let full = if e.no_lang { place.clone() } else { "$place ${e.file_type()} " }
+    if e.prefs.column { place.push(" Col $x ") }
+    let full = if e.prefs.lang { "$place ${e.file_type()} " } else { place.clone() }
     if taken + x_of(full, full.len()) <= e.cols { full }
     else if taken + x_of(place, place.len()) <= e.cols { place }
     else { "" }
@@ -1417,7 +1390,7 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     bar.fg = terminal.palette(if e.light { 240 } else { 250 })
     let hint = e.shows_hint()
     // Alone, the hint goes without the band, to stay discreet.
-    if !hint || e.infos == .Bottom { for i in 0..e.cols { let _ = terminal.put_str(mut g, i, row, " ", bar) } }
+    if !hint || e.prefs.infos == .Bottom { for i in 0..e.cols { let _ = terminal.put_str(mut g, i, row, " ", bar) } }
     let told = bar
     told.fg = terminal.Color.Default
     let ask = match e.prompt {
@@ -1439,11 +1412,11 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     let left = " ${e.note}"
     if hint {
         left = e.t(" F2 menus   F1 raccourcis   ^Q quitter", " F2 menus   F1 shortcuts   ^Q quit")
-        if e.infos != .Bottom { told = terminal.default_style() }
+        if e.prefs.infos != .Bottom { told = terminal.default_style() }
         told.fg = terminal.ansi(terminal.ANSI_BRIGHT_BLACK)
     }
     let _ = terminal.put_str_range(mut g, 0, row, e.cols, left, 0, left.len(), told)
-    if e.infos == .Bottom { e.draw_infos(mut g, row, bar) }
+    if e.prefs.infos == .Bottom { e.draw_infos(mut g, row, bar) }
 }
 
 /// Paints the whole screen into `g`. The terminal only receives what changed.
@@ -1468,7 +1441,7 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
         }
         let faint = terminal.default_style()
         faint.fg = terminal.ansi(terminal.ANSI_BRIGHT_BLACK)
-        if e.infos == .Top { e.draw_infos(mut g, 0, faint) }
+        if e.prefs.infos == .Top { e.draw_infos(mut g, 0, faint) }
     }
     let gut = e.gutter()
     if e.wraps() {

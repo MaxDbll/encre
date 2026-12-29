@@ -94,34 +94,34 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
         .Key { code, mods } => e.key(code, mods),
         .FullPath => e.title_full = !e.title_full,
         .LineNumbers => {
-            e.no_numbers = !e.no_numbers
+            e.prefs.numbers = !e.prefs.numbers
             e.write_config()
         },
         .Hint => {
-            e.no_hint = !e.no_hint
+            e.prefs.hint = !e.prefs.hint
             e.write_config()
         },
         .Place { to } => {
-            e.infos = to
+            e.prefs.infos = to
             e.write_config()
             // The menu stays, to set several in a row.
             e.open_infos(match to { .Top => 0, .Bottom => 1, .Hidden => 2 })
         },
         .Show { what } => {
             match what {
-                .Line => e.no_line = !e.no_line,
-                .Total => e.total = !e.total,
-                .Column => e.no_column = !e.no_column,
-                .Lang => e.no_lang = !e.no_lang,
+                .Line => e.prefs.line = !e.prefs.line,
+                .Total => e.prefs.total = !e.prefs.total,
+                .Column => e.prefs.column = !e.prefs.column,
+                .Lang => e.prefs.lang = !e.prefs.lang,
             }
             e.write_config()
-            e.open_infos(match what { .Line => 3, .Total => 4, .Column => if e.no_line { 4 } else { 5 }, .Lang => if e.no_line { 5 } else { 6 } })
+            e.open_infos(match what { .Line => 3, .Total => 4, .Column => if !e.prefs.line { 4 } else { 5 }, .Lang => if !e.prefs.line { 5 } else { 6 } })
         },
         .Infos => e.open_infos(0),
         .Tongues => e.open_tongues(),
         .Tongue { english } => {
-            e.english = english
-            e.tongue_set = true
+            e.prefs.english = english
+            e.prefs.tongue_set = true
             e.write_config()
             e.open_tongues()
         },
@@ -199,7 +199,7 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
 // --- Files ---
 
 /// What to call `path` in a list: from the home folder, when it is under it.
-priv fn Editor.short(e: Editor, path: str) -> str {
+fn Editor.short(e: Editor, path: str) -> str {
     let n = e.home.len()
     if n > 1 && path.starts_with("${e.home}/") { "~${path[n..path.len()]}" } else { path.clone() }
 }
@@ -421,62 +421,6 @@ priv fn Editor.write_recents(e: Editor) needs { std.sys.Fs } {
     } catch { _ => {} }
 }
 
-// --- Choices ---
-
-const INFOS_KEY: str = "infos ="
-const SHOWN_KEY: str = "show ="
-const NUMBERS_KEY: str = "numbers ="
-const HINT_KEY: str = "hint ="
-const MARKS_KEY: str = "marks ="
-const TONGUE_KEY: str = "language ="
-
-/// Reads what was chosen in the menus. It runs before the first frame, so it stays one small file.
-pub fn Editor.read_config(mut e: Editor) needs { std.sys.Fs } {
-    if e.config_file.is_empty() { return }
-    let text = std.sys.Fs.read_text(e.config_file) catch { _ => return }
-    for l in text.split("\n") {
-        if l.starts_with(SHOWN_KEY) {
-            let v = l[SHOWN_KEY.len()..l.len()]
-            e.no_line = !v.contains("line")
-            e.total = v.contains("total")
-            e.no_column = !v.contains("column")
-            e.no_lang = !v.contains("type")
-        }
-        if l.starts_with(NUMBERS_KEY) { e.no_numbers = l[NUMBERS_KEY.len()..l.len()].trim() == "off" }
-        if l.starts_with(HINT_KEY) { e.no_hint = l[HINT_KEY.len()..l.len()].trim() == "off" }
-        if l.starts_with(MARKS_KEY) { e.show_marks = l[MARKS_KEY.len()..l.len()].trim() == "on" }
-        if l.starts_with(TONGUE_KEY) {
-            e.english = l[TONGUE_KEY.len()..l.len()].trim() != "fr"
-            e.tongue_set = true
-        }
-        if !l.starts_with(INFOS_KEY) { continue }
-        let v = l[INFOS_KEY.len()..l.len()].trim()
-        e.infos = if v == "bottom" { .Bottom } else if v == "hidden" { .Hidden } else { .Top }
-    }
-}
-
-/// Writes the choices, and leaves the other lines of the file as they are.
-fn Editor.write_config(mut e: Editor) needs { std.sys.Fs } {
-    if e.config_file.is_empty() { return }
-    let old = std.sys.Fs.read_text(e.config_file) catch { _ => "" }
-    let v = match e.infos { .Top => "top", .Bottom => "bottom", .Hidden => "hidden" }
-    let text = "$INFOS_KEY $v\n$SHOWN_KEY"
-    if !e.no_line { text.push(" line") }
-    if e.total { text.push(" total") }
-    if !e.no_column { text.push(" column") }
-    if !e.no_lang { text.push(" type") }
-    text.push("\n")
-    text.push("$NUMBERS_KEY ${if e.no_numbers { "off" } else { "on" }}\n")
-    text.push("$HINT_KEY ${if e.no_hint { "off" } else { "on" }}\n")
-    text.push("$MARKS_KEY ${if e.show_marks { "on" } else { "off" }}\n")
-    if e.tongue_set { text.push("$TONGUE_KEY ${if e.english { "en" } else { "fr" }}\n") }
-    for l in old.split("\n") { if !l.starts_with(INFOS_KEY) && !l.starts_with(SHOWN_KEY) && !l.starts_with(NUMBERS_KEY) && !l.starts_with(HINT_KEY) && !l.starts_with(MARKS_KEY) && !l.starts_with(TONGUE_KEY) && !l.is_empty() { text.push("$l\n") } }
-    try {
-        std.sys.Fs.make_dir_all(std.path.parent(e.config_file) catch { _ => return })?
-        write_file(e.config_file, text, 0o644)?
-    } catch { _ => e.note = e.t("Choix non enregistré : ${e.short(e.config_file)}", "Choice not saved: ${e.short(e.config_file)}") }
-}
-
 /// Puts the open file at the head of the recent ones. Called once it shows, not to delay it.
 pub fn Editor.remember(mut e: Editor) needs { std.sys.Fs } {
     if e.disk is .None || e.remembered == e.full { return }
@@ -553,22 +497,13 @@ priv fn Editor.become(mut e: Editor, move n: Editor) {
     n.cell_w = e.cell_w
     n.cell_h = e.cell_h
     n.light = e.light
-    n.show_marks = e.show_marks
     n.title_full = e.title_full
     n.clip = e.clip.clone()
     n.clip_line = e.clip_line
     n.sought = e.sought.clone()
     n.home = e.home.clone()
     n.pictures_from = e.pictures_from.clone()
-    n.infos = e.infos
-    n.no_line = e.no_line
-    n.total = e.total
-    n.no_column = e.no_column
-    n.no_lang = e.no_lang
-    n.no_numbers = e.no_numbers
-    n.no_hint = e.no_hint
-    n.english = e.english
-    n.tongue_set = e.tongue_set
+    n.prefs = e.prefs
     n.config_file = e.config_file.clone()
     n.recents_file = e.recents_file.clone()
     n.remembered = e.remembered.clone()
@@ -637,12 +572,12 @@ fn Editor.open_bar(mut e: Editor, at: u64) {
         e.all_items()
     } else {
         let l: Vec<Item> = []
-        if is_markdown(e.ext) { l.push(key_item(if e.show_marks { e.t("Masquer les marques # *", "Hide the marks # *") } else { e.t("Montrer les marques # *", "Show the marks # *") }, "^E", 'e', c)) }
+        if is_markdown(e.ext) { l.push(key_item(if e.prefs.marks { e.t("Masquer les marques # *", "Hide the marks # *") } else { e.t("Montrer les marques # *", "Show the marks # *") }, "^E", 'e', c)) }
         l.push(Item { name: if e.title_full { e.t("Nom du fichier seul", "File name only") } else { e.t("Chemin complet", "Full path") }, hint: "", words: "", act: .FullPath })
         l.push(Item { name: e.t("Infos", "Info"), hint: "▸", words: "", act: .Infos })
         l.push(Item { name: e.t("Langue de l'interface", "Interface language"), hint: "▸", words: "", act: .Tongues })
-        l.push(Item { name: if e.no_numbers { e.t("Montrer les numéros de ligne", "Show line numbers") } else { e.t("Masquer les numéros de ligne", "Hide line numbers") }, hint: "", words: "", act: .LineNumbers })
-        l.push(Item { name: if e.no_hint { e.t("Montrer l'aide au départ", "Show the hint at start") } else { e.t("Masquer l'aide au départ", "Hide the hint at start") }, hint: "", words: "", act: .Hint })
+        l.push(Item { name: if e.prefs.numbers { e.t("Masquer les numéros de ligne", "Hide line numbers") } else { e.t("Montrer les numéros de ligne", "Show line numbers") }, hint: "", words: "", act: .LineNumbers })
+        l.push(Item { name: if e.prefs.hint { e.t("Masquer l'aide au départ", "Hide the hint at start") } else { e.t("Montrer l'aide au départ", "Show the hint at start") }, hint: "", words: "", act: .Hint })
         l.push(key_item(e.t("Langage…", "File type…"), e.t("^Maj L", "^Shift L"), 'l', s))
         l.push(key_item(e.t("Raccourcis", "Shortcuts"), "F1", terminal.KEY_F1, 0))
         l
@@ -663,12 +598,12 @@ priv fn Editor.open_bar_on(mut e: Editor, at: u64, pick: u64) {
 priv fn Editor.open_infos(mut e: Editor, pick: u64) {
     let l: Vec<Item> = []
     for (name, to) in [(e.t("En haut", "At the top"), Infos.Top), (e.t("En bas", "At the bottom"), Infos.Bottom), (e.t("Cachées", "Hidden"), Infos.Hidden)] {
-        l.push(Item { name: "${if e.infos == to { "●" } else { "○" }} $name", hint: "", words: "", act: .Place { to } })
+        l.push(Item { name: "${if e.prefs.infos == to { "●" } else { "○" }} $name", hint: "", words: "", act: .Place { to } })
     }
-    if e.infos != .Hidden {
-        for (name, off, what) in [(e.t("Ligne", "Line"), e.no_line, Info.Line), (e.t("Total de lignes", "Line count"), !e.total, Info.Total), (e.t("Colonne", "Column"), e.no_column, Info.Column), (e.t("Langage", "File type"), e.no_lang, Info.Lang)] {
-            if what == .Total && e.no_line { continue }
-            l.push(Item { name: "${if off { "☐" } else { "☑" }} $name", hint: "", words: "", act: .Show { what } })
+    if e.prefs.infos != .Hidden {
+        for (name, on, what) in [(e.t("Ligne", "Line"), e.prefs.line, Info.Line), (e.t("Total de lignes", "Line count"), e.prefs.total, Info.Total), (e.t("Colonne", "Column"), e.prefs.column, Info.Column), (e.t("Langage", "File type"), e.prefs.lang, Info.Lang)] {
+            if what == .Total && !e.prefs.line { continue }
+            l.push(Item { name: "${if on { "☑" } else { "☐" }} $name", hint: "", words: "", act: .Show { what } })
         }
     }
     e.open_sub(true, move l, pick)
@@ -678,9 +613,9 @@ priv fn Editor.open_infos(mut e: Editor, pick: u64) {
 priv fn Editor.open_tongues(mut e: Editor) {
     let l: Vec<Item> = []
     for (name, english) in [("Français", false), ("English", true)] {
-        l.push(Item { name: "${if e.english == english { "●" } else { "○" }} $name", hint: "", words: "", act: .Tongue { english } })
+        l.push(Item { name: "${if e.prefs.english == english { "●" } else { "○" }} $name", hint: "", words: "", act: .Tongue { english } })
     }
-    e.open_sub(false, move l, if e.english { 1 } else { 0 })
+    e.open_sub(false, move l, if e.prefs.english { 1 } else { 0 })
 }
 
 /// Opens a list beside its row in the last menu: the one of the infos, or of the languages.
@@ -791,7 +726,7 @@ priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
         },
         .Langs => {
             b.left = most
-            if e.infos == .Bottom { b.top = bottom - b.shown - 1 }
+            if e.prefs.infos == .Bottom { b.top = bottom - b.shown - 1 }
         },
         .Files | .Pictures | .Recents | .SaveTo => b.left = most / 2,
         .Insert | .Table => {
