@@ -203,7 +203,7 @@ pub fn Editor.look_for_picture(mut e: Editor) needs { std.sys.Fs } {
 priv fn Editor.pic_pixels(e: Editor, i: u64) -> (u64, u64) {
     let gut = e.gutter() + e.hang + 1
     let wide = std.num.clamp(if e.cols > gut { e.cols - gut } else { 1u64 }, 1, MOST_COLS) * e.cell_w
-    let tall = std.num.clamp(e.text_rows() * 2 / 3, 1, MOST_COLS) * e.cell_h
+    let tall = std.num.clamp((e.rows - e.head()) * 2 / 3, 1, MOST_COLS) * e.cell_h
     let w = std.num.max(e.pics[i].w, 1)
     let h = std.num.max(e.pics[i].h, 1)
     let asked = e.pics[i].wide

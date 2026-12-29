@@ -196,7 +196,7 @@ test "the cursor stays on screen in wrapped text" (seed: u64, mut random: std.Ta
         for _k in 0..30u64 {
             let g = terminal.new_grid(12 + random.pick(20), 4 + random.pick(6))
             e.draw(mut g)
-            assert g.cursor_visible && g.cursor_row >= 1 && g.cursor_row + 1 < g.rows && g.cursor_col >= 5
+            assert g.cursor_visible && g.cursor_row >= 1 && g.cursor_row < g.rows && g.cursor_col >= 5
             if random.pick(4) == 0 { e.mouse(if random.pick(2) == 0 { terminal.MOUSE_SCROLL_DOWN } else { terminal.MOUSE_SCROLL_UP }, 6, 2, 0, 0) }
             else { e.key(keys[random.pick(6)], 0) }
         }
@@ -339,13 +339,12 @@ test "a new text is Markdown, and the bar changes its language" {
         write_keys(mut e, "- a\nb")
         assert body(e) == "- a\n- b"
         let r = rows_of(mut e, 80, 24)
-        assert r[23].ends_with("Markdown  Ligne 2/2  Col 4")
-        // The word is on the right: 27 columns and a blank.
-        e.mouse(terminal.MOUSE_PRESS, 55, 23, 0, 0)
-        assert rows_of(mut e, 80, 24)[7].ends_with("Langage :")
+        assert r[0].ends_with("Ligne 2/2  Col 4  Markdown")
+        e.mouse(terminal.MOUSE_PRESS, 74, 0, 0, 0)
+        assert rows_of(mut e, 80, 24)[1].ends_with("Langage :")
         write_keys(mut e, "pyth")
         e.key(terminal.KEY_ENTER, 0)
-        assert e.ext == "py" && rows_of(mut e, 80, 24)[23].contains(" Python  Ligne")
+        assert e.ext == "py" && rows_of(mut e, 80, 24)[0].ends_with("  Python")
         e.key('/', CTRL)
         assert e.doc.lines[1] == "# - b"
         // Saving without an extension keeps the choice; with one, the name wins.
@@ -357,7 +356,7 @@ test "a new text is Markdown, and the bar changes its language" {
         e = Editor.open("") catch { _ => return }
         e.key('s', CTRL)
         write_keys(mut e, "/a.rs\n")
-        assert e.ext == "rs" && rows_of(mut e, 80, 24)[23].contains(" Rust  Ligne")
+        assert e.ext == "rs" && rows_of(mut e, 80, 24)[0].ends_with("  Rust")
         // By keys, with a click on an item.
         e.key('l', CTRL | SHIFT)
         let _ = rows_of(mut e, 80, 24)

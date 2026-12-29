@@ -3,6 +3,10 @@ namespace bled
 
 pub enum Prompt { None, Find, Goto, SaveAs, Leave }
 
+/// Where the language and the cursor's place show.
+@derive(Copy, Eq)
+pub enum Infos { Top, Bottom, Hidden }
+
 pub struct Editor {
     pub doc: Doc,
     pub path: str,
@@ -45,6 +49,9 @@ pub struct Editor {
     /// Where they are kept, empty for nowhere, and the last file added.
     pub recents_file: str,
     pub remembered: str,
+    pub infos: Infos,
+    /// Where the choices of the menus are kept, empty for nowhere.
+    pub config_file: str,
     /// Commands for the terminal, and how many texts this window had before.
     pub out: str,
     pub era: u64,
@@ -130,7 +137,7 @@ pub fn Editor.new(text: str, path: str, cols: u64, rows: u64) -> Editor {
     let doc = Doc.from_text(text)
     let indent = indent_of(doc)
     Editor {
-        doc, path: path.clone(), full: path.clone(), title_full: false, cur: Pos { line: 0, col: 0 }, anchor: .None, want: 0, top: 0, left: 0, skip: 0, cells: [], starts: [], hang: 0, menu: .None, next: .None, over_top: false, help: false, folder: "", home: "", recents: [], recents_file: "", remembered: "", out: "", era: 0, pics: [], pic: .None, on_pic: false, marks: [], cell_w: 0, cell_h: 0,
+        doc, path: path.clone(), full: path.clone(), title_full: false, cur: Pos { line: 0, col: 0 }, anchor: .None, want: 0, top: 0, left: 0, skip: 0, cells: [], starts: [], hang: 0, menu: .None, next: .None, over_top: false, help: false, folder: "", home: "", recents: [], recents_file: "", remembered: "", infos: .Top, config_file: "", out: "", era: 0, pics: [], pic: .None, on_pic: false, marks: [], cell_w: 0, cell_h: 0,
         ext: ext_of(path), states: [], spans: [], paints: [], prompt: .None, input: "", note: "", clip: "",
         clip_out: .None, clip_wanted: false, clip_line: false, sought: "", click_at: 0, click_pos: Pos { line: 0, col: 0 }, click_cell: (0, 0), clicks: 0, disk: .None, indent, cols, rows, live: true, light: false, done: false,
     }
@@ -824,16 +831,14 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
         let head = e.head()
         if row < head && press {
             if e.bar_press(col) { return }
+            if e.infos == .Top && e.on_lang(col) { e.list_langs(); return }
             let title = e.title()
             let start = e.title_at(title)
             if col >= start && col < start + x_of(title, title.len()) { e.title_full = !e.title_full }
             return
         }
-        if press && row + 1 == e.rows && row > head {
-            let right = e.bar_right()
-            let start = e.lang_col()
-            let name = lang_name(e.ext)
-            if e.shows_right(right) && col >= start && col < start + x_of(name, name.len()) + 2 { e.list_langs() }
+        if press && e.foot() == 1 && row + 1 == e.rows {
+            if e.infos == .Bottom && e.on_lang(col) { e.list_langs() }
             return
         }
         let gut = e.gutter()
@@ -1019,7 +1024,10 @@ fn Editor.screen_row(mut e: Editor) -> Option<u64> {
 /// Rows the title takes: none on a tiny screen.
 fn Editor.head(e: Editor) -> u64 { if e.rows >= 4 { 1 } else { 0 } }
 
-fn Editor.text_rows(e: Editor) -> u64 { if e.rows > 1 { e.rows - 1 - e.head() } else { 1 } }
+/// Rows of the bottom bar. Unless it holds the infos, it is only there to ask or tell something.
+fn Editor.foot(e: Editor) -> u64 { if e.rows > 1 && (e.infos == .Bottom || !(e.prompt is .None) || !e.note.is_empty()) { 1 } else { 0 } }
+
+fn Editor.text_rows(e: Editor) -> u64 { std.num.max(e.rows, e.head() + e.foot() + 1) - e.head() - e.foot() }
 
 /// The file's name or its full path, cut on the left when the window is too narrow.
 priv fn Editor.title(e: Editor) -> str {
@@ -1046,11 +1054,17 @@ priv fn Editor.title(e: Editor) -> str {
 
 /// Column where a centred title starts.
 priv fn Editor.title_at(e: Editor, title: str) -> u64 {
-    let w = x_of(title, title.len())
-    let middle = if e.cols > w { (e.cols - w) / 2 } else { 0 }
-    // The menus push it aside rather than hide it, when there is room.
+    let middle = e.middle_of(title)
+    if !e.shows_bar() { return middle }
+    // The menus push it aside, or out when there is no room: the right side must not move, as the
+    // mouse may be on its way there.
     let after = e.word_at(e.bar_words().len()) + 1
-    if e.shows_bar() && after + w <= e.cols { std.num.max(middle, after) } else { middle }
+    if middle >= after { middle } else if after + x_of(title, title.len()) < e.infos_col() { after } else { e.cols }
+}
+
+priv fn Editor.middle_of(e: Editor, title: str) -> u64 {
+    let w = x_of(title, title.len())
+    if e.cols > w { (e.cols - w) / 2 } else { 0 }
 }
 
 fn Editor.gutter(e: Editor) -> u64 {
@@ -1233,10 +1247,50 @@ priv fn Editor.draw_line(e: Editor, mut g: terminal.Grid, row: u64, line: u64, s
     }
 }
 
-/// The right of the bar: the language, which a click changes, and where the cursor is.
-priv fn Editor.bar_right(e: Editor) -> str {
+/// Where the cursor is, then the language, which a click changes. They stay clear of the title or
+/// the message on the same row: the language goes first when the window is narrow, then the place.
+fn Editor.infos_text(e: Editor) -> str {
+    let taken: u64 = 0
+    match e.infos {
+        .Hidden => return "",
+        .Top => {
+            if e.head() == 0 { return "" }
+            let title = e.title()
+            taken = e.middle_of(title) + x_of(title, title.len()) + 1
+        },
+        .Bottom => {
+            if e.foot() == 0 || !(e.prompt is .None) { return "" }
+            taken = x_of(e.note, e.note.len()) + 2
+        },
+    }
     let x = x_of(e.doc.lines[e.cur.line], e.cur.col) + 1
-    " ${lang_name(e.ext)}  Ligne ${e.cur.line + 1}/${e.doc.lines.len()}  Col $x "
+    let place = " Ligne ${e.cur.line + 1}/${e.doc.lines.len()}  Col $x "
+    let full = "$place ${lang_name(e.ext)} "
+    if taken + x_of(full, full.len()) <= e.cols { full }
+    else if taken + x_of(place, place.len()) <= e.cols { place }
+    else { "" }
+}
+
+/// The column where the infos start.
+priv fn Editor.infos_col(e: Editor) -> u64 {
+    let text = e.infos_text()
+    e.cols - std.num.min(x_of(text, text.len()), e.cols)
+}
+
+/// Whether column `col` of the infos' row is on the language.
+priv fn Editor.on_lang(e: Editor, col: u64) -> bool {
+    let name = lang_name(e.ext)
+    e.infos_text().ends_with(" $name ") && col + x_of(name, name.len()) + 2 >= e.cols
+}
+
+priv fn Editor.draw_infos(e: Editor, mut g: terminal.Grid, row: u64, move style: terminal.Style) {
+    let text = e.infos_text()
+    let _ = terminal.put_str(mut g, e.infos_col(), row, text, style)
+    let name = lang_name(e.ext)
+    if text.ends_with(" $name ") {
+        style.fg = terminal.ansi(terminal.ANSI_RED)
+        let _ = terminal.put_str(mut g, e.cols - x_of(name, name.len()) - 1, row, name, style)
+    }
 }
 
 /// The drop shown over an empty text, two pixels a character.
@@ -1260,20 +1314,12 @@ priv fn Editor.draw_welcome(e: Editor, mut g: terminal.Grid) {
     let row = (e.rows - 15) / 2
     for i in 0..DROP.len() { let _ = terminal.put_str(mut g, (e.cols - 12) / 2, row + i, DROP[i], red) }
     let _ = terminal.put_str(mut g, (e.cols - 6) / 2, row + 9, " BLED ", label())
-    let lines = ["écris, c'est du Markdown", "^O ouvrir   ^R récents   ^Espace insérer"]
+    let lines = ["écris, c'est du Markdown", "^O ouvrir   ^R récents   ^Espace insérer", "F10 menus   F1 raccourcis"]
     for i in 0..lines.len() {
         let w = x_of(lines[i], lines[i].len())
         let _ = terminal.put_str(mut g, (e.cols - w) / 2, row + 11 + i, lines[i], faint)
     }
 }
-
-/// The column where the language starts.
-fn Editor.lang_col(e: Editor) -> u64 {
-    let right = e.bar_right()
-    e.cols - std.num.min(x_of(right, right.len()), e.cols)
-}
-
-priv fn Editor.shows_right(e: Editor, right: str) -> bool { e.cols > x_of(right, right.len()) + 20 }
 
 priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     let row = e.rows - 1
@@ -1281,6 +1327,7 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     let bar = terminal.default_style()
     bar.bg = terminal.palette(if e.light { 254 } else { 236 })
     bar.fg = terminal.palette(if e.light { 240 } else { 250 })
+    for i in 0..e.cols { let _ = terminal.put_str(mut g, i, row, " ", bar) }
     let told = bar
     told.fg = terminal.Color.Default
     let ask = match e.prompt {
@@ -1294,33 +1341,15 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
         let asked: str = ask.clone()
         asked.push(e.input)
         if !e.note.is_empty() { asked.push("   ${e.note}") }
-        let _ = terminal.put_str_range(mut g, 0, row, e.cols, asked, 0, asked.len(), terminal.default_style())
+        let _ = terminal.put_str_range(mut g, 0, row, e.cols, asked, 0, asked.len(), told)
         let typed: str = ask.clone()
         typed.push(e.input)
         terminal.set_cursor(mut g, std.num.min(x_of(typed, typed.len()), e.cols - 1), row, true)
         return
     }
-    for i in 0..e.cols { let _ = terminal.put_str(mut g, i, row, " ", bar) }
-    let hint = if e.note.is_empty() { "F10 menu  F1 raccourcis" } else { e.note.clone() }
-    let left = " $hint"
-    let _ = terminal.put_str_range(mut g, 0, row, e.cols, left, 0, left.len(), if e.note.is_empty() { bar } else { told })
-    if e.note.is_empty() {
-        // The keys stand out from what they do.
-        let at: u64 = 0
-        while at < left.len() {
-            let end = std.text.find_byte_in(left, at + 1, left.len(), ' ')
-            if left.byte(at) == 'F' && x_of(left, end) < e.cols { let _ = terminal.put_str(mut g, x_of(left, at), row, left[at..end], told) }
-            at = end + 1
-        }
-    }
-    let right = e.bar_right()
-    if e.shows_right(right) {
-        let start = e.cols - x_of(right, right.len())
-        let _ = terminal.put_str(mut g, start, row, right, bar)
-        let lang = bar
-        lang.fg = terminal.ansi(terminal.ANSI_RED)
-        let _ = terminal.put_str(mut g, start + 1, row, lang_name(e.ext), lang)
-    }
+    let left = " ${e.note}"
+    let _ = terminal.put_str_range(mut g, 0, row, e.cols, left, 0, left.len(), told)
+    if e.infos == .Bottom { e.draw_infos(mut g, row, bar) }
 }
 
 /// Paints the whole screen into `g`. The terminal only receives what changed.
@@ -1339,10 +1368,13 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
         let start = e.title_at(title)
         let _ = terminal.put_str_range(mut g, start, 0, e.cols, title, 0, title.len(), bold)
         // The dot of unsaved changes.
-        if e.doc.is_dirty() {
+        if e.doc.is_dirty() && start < e.cols {
             bold.fg = terminal.ansi(terminal.ANSI_RED)
             let _ = terminal.put_str(mut g, start + x_of(title, title.len()) - 1, 0, "•", bold)
         }
+        let faint = terminal.default_style()
+        faint.fg = terminal.ansi(terminal.ANSI_BRIGHT_BLACK)
+        if e.infos == .Top { e.draw_infos(mut g, 0, faint) }
     }
     let gut = e.gutter()
     if e.wraps() {
@@ -1366,5 +1398,5 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
     e.draw_top(mut g)
     e.draw_menu(mut g)
     if e.help { e.draw_help(mut g) }
-    if e.rows > 1 { e.draw_bar(mut g) }
+    if e.foot() == 1 { e.draw_bar(mut g) }
 }

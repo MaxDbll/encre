@@ -4,7 +4,7 @@ namespace bled
 @derive(Copy, Eq)
 pub enum MenuKind {
     Insert,
-    /// Languages, over the bottom bar.
+    /// Languages, next to the one of the text.
     Langs,
     Files,
     Recents,
@@ -50,6 +50,10 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
     match it.act {
         .Key { code, mods } => e.key(code, mods),
         .FullPath => e.title_full = !e.title_full,
+        .Place { to } => {
+            e.infos = to
+            e.write_config()
+        },
         .Folder => e.list_files(it.path),
         .File => e.leave(.Open { path: it.path.clone() }),
         .Forget => {
@@ -177,6 +181,34 @@ priv fn Editor.write_recents(e: Editor) needs { std.sys.Fs } {
     } catch { _ => {} }
 }
 
+// --- Choices ---
+
+const INFOS_KEY: str = "infos ="
+
+/// Reads what was chosen in the menus. It runs before the first frame, so it stays one small file.
+pub fn Editor.read_config(mut e: Editor) needs { std.sys.Fs } {
+    if e.config_file.is_empty() { return }
+    let text = std.sys.Fs.read_text(e.config_file) catch { _ => return }
+    for l in text.split("\n") {
+        if !l.starts_with(INFOS_KEY) { continue }
+        let v = l[INFOS_KEY.len()..l.len()].trim()
+        e.infos = if v == "bas" { .Bottom } else if v == "cachées" { .Hidden } else { .Top }
+    }
+}
+
+/// Writes the choices, and leaves the other lines of the file as they are.
+priv fn Editor.write_config(mut e: Editor) needs { std.sys.Fs } {
+    if e.config_file.is_empty() { return }
+    let old = std.sys.Fs.read_text(e.config_file) catch { _ => "" }
+    let v = match e.infos { .Top => "haut", .Bottom => "bas", .Hidden => "cachées" }
+    let text = "$INFOS_KEY $v\n"
+    for l in old.split("\n") { if !l.starts_with(INFOS_KEY) && !l.is_empty() { text.push("$l\n") } }
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(e.config_file) catch { _ => return })?
+        write_file(e.config_file, text, 0o644)?
+    } catch { _ => e.note = "Choix non enregistré : ${e.short(e.config_file)}" }
+}
+
 /// Puts the open file at the head of the recent ones. Called once it shows, not to delay it.
 pub fn Editor.remember(mut e: Editor) needs { std.sys.Fs } {
     if e.disk is .None || e.remembered == e.full { return }
@@ -230,6 +262,8 @@ priv fn Editor.become(mut e: Editor, move n: Editor) {
     n.clip_line = e.clip_line
     n.sought = e.sought.clone()
     n.home = e.home.clone()
+    n.infos = e.infos
+    n.config_file = e.config_file.clone()
     n.recents_file = e.recents_file.clone()
     n.remembered = e.remembered.clone()
     let _ = std.mem.replace(mut e, move n)
@@ -297,6 +331,9 @@ fn Editor.open_bar(mut e: Editor, at: u64) {
         let l: Vec<Item> = []
         if is_markdown(e.ext) { l.push(key_item(if e.live { "Markdown brut" } else { "Markdown mis en forme" }, "^E", 'e', c)) }
         l.push(Item { name: if e.title_full { "Nom du fichier seul" } else { "Chemin complet" }, hint: "", words: "", act: .FullPath })
+        for (name, to) in [("Infos en haut", Infos.Top), ("Infos en bas", Infos.Bottom), ("Infos cachées", Infos.Hidden)] {
+            l.push(Item { name: name.clone(), hint: if e.infos == to { "•" } else { "" }, words: "", act: .Place { to } })
+        }
         l.push(key_item("Langage…", "^Maj L", 'l', s))
         l.push(key_item("Raccourcis", "F1", terminal.KEY_F1, 0))
         l
@@ -374,8 +411,8 @@ priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
             b.left = std.num.min(e.word_at(at), most)
         },
         .Langs => {
-            b.left = std.num.min(e.lang_col(), most)
-            b.top = bottom - b.shown - 1
+            b.left = most
+            if e.infos == .Bottom { b.top = bottom - b.shown - 1 }
         },
         .Files | .Recents => b.left = most / 2,
         .Insert => {

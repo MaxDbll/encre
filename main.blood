@@ -189,6 +189,10 @@ pub fn main() -> u8 {
         let state = std.sys.Env.var("XDG_STATE_HOME") ?? ""
         if state.is_empty() && !e.home.is_empty() { state = "${e.home}/.local/state" }
         if !state.is_empty() { e.recents_file = "$state/bled/recents" }
+        let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+        if config.is_empty() && !e.home.is_empty() { config = "${e.home}/.config" }
+        if !config.is_empty() { e.config_file = "$config/bled/config" }
+        e.read_config()
         if edit(mut e) { 0 } else { std.sys.Stdio.eprintln("bled: il faut un terminal"); 1 }
     }
 }

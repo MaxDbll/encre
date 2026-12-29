@@ -23,7 +23,7 @@ test "the bar shows under the mouse or with F10, and its menus run" {
         assert !rows_of(mut e, 80, 24)[0].contains("Fichier")
         e.mouse(terminal.MOUSE_MOVE, 40, 0, 0, 0)
         let top = rows_of(mut e, 80, 24)[0]
-        assert top.starts_with("Fichier  Édition  Insertion  Affichage") && top.ends_with("a.md")
+        assert top.starts_with("Fichier  Édition  Insertion  Affichage") && top.contains("  a.md  ")
         e.mouse(terminal.MOUSE_MOVE, 40, 5, 0, 0)
         assert !rows_of(mut e, 80, 24)[0].contains("Fichier")
         // A click on a word opens it; passing over another changes menu; a click runs an item.
@@ -41,7 +41,7 @@ test "the bar shows under the mouse or with F10, and its menus run" {
         assert rows_of(mut e, 80, 24)[1].contains("Markdown brut")
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
-        assert rows_of(mut e, 80, 24)[0] == "/h/a.md" && body(e) == "un"
+        assert rows_of(mut e, 80, 24)[0].starts_with("/h/a.md ") && body(e) == "un"
         e.key(F10, 0)
         e.key(terminal.KEY_ESCAPE, 0)
         assert e.menu is .None
@@ -129,5 +129,37 @@ test "recent files are kept, listed and forgotten" {
         assert (std.sys.Fs.read_text("/h/state/recents") catch { _ => "?" }) == ""
         e.key('r', CTRL)
         assert e.menu is .None && !e.note.is_empty()
+    }
+}
+
+test "the infos go up, down or away, and the choice is kept" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un\ndeux")
+        put("/h/c/config", "autre = 1\n")
+        let e = open_at("/h/a.md")
+        e.config_file = "/h/c/config"
+        e.read_config()
+        assert e.infos == .Top && rows_of(mut e, 80, 10)[0].ends_with("Ligne 1/2  Col 1  Markdown")
+        // Display is the last menu, one step left of the first; "Infos en bas" is its fourth item.
+        e.key(F10, 0)
+        e.key(terminal.KEY_LEFT, 0)
+        assert rows_of(mut e, 80, 10)[3].contains("Infos en haut") && rows_of(mut e, 80, 10)[3].ends_with("•")
+        for _k in 0..3u64 { e.key(terminal.KEY_DOWN, 0) }
+        e.key(terminal.KEY_ENTER, 0)
+        let r = rows_of(mut e, 80, 10)
+        assert !r[0].contains("Ligne") && r[9] == "Ligne 1/2  Col 1  Markdown"
+        e.mouse(terminal.MOUSE_PRESS, 75, 9, 0, 0)
+        assert rows_of(mut e, 80, 10)[1].contains("Langage :") && rows_of(mut e, 80, 10)[8].contains(".")
+        e.key(terminal.KEY_ESCAPE, 0)
+        // Another file in the window, then another window.
+        e.key('n', CTRL)
+        assert e.infos == .Bottom
+        e = open_at("/h/a.md")
+        e.config_file = "/h/c/config"
+        e.read_config()
+        assert e.infos == .Bottom
+        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bas\nautre = 1\n"
+        e.infos = .Hidden
+        for l in rows_of(mut e, 80, 10) { assert !l.contains("Ligne") && !l.contains("Markdown") }
     }
 }

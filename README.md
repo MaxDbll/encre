@@ -36,7 +36,7 @@ bench/startup.py fichier.rs MOT 30 ./bled vi nano   # temps d'ouverture
 | Ctrl+V d'une image, ou fichier image déposé | Markdown : insère l'image ; une image copiée est rangée à côté du texte |
 | Alt+←, Alt+→ sur une image | Markdown : la réduire, l'agrandir ; la largeur s'écrit dans le texte, `![nom\|400](photo.png)` |
 | Clic sous une image en ligne | la charger (par `curl`) ; rien n'est téléchargé sans clic |
-| Clic sur le langage en bas à droite, ou Ctrl+Maj+L | changer de langage ; un texte sans nom est en Markdown |
+| Clic sur le langage en haut à droite, ou Ctrl+Maj+L | changer de langage ; un texte sans nom est en Markdown |
 | Ctrl+E | Markdown mis en forme ou brut (la ligne du curseur est toujours brute) |
 | Souris | clic, glisser, double-clic (mot), triple-clic (ligne), Maj+clic, molette ; clic sur le titre : nom ou chemin complet |
 
@@ -51,3 +51,5 @@ bench/startup.py fichier.rs MOT 30 ./bled vi nano   # temps d'ouverture
 Couleurs de la fenêtre (`window/kitty.conf`) reprises de blood-lang.org. Dans un autre terminal, bled suit le rouge et les couleurs de ce terminal.
 
 Les 10 derniers fichiers ouverts sont notés dans `~/.local/state/bled/recents`. « Effacer cette liste » (Ctrl+R) la vide.
+
+Le menu Affichage place les infos (position et langage) en haut, en bas ou nulle part. Le choix est noté dans `~/.config/bled/config`.
