@@ -88,6 +88,41 @@ test "replace from the search, up to the last, or by nothing" {
     }
 }
 
+test "Shift+F3 finds the one before, and goes round" {
+    provide { std.sys.MemFs } {
+        let f3 = terminal.KEY_F1 + 2
+        let s = terminal.MOD_SHIFT
+        let e = Editor.new("é Ab ab\nrien\nab x", "a.txt", 60, 10)
+        e.key('f', terminal.MOD_CTRL)
+        type_all(mut e, "ab\n")
+        assert e.range() is .Some((a, _)) && a == (Pos { line: 0, col: 3 })
+        // While asking, then after.
+        e.key(f3, 0)
+        assert e.range() is .Some((a, _)) && a == (Pos { line: 0, col: 6 })
+        e.key(f3, s)
+        assert e.range() is .Some((a, _)) && a == (Pos { line: 0, col: 3 }) && e.input == "ab"
+        e.key(terminal.KEY_ESCAPE, 0)
+        for want in [Pos { line: 2, col: 0 }, Pos { line: 0, col: 6 }, Pos { line: 0, col: 3 }] {
+            e.key(f3, s)
+            assert e.range() is .Some((a, _)) && a == want
+        }
+        // From inside a word, and with a single one in the text.
+        e.go(Pos { line: 2, col: 1 }, false)
+        e.key(f3, s)
+        assert e.range() is .Some((a, _)) && a == (Pos { line: 2, col: 0 })
+        let o = Editor.new("un ab", "a.txt", 60, 10)
+        o.key('f', terminal.MOD_CTRL)
+        type_all(mut o, "ab\n")
+        o.key(f3, s)
+        assert o.range() is .Some((a, _)) && a.col == 3
+        o.key(terminal.KEY_ESCAPE, 0)
+        o.key('f', terminal.MOD_CTRL)
+        o.input = "zz"
+        o.key(f3, s)
+        assert o.note == "Introuvable : zz"
+    }
+}
+
 test "a file changed on disk needs a second save" {
     provide { std.sys.MemFs } {
         std.sys.write_text("a.txt", "un")?

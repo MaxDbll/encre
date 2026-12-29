@@ -507,10 +507,13 @@ priv fn Editor.to_clip(mut e: Editor, cut: bool) {
     else { e.insert("", false) }
 }
 
-priv fn Editor.find_next(mut e: Editor, needle: str) {
+priv fn Editor.find_next(mut e: Editor, needle: str) { e.find(needle, false) }
+
+/// Selects the next `needle`, or the one before with `back`, going round the text.
+priv fn Editor.find(mut e: Editor, needle: str, back: bool) {
     e.sought = needle.clone()
-    let from = if e.range() is .Some((_, b)) { b } else { e.cur }
-    match e.doc.find(needle, from) {
+    let (first, last) = e.range() ?? (e.cur, e.cur)
+    match if back { e.doc.find_back(needle, first) } else { e.doc.find(needle, last) } {
         .Some(p) => {
             e.go(p, false)
             e.anchor = .Some(p)
@@ -599,7 +602,7 @@ priv fn Editor.replace_all(mut e: Editor) {
 
 // --- Keys ---
 
-priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool) needs { std.sys.Fs } {
+priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool) needs { std.sys.Fs } {
     if code == terminal.KEY_ESCAPE || (ctrl && code == 'c') {
         e.prompt = .None
         e.next = .None
@@ -624,6 +627,10 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool) needs { std.sys.
     }
     if e.prompt is .Find | .With && (code == terminal.KEY_TAB || (ctrl && code == 'h')) {
         e.other_field()
+        return
+    }
+    if code == terminal.KEY_F1 + 2 {
+        if e.prompt is .Find && !e.input.is_empty() { let needle = e.input.clone(); e.find(needle, shift) }
         return
     }
     if e.prompt is .With && ctrl && code == 'a' {
@@ -668,7 +675,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     let shift = mods & terminal.MOD_SHIFT != 0
     let alt = mods & terminal.MOD_ALT != 0
     if !(e.prompt is .None) {
-        e.prompt_key(code, ctrl)
+        e.prompt_key(code, ctrl, shift)
         return
     }
     if bar {
@@ -687,7 +694,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     if !(ctrl && (code == 's' || code == 'S')) { e.next = .None }
     if f3 {
         let needle = e.sought.clone()
-        if needle.is_empty() { e.ask(.Find); e.replacing = false } else { e.find_next(needle) }
+        if needle.is_empty() { e.ask(.Find); e.replacing = false } else { e.find(needle, shift) }
         return
     }
     let line = e.cur.line

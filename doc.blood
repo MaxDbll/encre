@@ -214,6 +214,26 @@ pub fn next_cluster(s: str, col: u64) -> u64 {
     if col >= s.len() { s.len() } else { s.cluster_at(col).end }
 }
 
+/// The last match before `from`, going round the start of the text. Ignores case.
+pub fn Doc.find_back(d: Doc, needle: str, from: Pos) -> Option<Pos> {
+    if needle.is_empty() { return .None }
+    let n = d.lines.len()
+    for k in 0..=n {
+        let line = (from.line + n - k) % n
+        // The last one of the line, before `from` on its own line.
+        let found: Option<Pos> = .None
+        let at: u64 = 0
+        loop {
+            let hit = match try d.lines[line].find_fold_from(needle, at) { .Ok(col) => col, .Err(_) => break }
+            if k == 0 && hit >= from.col { break }
+            found = .Some(Pos { line, col: hit })
+            at = std.num.min(hit + needle.len(), d.lines[line].len())
+        }
+        if found.is_some() { return found }
+    }
+    .None
+}
+
 /// The next match after `from`, going round the end of the text. Ignores case.
 pub fn Doc.find(d: Doc, needle: str, from: Pos) -> Option<Pos> {
     if needle.is_empty() { return .None }
