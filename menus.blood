@@ -10,6 +10,13 @@ pub enum MenuKind {
     Recents,
     /// Under a word of the top bar: its place in `bar_words`.
     Bar { at: u64 },
+    /// Beside row `from` of the menu under word `at`.
+    Sub { at: u64, from: u64 },
+}
+
+/// The word of the top bar a menu belongs to.
+priv fn bar_of(kind: MenuKind) -> Option<u64> {
+    match kind { .Bar { at } => .Some(at), .Sub { at, .. } => .Some(at), _ => .None }
 }
 
 /// An open menu: its items, what was typed to narrow them, and the picked row.
@@ -53,6 +60,8 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
         .Place { to } => {
             e.infos = to
             e.write_config()
+            // The menu stays, to set several in a row.
+            e.open_infos(match to { .Top => 0, .Bottom => 1, .Hidden => 2 })
         },
         .Show { what } => {
             match what {
@@ -61,14 +70,9 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
                 .Lang => e.no_lang = !e.no_lang,
             }
             e.write_config()
-            // The menu stays, to tick several in a row.
-            e.open_bar(e.bar_words().len() - 1)
-            if std.mem.take(mut e.menu) is .Some(m) {
-                let items = m.items()
-                for i in 0..items.len() { if items[i].name == it.name { m.pick = i } }
-                e.menu = .Some(m)
-            }
+            e.open_infos(match what { .Line => 3, .Column => 4, .Lang => 5 })
         },
+        .Infos => e.open_infos(0),
         .Folder => e.list_files(it.path),
         .File => e.leave(.Open { path: it.path.clone() }),
         .Forget => {
@@ -85,14 +89,19 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
     let .Some(m) = std.mem.take(mut e.menu) else { return false }
     let items = m.items()
     let n = items.len()
+    if m.kind is .Sub { at, from } && (code == terminal.KEY_ESCAPE || code == terminal.KEY_LEFT) {
+        e.open_bar_on(at, from)
+        return true
+    }
     if code == terminal.KEY_ESCAPE { return true }
     if code == terminal.KEY_ENTER || code == terminal.KEY_TAB {
         if n > 0 { e.choose(items[std.num.min(m.pick, n - 1)]) }
         return true
     }
-    if m.kind is .Bar { at } {
+    if bar_of(m.kind) is .Some(at) {
         let count = e.bar_words().len()
         if code == terminal.KEY_LEFT { e.open_bar(if at > 0 { at - 1 } else { count - 1 }); return true }
+        if code == terminal.KEY_RIGHT && m.kind is .Bar { .. } && m.pick < n && items[m.pick].act is .Infos { e.open_infos(0); return true }
         if code == terminal.KEY_RIGHT { e.open_bar(if at + 1 < count { at + 1 } else { 0 }); return true }
         // Nothing to narrow here, and a letter must not end up in the text.
         if code != terminal.KEY_UP && code != terminal.KEY_DOWN {
@@ -322,7 +331,7 @@ priv fn Editor.bar_at(e: Editor, col: u64) -> Option<u64> {
 
 fn Editor.shows_bar(e: Editor) -> bool {
     if e.head() == 0 || !(e.prompt is .None) { return false }
-    e.over_top || (e.menu is .Some(m) && m.kind is .Bar { .. })
+    e.over_top || (e.menu is .Some(m) && bar_of(m.kind) is .Some(_))
 }
 
 priv fn key_item(name: str, hint: str, code: u32, mods: u8) -> Item {
@@ -360,14 +369,7 @@ fn Editor.open_bar(mut e: Editor, at: u64) {
         let l: Vec<Item> = []
         if is_markdown(e.ext) { l.push(key_item(if e.live { "Markdown brut" } else { "Markdown mis en forme" }, "^E", 'e', c)) }
         l.push(Item { name: if e.title_full { "Nom du fichier seul" } else { "Chemin complet" }, hint: "", words: "", act: .FullPath })
-        for (name, to) in [("Infos en haut", Infos.Top), ("Infos en bas", Infos.Bottom), ("Infos cachées", Infos.Hidden)] {
-            l.push(Item { name: name.clone(), hint: if e.infos == to { "•" } else { "" }, words: "", act: .Place { to } })
-        }
-        if e.infos != .Hidden {
-            for (name, off, what) in [("Montrer la ligne", e.no_line, Info.Line), ("Montrer la colonne", e.no_column, Info.Column), ("Montrer le langage", e.no_lang, Info.Lang)] {
-                l.push(Item { name: name.clone(), hint: if off { "" } else { "✓" }, words: "", act: .Show { what } })
-            }
-        }
+        l.push(Item { name: "Infos", hint: "▸", words: "", act: .Infos })
         l.push(key_item("Langage…", "^Maj L", 'l', s))
         l.push(key_item("Raccourcis", "F1", terminal.KEY_F1, 0))
         l
@@ -375,30 +377,71 @@ fn Editor.open_bar(mut e: Editor, at: u64) {
     e.open_menu(.Bar { at }, move list, 0)
 }
 
+/// Opens the menu of word `at` with a row picked.
+priv fn Editor.open_bar_on(mut e: Editor, at: u64, pick: u64) {
+    e.open_bar(at)
+    if std.mem.take(mut e.menu) is .Some(m) {
+        m.pick = pick
+        e.menu = .Some(m)
+    }
+}
+
+/// Opens the choices of the infos, beside their row in the last menu: one place, then what shows.
+priv fn Editor.open_infos(mut e: Editor, pick: u64) {
+    let at = e.bar_words().len() - 1
+    e.open_bar(at)
+    let from: u64 = 0
+    if e.menu is .Some(m) { for i in 0..m.list.len() { if m.list[i].act is .Infos { from = i } } }
+    let l: Vec<Item> = []
+    for (name, to) in [("En haut", Infos.Top), ("En bas", Infos.Bottom), ("Cachées", Infos.Hidden)] {
+        l.push(Item { name: "${if e.infos == to { "●" } else { "○" }} $name", hint: "", words: "", act: .Place { to } })
+    }
+    if e.infos != .Hidden {
+        for (name, off, what) in [("Ligne", e.no_line, Info.Line), ("Colonne", e.no_column, Info.Column), ("Langage", e.no_lang, Info.Lang)] {
+            l.push(Item { name: "${if off { "☐" } else { "☑" }} $name", hint: "", words: "", act: .Show { what } })
+        }
+    }
+    e.open_menu(.Sub { at, from }, move l, pick)
+}
+
 /// Where the mouse is, without a button. The bar shows while it is on the top row.
 fn Editor.hover(mut e: Editor, col: u64, row: u64) {
     e.over_top = row == 0
     let .Some(m) = std.mem.take(mut e.menu) else { return }
-    if m.kind is .Bar { at } && row == 0 && e.bar_at(col) is .Some(i) && i != at {
+    let kind = m.kind
+    if bar_of(kind) is .Some(at) && row == 0 && e.bar_at(col) is .Some(i) && i != at {
         e.open_bar(i)
         return
     }
     e.menu = .Some(m)
     let on = e.menu_row(col, row)
-    if on is .Some(i) && std.mem.take(mut e.menu) is .Some(m) {
-        m.pick = i
-        e.menu = .Some(m)
+    if on is .None && kind is .Sub { at, from } {
+        // Back over the first menu: another row there closes this one.
+        let sub = std.mem.take(mut e.menu)
+        e.open_bar_on(at, from)
+        on = e.menu_row(col, row)
+        if on is .None || on == .Some(from) { e.menu = move sub; return }
     }
+    let .Some(i) = on else { return }
+    let .Some(m) = std.mem.take(mut e.menu) else { return }
+    m.pick = i
+    let opens = i < m.list.len() && m.list[i].act is .Infos
+    e.menu = .Some(m)
+    if opens { e.open_infos(0) }
 }
 
 /// A press while a menu is open: picks, goes to another word of the bar, or closes.
 fn Editor.menu_press(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
     let picked = e.menu_row(col, row)
+    if picked is .None && row > 0 && e.menu is .Some(m) && m.kind is .Sub { at, from } {
+        e.open_bar_on(at, from)
+        picked = e.menu_row(col, row)
+    }
     let .Some(m) = std.mem.take(mut e.menu) else { return }
     if picked is .Some(i) {
         let items = m.items()
         if i < items.len() { e.choose(items[i]) }
-    } else if m.kind is .Bar { at } && row == 0 && e.bar_at(col) is .Some(i) && i != at {
+    } else if bar_of(m.kind) is .Some(at) && row == 0 && e.bar_at(col) is .Some(i) && i != at {
         e.open_bar(i)
     }
 }
@@ -413,7 +456,7 @@ fn Editor.bar_press(mut e: Editor, col: u64) -> bool {
 
 fn Editor.draw_top(e: Editor, mut g: terminal.Grid) {
     if !e.shows_bar() { return }
-    let open: Option<u64> = if e.menu is .Some(m) && m.kind is .Bar { at } { .Some(at) } else { .None }
+    let open: Option<u64> = if e.menu is .Some(m) { bar_of(m.kind) } else { .None }
     let words = e.bar_words()
     for i in 0..words.len() {
         let style = terminal.default_style()
@@ -443,6 +486,13 @@ priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
             b.ask = 0
             b.shown = std.num.min(count, room)
             b.left = std.num.min(e.word_at(at), most)
+        },
+        .Sub { at, from } => {
+            b.ask = 0
+            b.shown = std.num.min(count, room)
+            b.top = std.num.min(head + from, bottom - b.shown)
+            // Beside the first menu, or over its right side when the window is narrow.
+            b.left = std.num.min(std.num.min(e.word_at(at), most) + wide, most)
         },
         .Langs => {
             b.left = most
@@ -477,6 +527,10 @@ priv fn Editor.menu_row(mut e: Editor, col: u64, row: u64) -> Option<u64> {
 fn Editor.draw_menu(mut e: Editor, mut g: terminal.Grid) {
     if e.rows < 4 { return }
     let .Some(m) = std.mem.take(mut e.menu) else { return }
+    if m.kind is .Sub { at, from } {
+        e.open_bar_on(at, from)
+        e.draw_menu(mut g)
+    }
     let items = m.items()
     let b = e.menu_box(m, items.len())
     let base = terminal.default_style()

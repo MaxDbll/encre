@@ -140,12 +140,22 @@ test "the infos go up, down or away, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.read_config()
         assert e.infos == .Top && rows_of(mut e, 80, 10)[0].ends_with("Ligne 1/2  Col 1  Markdown")
-        // Display is the last menu, one step left of the first; "Infos en bas" is its fourth item.
+        // Display is the last menu, one step left of the first; the infos are its third item.
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
-        assert rows_of(mut e, 80, 10)[3].contains("Infos en haut") && rows_of(mut e, 80, 10)[3].ends_with("•")
-        for _k in 0..3u64 { e.key(terminal.KEY_DOWN, 0) }
+        for _k in 0..2u64 { e.key(terminal.KEY_DOWN, 0) }
+        assert rows_of(mut e, 80, 10)[3].ends_with("▸")
+        e.key(terminal.KEY_RIGHT, 0)
+        let s = rows_of(mut e, 100, 10)
+        assert s[3].ends_with("● En haut") && s[4].ends_with("○ En bas") && s[3].contains("Infos") && s[1].contains("Markdown brut")
+        e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
+        // It stays open; Escape goes back one menu, then closes.
+        assert rows_of(mut e, 100, 10)[4].ends_with("● En bas")
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert !rows_of(mut e, 100, 10)[4].contains("En bas") && rows_of(mut e, 100, 10)[3].contains("Infos")
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.menu is .None
         let r = rows_of(mut e, 80, 10)
         assert !r[0].contains("Ligne") && r[9] == "Ligne 1/2  Col 1  Markdown"
         e.mouse(terminal.MOUSE_PRESS, 75, 9, 0, 0)
@@ -171,15 +181,18 @@ test "each info shows or not, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
-        for _k in 0..5u64 { e.key(terminal.KEY_DOWN, 0) }
+        for _k in 0..2u64 { e.key(terminal.KEY_DOWN, 0) }
+        e.key(terminal.KEY_ENTER, 0)
+        for _k in 0..3u64 { e.key(terminal.KEY_DOWN, 0) }
         e.key(terminal.KEY_ENTER, 0)
         // The menu stays open on the same item.
-        let r = rows_of(mut e, 80, 14)
+        let r = rows_of(mut e, 100, 14)
         assert r[0].ends_with("  Col 1  Markdown") && !r[0].contains("Ligne")
-        assert r[6].ends_with("Montrer la ligne") && r[7].ends_with("✓")
+        assert r[6].ends_with("☐ Ligne") && r[7].ends_with("☑ Colonne")
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
-        assert rows_of(mut e, 80, 14)[0].ends_with("  Markdown") && !rows_of(mut e, 80, 14)[0].contains("Col")
+        assert rows_of(mut e, 100, 14)[0].ends_with("  Markdown") && !rows_of(mut e, 100, 14)[0].contains("Col")
+        e.key(terminal.KEY_LEFT, 0)
         e.key(terminal.KEY_ESCAPE, 0)
         assert e.menu is .None && body(e) == "un\ndeux"
         let f = open_at("/h/a.md")
@@ -200,5 +213,37 @@ test "each info shows or not, and the choice is kept" {
         f.no_line = false
         f.read_config()
         assert f.no_line && f.no_column && f.no_lang
+    }
+}
+
+test "the mouse opens the choices of the infos, and leaves them" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        for cols in [100u64, 70, 20] {
+            let e = open_at("/h/a.md")
+            let _ = rows_of(mut e, cols, 14)
+            e.open_bar(3)
+            let _ = rows_of(mut e, cols, 14)
+            let x = if cols == 20 { 2u64 } else { 38 }
+            e.mouse(terminal.MOUSE_MOVE, x, 3, 0, 0)
+            assert e.menu is .Some(m) && m.kind is .Sub { .. }
+            let right = if cols == 100 { 65u64 } else { cols - 5 }
+            // A tick by a click keeps it open.
+            e.mouse(terminal.MOUSE_MOVE, right, 6, 0, 0)
+            e.mouse(terminal.MOUSE_PRESS, right, 6, 0, 0)
+            assert e.no_line && e.menu is .Some(m) && m.kind is .Sub { .. } && m.pick == 3
+            let _ = rows_of(mut e, cols, 14)
+            if cols > 20 {
+                // Its own row keeps it, another row of the first menu closes it, a click there runs.
+                e.mouse(terminal.MOUSE_MOVE, x, 3, 0, 0)
+                assert e.menu is .Some(m) && m.kind is .Sub { .. }
+                e.mouse(terminal.MOUSE_PRESS, x, 2, 0, 0)
+                assert e.title_full && e.menu is .None
+                e.open_bar(3)
+                e.mouse(terminal.MOUSE_MOVE, x, 3, 0, 0)
+                e.mouse(terminal.MOUSE_MOVE, x, 1, 0, 0)
+                assert e.menu is .Some(m) && m.kind is .Bar { .. } && m.pick == 0
+            }
+        }
     }
 }
