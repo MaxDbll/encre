@@ -9,7 +9,7 @@ pub enum Infos { Top, Bottom, Hidden }
 
 /// One of the infos, which the menus show or not.
 @derive(Copy, Eq)
-pub enum Info { Line, Column, Lang }
+pub enum Info { Line, Total, Column, Lang }
 
 pub struct Editor {
     pub doc: Doc,
@@ -55,6 +55,8 @@ pub struct Editor {
     pub remembered: str,
     pub infos: Infos,
     pub no_line: bool,
+    /// Whether the number of lines follows the line.
+    pub total: bool,
     pub no_column: bool,
     pub no_lang: bool,
     /// Whether the menus and messages are in English rather than French.
@@ -148,7 +150,7 @@ pub fn Editor.new(text: str, path: str, cols: u64, rows: u64) -> Editor {
     let doc = Doc.from_text(text)
     let indent = indent_of(doc)
     Editor {
-        doc, path: path.clone(), full: path.clone(), title_full: false, cur: Pos { line: 0, col: 0 }, anchor: .None, want: 0, top: 0, left: 0, skip: 0, cells: [], starts: [], hang: 0, menu: .None, next: .None, over_top: false, help: false, folder: "", home: "", recents: [], recents_file: "", remembered: "", infos: .Top, no_line: false, no_column: false, no_lang: false, english: false, tongue_set: false, config_file: "", out: "", era: 0, pics: [], pic: .None, on_pic: false, marks: [], cell_w: 0, cell_h: 0,
+        doc, path: path.clone(), full: path.clone(), title_full: false, cur: Pos { line: 0, col: 0 }, anchor: .None, want: 0, top: 0, left: 0, skip: 0, cells: [], starts: [], hang: 0, menu: .None, next: .None, over_top: false, help: false, folder: "", home: "", recents: [], recents_file: "", remembered: "", infos: .Top, no_line: false, total: false, no_column: false, no_lang: false, english: false, tongue_set: false, config_file: "", out: "", era: 0, pics: [], pic: .None, on_pic: false, marks: [], cell_w: 0, cell_h: 0,
         ext: ext_of(path), states: [], spans: [], paints: [], prompt: .None, input: "", note: "", clip: "",
         clip_out: .None, clip_wanted: false, clip_line: false, sought: "", click_at: 0, click_pos: Pos { line: 0, col: 0 }, click_cell: (0, 0), clicks: 0, disk: .None, indent, cols, rows, live: true, light: false, done: false,
     }
@@ -1284,7 +1286,10 @@ fn Editor.infos_text(e: Editor) -> str {
     }
     let x = x_of(e.doc.lines[e.cur.line], e.cur.col) + 1
     let place = ""
-    if !e.no_line { place.push(e.t(" Ligne ${e.cur.line + 1}/${e.doc.lines.len()} ", " Line ${e.cur.line + 1}/${e.doc.lines.len()} ")) }
+    if !e.no_line { 
+        let of = if e.total { "/${e.doc.lines.len()}" } else { "" }
+        place.push(e.t(" Ligne ${e.cur.line + 1}$of ", " Line ${e.cur.line + 1}$of "))
+    }
     if !e.no_column { place.push(" Col $x ") }
     let full = if e.no_lang { place.clone() } else { "$place ${e.file_type()} " }
     if taken + x_of(full, full.len()) <= e.cols { full }

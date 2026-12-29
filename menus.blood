@@ -69,11 +69,12 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
         .Show { what } => {
             match what {
                 .Line => e.no_line = !e.no_line,
+                .Total => e.total = !e.total,
                 .Column => e.no_column = !e.no_column,
                 .Lang => e.no_lang = !e.no_lang,
             }
             e.write_config()
-            e.open_infos(match what { .Line => 3, .Column => 4, .Lang => 5 })
+            e.open_infos(match what { .Line => 3, .Total => 4, .Column => if e.no_line { 4 } else { 5 }, .Lang => if e.no_line { 5 } else { 6 } })
         },
         .Infos => e.open_infos(0),
         .Tongues => e.open_tongues(),
@@ -253,6 +254,7 @@ pub fn Editor.read_config(mut e: Editor) needs { std.sys.Fs } {
         if l.starts_with(SHOWN_KEY) {
             let v = l[SHOWN_KEY.len()..l.len()]
             e.no_line = !v.contains("line")
+            e.total = v.contains("total")
             e.no_column = !v.contains("column")
             e.no_lang = !v.contains("type")
         }
@@ -273,6 +275,7 @@ fn Editor.write_config(mut e: Editor) needs { std.sys.Fs } {
     let v = match e.infos { .Top => "top", .Bottom => "bottom", .Hidden => "hidden" }
     let text = "$INFOS_KEY $v\n$SHOWN_KEY"
     if !e.no_line { text.push(" line") }
+    if e.total { text.push(" total") }
     if !e.no_column { text.push(" column") }
     if !e.no_lang { text.push(" type") }
     text.push("\n")
@@ -368,6 +371,7 @@ priv fn Editor.become(mut e: Editor, move n: Editor) {
     n.home = e.home.clone()
     n.infos = e.infos
     n.no_line = e.no_line
+    n.total = e.total
     n.no_column = e.no_column
     n.no_lang = e.no_lang
     n.english = e.english
@@ -467,7 +471,8 @@ priv fn Editor.open_infos(mut e: Editor, pick: u64) {
         l.push(Item { name: "${if e.infos == to { "●" } else { "○" }} $name", hint: "", words: "", act: .Place { to } })
     }
     if e.infos != .Hidden {
-        for (name, off, what) in [(e.t("Ligne", "Line"), e.no_line, Info.Line), (e.t("Colonne", "Column"), e.no_column, Info.Column), (e.t("Langage", "File type"), e.no_lang, Info.Lang)] {
+        for (name, off, what) in [(e.t("Ligne", "Line"), e.no_line, Info.Line), (e.t("Total de lignes", "Line count"), !e.total, Info.Total), (e.t("Colonne", "Column"), e.no_column, Info.Column), (e.t("Langage", "File type"), e.no_lang, Info.Lang)] {
+            if what == .Total && e.no_line { continue }
             l.push(Item { name: "${if off { "☐" } else { "☑" }} $name", hint: "", words: "", act: .Show { what } })
         }
     }
