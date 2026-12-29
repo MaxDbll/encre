@@ -25,6 +25,10 @@ bench/startup.py fichier.rs MOT 30 ./bled vi nano   # temps d'ouverture
 | Tab, Maj+Tab | décaler les lignes sélectionnées |
 | Ctrl+F, Entrée ou F3 | chercher, suivant |
 | Ctrl+G | aller à une ligne |
+| Souris tout en haut, ou F10 | la barre de menus |
+| F1 | tous les raccourcis |
+| Ctrl+N, Ctrl+O, Ctrl+R | nouveau texte, ouvrir un fichier, fichiers récents |
+| Ctrl+Maj+S | enregistrer sous un autre nom |
 | Ctrl+Espace | Markdown : menu d'insertion (tableau, case, code, citation, titres, lien…) |
 | Ctrl+B, Ctrl+I, Ctrl+T | Markdown : gras, italique, cocher (ou clic sur la case) |
 | Entrée, Tab dans une liste | continuer la liste (la finir sur un élément vide), en faire un sous-élément |
@@ -39,8 +43,11 @@ bench/startup.py fichier.rs MOT 30 ./bled vi nano   # temps d'ouverture
 - `doc.blood` : le texte et l'historique, sans rien du terminal.
 - `colours.blood` : la coloration, dont celle du Markdown.
 - `pictures.blood` : les images sous le texte (Kitty et Ghostty).
+- `menus.blood` : la barre de menus, l'ouverture de fichiers, les récents et l'aide.
 - `markdown.blood` : l'aide à l'écriture du Markdown et le menu d'insertion.
 - `editor.blood` : les touches et le dessin.
 - `main.blood` : la boucle du terminal.
 
 Couleurs de la fenêtre (`window/kitty.conf`) reprises de blood-lang.org. Dans un autre terminal, bled suit le rouge et les couleurs de ce terminal.
+
+Les 10 derniers fichiers ouverts sont notés dans `~/.local/state/bled/recents`. « Effacer cette liste » (Ctrl+R) la vide.

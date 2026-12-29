@@ -43,12 +43,12 @@ priv fn clip_png(wayland: bool) -> Option<Vec<u8>> needs { std.sys.Process } {
 }
 
 /// A picture on its way from the web.
-struct Fetch { pic: u64, child: std.sys.IoChild, got: std.bytes.Bytes }
+struct Fetch { era: u64, pic: u64, child: std.sys.IoChild, got: std.bytes.Bytes }
 
 const MOST_FETCHED: u64 = 64 * 1024 * 1024
 
 /// Starts `curl` on `src`, so that keys go on being read meanwhile.
-priv fn fetch(pic: u64, src: str) -> Option<Fetch> needs { std.sys.Process } {
+priv fn fetch(era: u64, pic: u64, src: str) -> Option<Fetch> needs { std.sys.Process } {
     let cmd = std.sys.command("curl")
     cmd.args = [
         "--silent", "--fail", "--location", "--globoff", "--max-redirs", "5", "--max-time", "30",
@@ -60,7 +60,7 @@ priv fn fetch(pic: u64, src: str) -> Option<Fetch> needs { std.sys.Process } {
     how.stderr = .Null
     cmd.stderr = .Null
     let child = std.sys.spawn_io(cmd, how) catch { _ => return .None }
-    .Some(Fetch { pic, child, got: std.bytes.Bytes.new() })
+    .Some(Fetch { era, pic, child, got: std.bytes.Bytes.new() })
 }
 
 priv fn stop(move f: Option<Fetch>) needs { std.sys.Process } {
@@ -107,11 +107,13 @@ priv fn edit(mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Pro
             e.look_for_picture()
         }
         e.draw(mut u.grid)
-        let places = e.place_pictures()
+        let places = std.mem.take(mut e.out)
+        places.push(e.place_pictures())
         if !places.is_empty() && !h.write(places) { break }
         rev += 1
         let frame = u.present(rev)
         if !h.show(mut u, frame) { break }
+        e.remember()
         // One picture at a time, so that keys are never kept waiting for long.
         let due = u.wait_deadline(0)
         if e.wants_picture() {
@@ -119,9 +121,10 @@ priv fn edit(mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Pro
             due = h.now() + 1
         }
         let now: Option<Fetch> = match std.mem.take(mut coming) {
-            .Some(f) => .Some(move f),
+            // One asked for by a text since closed is given up.
+            .Some(f) => if f.era == e.era { .Some(move f) } else { stop(.Some(move f)); .None },
             .None => if e.next_online() is .Some(i) {
-                let started = fetch(i, e.pics[i].src)
+                let started = fetch(e.era, i, e.pics[i].src)
                 if started is .None { e.not_received(i); due = h.now() + 1 }
                 started
             } else { .None },
@@ -153,7 +156,7 @@ priv fn edit(mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Pro
             match u.read_event(input.view_of()[0..got.to_u64()]) {
                 .None => break,
                 .Key { code, mods, kind, .. } => if kind != terminal.KEY_RELEASE { e.key(code, mods) },
-                .Mouse { kind, button, col, row, mods, .. } => if button == 0 || kind >= terminal.MOUSE_SCROLL_UP { e.mouse(kind, col.to_u64(), row.to_u64(), mods, std.perf.now_ns()) },
+                .Mouse { kind, button, col, row, mods, .. } => if button == 0 || kind >= terminal.MOUSE_MOVE { e.mouse(kind, col.to_u64(), row.to_u64(), mods, std.perf.now_ns()) },
                 .Paste { span } => {
                     let text = std.text.from_utf8_lossy(u.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()])
                     e.paste_any(text)
@@ -182,6 +185,10 @@ pub fn main() -> u8 {
             std.Malformed { .. } => { std.sys.Stdio.eprintln("bled: $path n'est pas du texte UTF-8"); return 1 },
             std.sys.IoError { path: p, kind } => { std.sys.Stdio.eprintln("bled: impossible d'ouvrir $p ($kind)"); return 1 },
         }
+        e.home = std.sys.Env.var("HOME") ?? ""
+        let state = std.sys.Env.var("XDG_STATE_HOME") ?? ""
+        if state.is_empty() && !e.home.is_empty() { state = "${e.home}/.local/state" }
+        if !state.is_empty() { e.recents_file = "$state/bled/recents" }
         if edit(mut e) { 0 } else { std.sys.Stdio.eprintln("bled: il faut un terminal"); 1 }
     }
 }

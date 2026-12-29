@@ -1,0 +1,133 @@
+namespace bled
+
+priv const F10: u32 = terminal.KEY_F1 + 9
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) catch { _ => return })?
+        std.sys.write_text(path, text)?
+    } catch { _ => {} }
+}
+
+priv fn open_at(path: str) -> Editor needs { std.sys.Fs } {
+    let e = Editor.open(path) catch { _ => Editor.new("raté", "raté", 80, 24) }
+    e.home = "/h"
+    e.recents_file = "/h/state/recents"
+    e
+}
+
+test "the bar shows under the mouse or with F10, and its menus run" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        let e = open_at("/h/a.md")
+        assert !rows_of(mut e, 80, 24)[0].contains("Fichier")
+        e.mouse(terminal.MOUSE_MOVE, 40, 0, 0, 0)
+        let top = rows_of(mut e, 80, 24)[0]
+        assert top.starts_with("Fichier  Édition  Insertion  Affichage") && top.ends_with("a.md")
+        e.mouse(terminal.MOUSE_MOVE, 40, 5, 0, 0)
+        assert !rows_of(mut e, 80, 24)[0].contains("Fichier")
+        // A click on a word opens it; passing over another changes menu; a click runs an item.
+        e.mouse(terminal.MOUSE_PRESS, 3, 0, 0, 0)
+        assert rows_of(mut e, 80, 24)[1].contains("Nouveau")
+        e.mouse(terminal.MOUSE_MOVE, 13, 0, 0, 0)
+        let r = rows_of(mut e, 80, 24)
+        assert r[1].contains("Annuler") && r[6].contains("Tout sélectionner")
+        e.mouse(terminal.MOUSE_PRESS, 14, 6, 0, 0)
+        assert e.menu is .None && e.range() == .Some((Pos { line: 0, col: 0 }, Pos { line: 0, col: 2 }))
+        // By keys: letters do nothing there, arrows go round.
+        e.key(F10, 0)
+        e.key('z', 0)
+        e.key(terminal.KEY_LEFT, 0)
+        assert rows_of(mut e, 80, 24)[1].contains("Markdown brut")
+        e.key(terminal.KEY_DOWN, 0)
+        e.key(terminal.KEY_ENTER, 0)
+        assert rows_of(mut e, 80, 24)[0] == "/h/a.md" && body(e) == "un"
+        e.key(F10, 0)
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.menu is .None
+        e.key(terminal.KEY_F1, 0)
+        assert rows_of(mut e, 80, 24)[2].contains("RACCOURCIS")
+        e.key('x', 0)
+        assert !e.help && body(e) == "un"
+    }
+}
+
+test "files open from a list, after unsaved text is settled" {
+    provide { std.sys.MemFs } {
+        put("/h/d/b.txt", "bé")
+        put("/h/d/sous/c.rs", "c")
+        put("/h/d/.cache", "x")
+        let e = open_at("/h/d/b.txt")
+        e.key('o', CTRL)
+        let r = rows_of(mut e, 80, 24)
+        assert r[1].contains(" Ouvrir ~/d :") && r[2] == "../" && r[3] == "sous/" && r[4] == "b.txt" && r[5] == ""
+        write_keys(mut e, "sous\n")
+        assert rows_of(mut e, 80, 24)[3] == "c.rs"
+        e.key(terminal.KEY_ESCAPE, 0)
+        write_keys(mut e, "!")
+        e.key('o', CTRL)
+        write_keys(mut e, "sous\nc.r\n")
+        // Unsaved: asks first. Escape stays, and a later save does not leave.
+        assert e.prompt is .Leave && body(e) == "!bé"
+        e.key(terminal.KEY_ESCAPE, 0)
+        write_keys(mut e, "?")
+        e.key('s', CTRL)
+        assert e.path == "/h/d/b.txt" && body(e) == "!?bé"
+        write_keys(mut e, ".")
+        e.key('o', CTRL)
+        write_keys(mut e, "sous\nc.r\no")
+        assert e.path == "/h/d/sous/c.rs" && body(e) == "c" && e.ext == "rs" && e.era == 1
+        assert (std.sys.Fs.read_text("/h/d/b.txt") catch { _ => "" }) == "!?.bé"
+        // Giving up the changes.
+        write_keys(mut e, "z")
+        e.key('n', CTRL)
+        write_keys(mut e, "n")
+        assert e.path == "" && body(e) == "" && !e.done && is_markdown(e.ext)
+        // An unnamed text asks for a name, then goes on.
+        write_keys(mut e, "note")
+        e.key('q', CTRL)
+        write_keys(mut e, "o/h/n.md\n")
+        assert e.done && (std.sys.Fs.read_text("/h/n.md") catch { _ => "" }) == "note"
+    }
+}
+
+test "saving under another name keeps the first file, and never replaces one at once" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        put("/h/b.md", "deux")
+        let e = open_at("/h/a.md")
+        write_keys(mut e, "x")
+        e.key('s', CTRL | SHIFT)
+        assert e.input == "/h/a.md"
+        for _k in 0..4u64 { e.key(terminal.KEY_BACKSPACE, 0) }
+        write_keys(mut e, "b.md")
+        e.input = "/h/b.md"
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.note.contains("existe déjà") && (std.sys.Fs.read_text("/h/b.md") catch { _ => "" }) == "deux"
+        e.key('s', CTRL)
+        assert (std.sys.Fs.read_text("/h/b.md") catch { _ => "" }) == "xun" && (std.sys.Fs.read_text("/h/a.md") catch { _ => "" }) == "un"
+    }
+}
+
+test "recent files are kept, listed and forgotten" {
+    provide { std.sys.MemFs } {
+        for i in 0..12u64 {
+            put("/h/f$i.md", "$i")
+            let e = open_at("/h/f$i.md")
+            e.remember()
+        }
+        let e = open_at("/h/f5.md")
+        e.remember()
+        assert e.recents.len() == 10 && e.recents[0] == "/h/f5.md" && e.recents[1] == "/h/f11.md"
+        e.key('r', CTRL)
+        let r = rows_of(mut e, 80, 24)
+        assert r[1].ends_with(" Récents :") && r[2] == "~/f11.md"
+        write_keys(mut e, "f8\n")
+        assert e.path == "/h/f8.md"
+        e.key('r', CTRL)
+        write_keys(mut e, "effacer\n")
+        assert (std.sys.Fs.read_text("/h/state/recents") catch { _ => "?" }) == ""
+        e.key('r', CTRL)
+        assert e.menu is .None && !e.note.is_empty()
+    }
+}

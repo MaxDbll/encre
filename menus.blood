@@ -1,0 +1,481 @@
+/// Menus: the bar at the top, what to insert, languages, files, and the page of shortcuts.
+namespace bled
+
+@derive(Copy, Eq)
+pub enum MenuKind {
+    Insert,
+    /// Languages, over the bottom bar.
+    Langs,
+    Files,
+    Recents,
+    /// Under a word of the top bar: its place in `bar_words`.
+    Bar { at: u64 },
+}
+
+/// An open menu: its items, what was typed to narrow them, and the picked row.
+pub struct Menu { pub kind: MenuKind, pub list: Vec<Item>, pub typed: str, pub pick: u64 }
+
+/// What waits for the text to be saved or given up.
+pub enum Next { Quit, New, Open { path: str } }
+
+const MENU_WIDTH: u64 = 30
+const FILES_WIDTH: u64 = 64
+const MENU_ROWS: u64 = 9
+const MOST_FILES: u64 = 5000
+const MOST_RECENTS: u64 = 10
+
+/// The items that match what was typed: names that start with it first.
+pub fn Menu.items(m: Menu) -> Vec<Item> {
+    let first: Vec<Item> = []
+    let rest: Vec<Item> = []
+    let hidden = m.kind == .Files && !m.typed.starts_with(".")
+    for it in move m.list.clone() {
+        // Dot files show once a dot is typed.
+        if hidden && it.name.starts_with(".") && !it.name.starts_with("..") { continue }
+        match try "${it.name} ${it.words}".find_fold_from(m.typed, 0) {
+            .Ok(at) => if at == 0 { first.push(it) } else { rest.push(it) },
+            .Err(_) => {},
+        }
+    }
+    first.append_move(rest)
+    first
+}
+
+fn Editor.open_menu(mut e: Editor, kind: MenuKind, move list: Vec<Item>, pick: u64) {
+    e.menu = .Some(Menu { kind, list, typed: "", pick })
+}
+
+/// Runs what an item stands for.
+priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
+    match it.act {
+        .Key { code, mods } => e.key(code, mods),
+        .FullPath => e.title_full = !e.title_full,
+        .Folder => e.list_files(it.path),
+        .File => e.leave(.Open { path: it.path.clone() }),
+        .Forget => {
+            e.recents.clear()
+            e.note = "Liste des fichiers récents effacée"
+            e.write_recents()
+        },
+        _ => e.make(it.act),
+    }
+}
+
+/// A key while a menu is open. False closes it and lets the key do its usual work.
+fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.Fs } {
+    let .Some(m) = std.mem.take(mut e.menu) else { return false }
+    let items = m.items()
+    let n = items.len()
+    if code == terminal.KEY_ESCAPE { return true }
+    if code == terminal.KEY_ENTER || code == terminal.KEY_TAB {
+        if n > 0 { e.choose(items[std.num.min(m.pick, n - 1)]) }
+        return true
+    }
+    if m.kind is .Bar { at } {
+        let count = e.bar_words().len()
+        if code == terminal.KEY_LEFT { e.open_bar(if at > 0 { at - 1 } else { count - 1 }); return true }
+        if code == terminal.KEY_RIGHT { e.open_bar(if at + 1 < count { at + 1 } else { 0 }); return true }
+        // Nothing to narrow here, and a letter must not end up in the text.
+        if code != terminal.KEY_UP && code != terminal.KEY_DOWN {
+            let shortcut = mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0
+            if !shortcut { e.menu = .Some(m) }
+            return !shortcut
+        }
+    }
+    if code == terminal.KEY_UP {
+        m.pick = if m.pick > 0 { m.pick - 1 } else if n > 0 { n - 1 } else { 0 }
+    } else if code == terminal.KEY_DOWN {
+        m.pick = if m.pick + 1 < n { m.pick + 1 } else { 0 }
+    } else if code == terminal.KEY_BACKSPACE {
+        let size = m.typed.len()
+        if size == 0 { return true }
+        m.typed = m.typed[0..prev_cluster(m.typed, size)].clone()
+        m.pick = 0
+    } else if is_text(code) && mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0 {
+        m.typed.push_scalar(code)
+        m.pick = 0
+    } else {
+        return false
+    }
+    e.menu = .Some(m)
+    true
+}
+
+// --- Files ---
+
+/// What to call `path` in a list: from the home folder, when it is under it.
+priv fn Editor.short(e: Editor, path: str) -> str {
+    let n = e.home.len()
+    if n > 1 && path.starts_with("${e.home}/") { "~${path[n..path.len()]}" } else { path.clone() }
+}
+
+/// Lists a folder: the one above, its folders, then its files.
+fn Editor.list_files(mut e: Editor, folder: str) needs { std.sys.Fs } {
+    let found = std.sys.Fs.list(folder) catch {
+        _ => { e.note = "Impossible de lire le dossier ${e.short(folder)}"; return },
+    }
+    let folders: Vec<str> = []
+    let files: Vec<str> = []
+    for d in found {
+        if folders.len() + files.len() >= MOST_FILES { break }
+        let kind = d.kind
+        if kind == .Symlink {
+            let there = std.sys.Fs.resolve(std.path.join(folder, d.name)) catch { _ => continue }
+            let st = std.sys.Fs.stat(there) catch { _ => continue }
+            kind = st.kind
+        }
+        if kind == .Dir { folders.push(d.name.clone()) } else if kind == .File { files.push(d.name.clone()) }
+    }
+    folders.sort_by_key(|s| std.text.lower(s))
+    files.sort_by_key(|s| std.text.lower(s))
+    let list: Vec<Item> = []
+    if folder != "/" {
+        list.push(Item { name: "../", hint: "", words: "", act: .Folder, path: std.path.parent(folder) catch { _ => "/" } })
+    }
+    for f in folders { list.push(Item { name: "$f/", hint: "", words: "", act: .Folder, path: std.path.join(folder, f) }) }
+    let first = if files.is_empty() { 0 } else { list.len() }
+    for f in files { list.push(Item { name: f.clone(), hint: "", words: "", act: .File, path: std.path.join(folder, f) }) }
+    e.folder = folder.clone()
+    // Start on the first file that shows.
+    let pick: u64 = 0
+    for i in 0..first { if !list[i].name.starts_with(".") || list[i].name == "../" { pick += 1 } }
+    e.open_menu(.Files, move list, pick)
+}
+
+fn Editor.ask_open(mut e: Editor) needs { std.sys.Fs } {
+    let here = if e.path.is_empty() { absolute(".") } else { std.path.parent(e.full) catch { _ => absolute(".") } }
+    e.list_files(here)
+}
+
+fn Editor.list_recents(mut e: Editor) needs { std.sys.Fs } {
+    e.read_recents()
+    let list: Vec<Item> = []
+    for p in e.recents {
+        if p == e.full { continue }
+        list.push(Item { name: e.short(p), hint: "", words: "", act: .File, path: p.clone() })
+    }
+    if list.is_empty() { e.note = "Aucun autre fichier récent"; return }
+    list.push(Item { name: "Effacer cette liste", hint: "", words: "", act: .Forget })
+    e.open_menu(.Recents, move list, 0)
+}
+
+priv fn Editor.read_recents(mut e: Editor) needs { std.sys.Fs } {
+    if e.recents_file.is_empty() { return }
+    let text = std.sys.Fs.read_text(e.recents_file) catch { _ => return }
+    e.recents.clear()
+    for l in text.split("\n") { if l.starts_with("/") && e.recents.len() < MOST_RECENTS { e.recents.push(l.clone()) } }
+}
+
+priv fn Editor.write_recents(e: Editor) needs { std.sys.Fs } {
+    if e.recents_file.is_empty() { return }
+    let text: str = ""
+    for p in e.recents { text.push("$p\n") }
+    // Losing this list is no reason to disturb who writes.
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(e.recents_file) catch { _ => return })?
+        write_file(e.recents_file, text, 0o600)?
+    } catch { _ => {} }
+}
+
+/// Puts the open file at the head of the recent ones. Called once it shows, not to delay it.
+pub fn Editor.remember(mut e: Editor) needs { std.sys.Fs } {
+    if e.disk is .None || e.remembered == e.full { return }
+    e.remembered = e.full.clone()
+    e.read_recents()
+    let list: Vec<str> = [e.full.clone()]
+    for p in e.recents { if p != e.full && list.len() < MOST_RECENTS { list.push(p.clone()) } }
+    if list == e.recents { return }
+    e.recents = list
+    e.write_recents()
+}
+
+/// Goes to `next`, after asking what to do of unsaved changes.
+fn Editor.leave(mut e: Editor, move next: Next) needs { std.sys.Fs } {
+    e.next = .Some(next)
+    if e.doc.is_dirty() { e.ask(.Leave) } else { e.go_next() }
+}
+
+/// Does what was waiting.
+fn Editor.go_next(mut e: Editor) needs { std.sys.Fs } {
+    let .Some(next) = std.mem.take(mut e.next) else { return }
+    match next {
+        .Quit => e.done = true,
+        .New => {
+            let fresh = Editor.open("") catch { _ => return }
+            e.become(move fresh)
+        },
+        .Open { path } => {
+            let other = Editor.open(path) catch {
+                std.Malformed { .. } => { e.note = "${e.short(path)} n'est pas du texte"; return },
+                std.sys.IoError { .. } => { e.note = "Impossible d'ouvrir ${e.short(path)}"; return },
+            }
+            e.become(move other)
+        },
+    }
+}
+
+/// Takes another text in this window, and keeps what belongs to the window.
+priv fn Editor.become(mut e: Editor, move n: Editor) {
+    n.out = e.out.clone()
+    n.out.push(e.drop_pictures())
+    n.era = e.era + 1
+    n.cols = e.cols
+    n.rows = e.rows
+    n.cell_w = e.cell_w
+    n.cell_h = e.cell_h
+    n.light = e.light
+    n.live = e.live
+    n.title_full = e.title_full
+    n.clip = e.clip.clone()
+    n.clip_line = e.clip_line
+    n.sought = e.sought.clone()
+    n.home = e.home.clone()
+    n.recents_file = e.recents_file.clone()
+    n.remembered = e.remembered.clone()
+    let _ = std.mem.replace(mut e, move n)
+}
+
+// --- Top bar ---
+
+/// The words of the bar. Inserting is for Markdown only.
+fn Editor.bar_words(e: Editor) -> Vec<str> {
+    if is_markdown(e.ext) { ["Fichier", "Édition", "Insertion", "Affichage"] } else { ["Fichier", "Édition", "Affichage"] }
+}
+
+/// The column where word `at` of the bar starts.
+fn Editor.word_at(e: Editor, at: u64) -> u64 {
+    let words = e.bar_words()
+    let x: u64 = 1
+    for i in 0..at { x += x_of(words[i], words[i].len()) + 2 }
+    x
+}
+
+/// The word of the bar under column `col`.
+priv fn Editor.bar_at(e: Editor, col: u64) -> Option<u64> {
+    let n = e.bar_words().len()
+    for i in 0..n { if col >= e.word_at(i) && col < e.word_at(i + 1) { return .Some(i) } }
+    .None
+}
+
+fn Editor.shows_bar(e: Editor) -> bool {
+    if e.head() == 0 || !(e.prompt is .None) { return false }
+    e.over_top || (e.menu is .Some(m) && m.kind is .Bar { .. })
+}
+
+priv fn key_item(name: str, hint: str, code: u32, mods: u8) -> Item {
+    Item { name: name.clone(), hint: hint.clone(), words: "", act: .Key { code, mods } }
+}
+
+fn Editor.open_bar(mut e: Editor, at: u64) {
+    let c = terminal.MOD_CTRL
+    let s = terminal.MOD_CTRL | terminal.MOD_SHIFT
+    let words = e.bar_words()
+    let word = words[std.num.min(at, words.len() - 1)].clone()
+    let list: Vec<Item> = if word == "Fichier" {
+        [
+            key_item("Nouveau", "^N", 'n', c),
+            key_item("Ouvrir…", "^O", 'o', c),
+            key_item("Récents…", "^R", 'r', c),
+            key_item("Enregistrer", "^S", 's', c),
+            key_item("Enregistrer sous…", "^Maj S", 's', s),
+            key_item("Quitter", "^Q", 'q', c),
+        ]
+    } else if word == "Édition" {
+        [
+            key_item("Annuler", "^Z", 'z', c),
+            key_item("Rétablir", "^Y", 'y', c),
+            key_item("Couper", "^X", 'x', c),
+            key_item("Copier", "^C", 'c', c),
+            key_item("Coller", "^V", 'v', c),
+            key_item("Tout sélectionner", "^A", 'a', c),
+            key_item("Chercher…", "^F", 'f', c),
+            key_item("Aller à la ligne…", "^G", 'g', c),
+        ]
+    } else if word == "Insertion" {
+        all_items()
+    } else {
+        let l: Vec<Item> = []
+        if is_markdown(e.ext) { l.push(key_item(if e.live { "Markdown brut" } else { "Markdown mis en forme" }, "^E", 'e', c)) }
+        l.push(Item { name: if e.title_full { "Nom du fichier seul" } else { "Chemin complet" }, hint: "", words: "", act: .FullPath })
+        l.push(key_item("Langage…", "^Maj L", 'l', s))
+        l.push(key_item("Raccourcis", "F1", terminal.KEY_F1, 0))
+        l
+    }
+    e.open_menu(.Bar { at }, move list, 0)
+}
+
+/// Where the mouse is, without a button. The bar shows while it is on the top row.
+fn Editor.hover(mut e: Editor, col: u64, row: u64) {
+    e.over_top = row == 0
+    let .Some(m) = std.mem.take(mut e.menu) else { return }
+    if m.kind is .Bar { at } && row == 0 && e.bar_at(col) is .Some(i) && i != at {
+        e.open_bar(i)
+        return
+    }
+    e.menu = .Some(m)
+    let on = e.menu_row(col, row)
+    if on is .Some(i) && std.mem.take(mut e.menu) is .Some(m) {
+        m.pick = i
+        e.menu = .Some(m)
+    }
+}
+
+/// A press while a menu is open: picks, goes to another word of the bar, or closes.
+fn Editor.menu_press(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
+    let picked = e.menu_row(col, row)
+    let .Some(m) = std.mem.take(mut e.menu) else { return }
+    if picked is .Some(i) {
+        let items = m.items()
+        if i < items.len() { e.choose(items[i]) }
+    } else if m.kind is .Bar { at } && row == 0 && e.bar_at(col) is .Some(i) && i != at {
+        e.open_bar(i)
+    }
+}
+
+/// A press on the top row. False when it is not on a word of the bar.
+fn Editor.bar_press(mut e: Editor, col: u64) -> bool {
+    e.over_top = true
+    let .Some(i) = e.bar_at(col) else { return false }
+    e.open_bar(i)
+    true
+}
+
+fn Editor.draw_top(e: Editor, mut g: terminal.Grid) {
+    if !e.shows_bar() { return }
+    let open: Option<u64> = if e.menu is .Some(m) && m.kind is .Bar { at } { .Some(at) } else { .None }
+    let words = e.bar_words()
+    for i in 0..words.len() {
+        let style = terminal.default_style()
+        style.bg = terminal.palette(if e.light { 254 } else { 237 })
+        if open == .Some(i) { style = label() }
+        let x = e.word_at(i)
+        let word = " ${words[i]} "
+        if x < e.cols { let _ = terminal.put_str_range(mut g, x, 0, e.cols - x, word, 0, word.len(), style) }
+    }
+}
+
+// --- Drawing ---
+
+/// Where a menu goes. `ask` is 1 when a row above the items shows what is typed.
+@derive(Copy)
+priv struct Box { left: u64, top: u64, wide: u64, ask: u64, shown: u64, first: u64 }
+
+priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
+    let head = e.head()
+    let bottom = head + e.text_rows()
+    let wide = std.num.min(if m.kind is .Files | .Recents { FILES_WIDTH } else { MENU_WIDTH }, e.cols)
+    let most = e.cols - wide
+    let room = bottom - head
+    let b = Box { left: 0, top: head, wide, ask: 1, shown: std.num.min(std.num.min(count, 15), std.num.max(room, 1) - 1), first: 0 }
+    match m.kind {
+        .Bar { at } => {
+            b.ask = 0
+            b.shown = std.num.min(count, room)
+            b.left = std.num.min(e.word_at(at), most)
+        },
+        .Langs => {
+            b.left = std.num.min(e.lang_col(), most)
+            b.top = bottom - b.shown - 1
+        },
+        .Files | .Recents => b.left = most / 2,
+        .Insert => {
+            let row = head + (e.screen_row() ?? 0)
+            let x = if e.wraps() { e.spot(e.cur.col).1 } else { 0 }
+            let below = bottom - row - 1
+            let space = std.num.max(below, row)
+            b.shown = std.num.min(std.num.min(count, MENU_ROWS), if space > 1 { space - 1 } else { 0 })
+            b.top = if below >= b.shown + 1 || below >= row { row + 1 } else { row - b.shown - 1 }
+            b.left = std.num.min(e.gutter() + x, most)
+        },
+    }
+    if m.pick >= b.shown { b.first = m.pick + 1 - std.num.max(b.shown, 1) }
+    b
+}
+
+/// The menu item drawn at a cell.
+priv fn Editor.menu_row(mut e: Editor, col: u64, row: u64) -> Option<u64> {
+    let .Some(m) = std.mem.take(mut e.menu) else { return .None }
+    let count = m.items().len()
+    let b = e.menu_box(m, count)
+    e.menu = .Some(m)
+    let top = b.top + b.ask
+    if col < b.left || col >= b.left + b.wide || row < top || row >= top + b.shown { return .None }
+    .Some(b.first + row - top)
+}
+
+fn Editor.draw_menu(mut e: Editor, mut g: terminal.Grid) {
+    if e.rows < 4 { return }
+    let .Some(m) = std.mem.take(mut e.menu) else { return }
+    let items = m.items()
+    let b = e.menu_box(m, items.len())
+    let base = terminal.default_style()
+    base.bg = terminal.palette(if e.light { 254 } else { 237 })
+    let faint = base
+    faint.fg = terminal.palette(if e.light { 243 } else { 246 })
+    if b.ask == 1 && b.top < e.rows {
+        let title: str = match m.kind {
+            .Langs => "Langage : ",
+            .Files => "Ouvrir ${e.short(e.folder)} : ",
+            .Recents => "Récents : ",
+            _ => "Insérer : ",
+        }
+        let ask = if items.is_empty() { " Rien pour : ${m.typed}" } else { " $title${m.typed}" }
+        // A deep folder is cut on the left, so that what is typed shows.
+        let from: u64 = 0
+        while x_of(ask, ask.len()) - x_of(ask, from) + 1 > b.wide { from = next_cluster(ask, from) }
+        for i in 0..b.wide { let _ = terminal.put_str(mut g, b.left + i, b.top, " ", faint) }
+        let _ = terminal.put_str_range(mut g, b.left, b.top, b.wide, ask, from, ask.len(), faint)
+        terminal.set_cursor(mut g, std.num.min(b.left + x_of(ask, ask.len()) - x_of(ask, from), e.cols - 1), b.top, true)
+    }
+    // The text's cursor would show through.
+    if b.ask == 0 { terminal.set_cursor(mut g, 0, 0, false) }
+    for r in 0..b.shown {
+        let i = b.first + r
+        let row = b.top + b.ask + r
+        let name = base
+        let hint = faint
+        if i == m.pick {
+            name = label()
+            hint = name
+        }
+        for k in 0..b.wide { let _ = terminal.put_str(mut g, b.left + k, row, " ", name) }
+        let text = " ${items[i].name}"
+        let _ = terminal.put_str_range(mut g, b.left, row, b.wide, text, 0, text.len(), name)
+        let w = x_of(items[i].hint, items[i].hint.len())
+        if w > 0 && b.wide > w + 20 { let _ = terminal.put_str(mut g, b.left + b.wide - w - 1, row, items[i].hint, hint) }
+    }
+    e.menu = .Some(m)
+}
+
+/// The page of shortcuts, over the text until a key or a click.
+fn Editor.draw_help(e: Editor, mut g: terminal.Grid) {
+    let lines = [
+        ("F10", "menus (ou souris en haut)"), ("^N  ^O  ^R", "nouveau, ouvrir, récents"), ("^S  ^Maj S", "enregistrer, sous un autre nom"),
+        ("^Z  ^Y", "annuler, rétablir"), ("^X  ^C  ^V", "couper, copier, coller"), ("^F  F3  ^G", "chercher, suivant, aller à la ligne"),
+        ("^← ^→", "sauter un mot (Maj pour sélectionner)"), ("^L  ^D  ^A", "prendre la ligne, le mot, tout"),
+        ("Alt ↑ ↓", "déplacer la ligne (Maj la copie)"), ("^Maj K  ^/", "supprimer, commenter la ligne"), ("^Maj L", "changer de langage"),
+        ("", ""), ("^Espace", "insérer un élément Markdown"), ("^B  ^I  ^T", "gras, italique, cocher"), ("Tab", "sous-élément, cellule suivante"),
+        ("Alt ← →", "taille de l'image"), ("^E", "Markdown brut ou mis en forme"), ("^Q", "quitter"),
+    ]
+    terminal.set_cursor(mut g, 0, 0, false)
+    let wide = std.num.min(56, e.cols)
+    let left = (e.cols - wide) / 2
+    let head = e.head()
+    let room = e.text_rows()
+    let shown = std.num.min(lines.len() + 2, room)
+    let top = head + (room - shown) / 2
+    let base = terminal.default_style()
+    base.bg = terminal.palette(if e.light { 254 } else { 237 })
+    let key = base
+    key.fg = terminal.ansi(terminal.ANSI_RED)
+    for r in 0..shown {
+        for k in 0..wide { let _ = terminal.put_str(mut g, left + k, top + r, " ", base) }
+        if r == 0 {
+            let _ = terminal.put_str_range(mut g, left, top, wide, " RACCOURCIS ", 0, 12, label())
+        } else if r > 1 {
+            let (keys, what) = lines[r - 2]
+            let _ = terminal.put_str_range(mut g, left + 2, top + r, std.num.max(wide, 2) - 2, keys, 0, keys.len(), key)
+            if wide > 16 { let _ = terminal.put_str_range(mut g, left + 15, top + r, wide - 16, what, 0, what.len(), base) }
+        }
+    }
+}

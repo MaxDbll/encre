@@ -300,19 +300,20 @@ fn Editor.next_cell(mut e: Editor, back: bool) -> bool {
 // --- Insert menu ---
 
 @derive(Copy, Eq)
-pub enum Act { Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Lang { at: u64 } }
+pub enum Act { Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Lang { at: u64 }, Key { code: u32, mods: u8 }, FullPath, Folder, File, Forget }
 
-pub struct Item { pub name: str, pub hint: str, pub words: str, pub act: Act }
-
-/// The open menu: what was typed to narrow it, and the picked row.
-pub struct Menu {
-    pub typed: str,
-    pub pick: u64,
-    /// Whether it lists languages, over the bar, rather than what to insert.
-    pub langs: bool,
+pub struct Item {
+    pub name: str,
+    pub hint: str,
+    /// Other words that find it.
+    pub words: str,
+    pub act: Act,
+    /// The file or folder it leads to.
+    pub path: str = "",
 }
 
-priv fn all_items() -> Vec<Item> {
+/// What the insert menu offers.
+fn all_items() -> Vec<Item> {
     [
         Item { name: "Case à cocher", hint: "- [ ]", words: "checkbox tache todo", act: .Boxes },
         Item { name: "Tableau", hint: "| |", words: "table", act: .Table },
@@ -368,7 +369,8 @@ fn lang_name(ext: str) -> str {
 
 /// Lists the languages, on the current one.
 fn Editor.list_langs(mut e: Editor) {
-    e.menu = .Some(Menu { typed: "", pick: lang_at(e.ext) ?? 1, langs: true })
+    let pick = lang_at(e.ext) ?? 1
+    e.open_menu(.Langs, lang_items(), pick)
 }
 
 priv fn Editor.set_lang(mut e: Editor, at: u64) {
@@ -376,20 +378,6 @@ priv fn Editor.set_lang(mut e: Editor, at: u64) {
     e.ext = dotted[1..dotted.len()].clone()
     e.states.clear()
     e.aim()
-}
-
-/// The items that match what was typed: names that start with it first.
-pub fn Menu.items(m: Menu) -> Vec<Item> {
-    let first: Vec<Item> = []
-    let rest: Vec<Item> = []
-    for it in move (if m.langs { lang_items() } else { all_items() }) {
-        match try "${it.name} ${it.words}".find_fold_from(m.typed, 0) {
-            .Ok(at) => if at == 0 { first.push(it) } else { rest.push(it) },
-            .Err(_) => {},
-        }
-    }
-    first.append_move(rest)
-    first
 }
 
 fn Editor.make(mut e: Editor, act: Act) {
@@ -417,6 +405,8 @@ fn Editor.make(mut e: Editor, act: Act) {
         .Link => e.link("["),
         .Image => e.link("!["),
         .Lang { at } => e.set_lang(at),
+        // Those are for `choose`.
+        _ => {},
     }
 }
 
@@ -430,31 +420,3 @@ fn Editor.link(mut e: Editor, open: str) {
     }
 }
 
-/// A key while the menu is open. False closes it and lets the key do its usual work.
-fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool {
-    let .Some(m) = std.mem.take(mut e.menu) else { return false }
-    let items = m.items()
-    let n = items.len()
-    if code == terminal.KEY_ESCAPE { return true }
-    if code == terminal.KEY_ENTER || code == terminal.KEY_TAB {
-        if n > 0 { e.make(items[std.num.min(m.pick, n - 1)].act) }
-        return true
-    }
-    if code == terminal.KEY_UP {
-        m.pick = if m.pick > 0 { m.pick - 1 } else if n > 0 { n - 1 } else { 0 }
-    } else if code == terminal.KEY_DOWN {
-        m.pick = if m.pick + 1 < n { m.pick + 1 } else { 0 }
-    } else if code == terminal.KEY_BACKSPACE {
-        let size = m.typed.len()
-        if size == 0 { return true }
-        m.typed = m.typed[0..prev_cluster(m.typed, size)].clone()
-        m.pick = 0
-    } else if is_text(code) && mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0 {
-        m.typed.push_scalar(code)
-        m.pick = 0
-    } else {
-        return false
-    }
-    e.menu = .Some(m)
-    true
-}

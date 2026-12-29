@@ -101,7 +101,7 @@ test "the screen shows the text, wide characters and the bar" {
     assert screen_row(mut e, 60, 6, 1) == "1      let x = 1"
     assert screen_row(mut e, 60, 6, 2).ends_with("ok")
     assert screen_row(mut e, 60, 6, 0) == "a.rs"
-    assert screen_row(mut e, 60, 6, 5).starts_with("^S")
+    assert screen_row(mut e, 60, 6, 5).starts_with("F10 menu") && screen_row(mut e, 60, 6, 5).contains("Rust  Ligne")
 }
 
 test "tiny screens and long lines never trap" {
@@ -149,13 +149,15 @@ test "words: move, select, delete" {
 }
 
 test "clicks select a word, then a line" {
-    let e = Editor.new("un deux\ntrois", "", 40, 5)
-    for k in 1..=3u64 { e.mouse(terminal.MOUSE_PRESS, 9, 1, 0, k * 1000) }
-    assert e.anchor == .Some(Pos { line: 0, col: 0 }) && e.cur == Pos { line: 1, col: 0 }
-    e.mouse(terminal.MOUSE_PRESS, 9, 1, 0, 5_000_000_000)
-    assert e.anchor is .None
-    e.mouse(terminal.MOUSE_PRESS, 9, 1, 0, 5_100_000_000)
-    assert e.anchor == .Some(Pos { line: 0, col: 3 }) && e.cur == Pos { line: 0, col: 7 }
+    provide { std.sys.MemFs } {
+        let e = Editor.new("un deux\ntrois", "", 40, 5)
+        for k in 1..=3u64 { e.mouse(terminal.MOUSE_PRESS, 9, 1, 0, k * 1000) }
+        assert e.anchor == .Some(Pos { line: 0, col: 0 }) && e.cur == Pos { line: 1, col: 0 }
+        e.mouse(terminal.MOUSE_PRESS, 9, 1, 0, 5_000_000_000)
+        assert e.anchor is .None
+        e.mouse(terminal.MOUSE_PRESS, 9, 1, 0, 5_100_000_000)
+        assert e.anchor == .Some(Pos { line: 0, col: 3 }) && e.cur == Pos { line: 0, col: 7 }
+    }
 }
 
 test "move, duplicate and delete lines" {
@@ -228,17 +230,20 @@ test "clicking the title switches between the name and the full path" {
         std.sys.Fs.make_dir_all("/projet/src")?
         std.sys.write_text("/projet/src/é.rs", "")?
         let e = Editor.open("/projet/src/../src/é.rs")?
-        assert screen_row(mut e, 40, 6, 0) == "é.rs"
+        assert screen_row(mut e, 100, 6, 0) == "é.rs"
         // Beside the title, nothing happens.
-        e.mouse(terminal.MOUSE_PRESS, 2, 0, 0, 0)
-        assert screen_row(mut e, 40, 6, 0) == "é.rs"
-        e.mouse(terminal.MOUSE_PRESS, 18, 0, 0, 0)
-        assert screen_row(mut e, 40, 6, 0) == "/projet/src/é.rs"
+        e.mouse(terminal.MOUSE_PRESS, 90, 0, 0, 0)
+        e.mouse(terminal.MOUSE_MOVE, 90, 3, 0, 0)
+        assert screen_row(mut e, 100, 6, 0) == "é.rs"
+        e.mouse(terminal.MOUSE_PRESS, 49, 0, 0, 0)
+        e.mouse(terminal.MOUSE_MOVE, 49, 3, 0, 0)
+        assert screen_row(mut e, 100, 6, 0) == "/projet/src/é.rs"
         assert screen_row(mut e, 9, 6, 0) == "…src/é.rs"
-        let _ = screen_row(mut e, 40, 6, 0)
-        e.mouse(terminal.MOUSE_PRESS, 12, 0, 0, 0)
+        let _ = screen_row(mut e, 100, 6, 0)
+        e.mouse(terminal.MOUSE_PRESS, 45, 0, 0, 0)
+        e.mouse(terminal.MOUSE_MOVE, 45, 3, 0, 0)
         type_all(mut e, "x")
-        assert screen_row(mut e, 40, 6, 0) == "é.rs •"
+        assert screen_row(mut e, 100, 6, 0) == "é.rs •"
     }
 }
 
