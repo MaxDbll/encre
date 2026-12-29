@@ -151,7 +151,7 @@ blood test
 bench/startup.py FILE WORD 30 ./encre vi nano   # time to open; WORD is on the first screen of FILE
 ```
 
-To release a version, change its number in `package.blood` and in `VERSION` (`editor.blood`), a test checks that they match, then tag the commit: `git tag -a v0.1.0 -m "encre 0.1.0"`.
+To release a version, change its number in `package.blood` and in `VERSION` (`editor.blood`), a test checks that they match, then tag the commit: `git tag -a vX.Y.Z -m "encre X.Y.Z"`. New features raise the middle number, fixes alone the last one.
 
 | File | Content |
 |---|---|

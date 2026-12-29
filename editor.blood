@@ -4,7 +4,7 @@ namespace encre
 pub enum Prompt { None, Find, Goto, Leave }
 
 /// The same as in `package.blood`, which a program cannot read once built. A test compares them.
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.2.0"
 
 pub struct Editor {
     pub doc: Doc,
