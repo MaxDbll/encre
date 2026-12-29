@@ -1327,16 +1327,19 @@ priv fn Editor.draw_infos(e: Editor, mut g: terminal.Grid, row: u64, move style:
     }
 }
 
-/// The drop shown over an empty text, two pixels a character.
-const DROP: [str; 8] = [
-    "     ▄▄     ",
-    "    ▄██▄    ",
-    "   ▄████▄   ",
-    "  ▄██████▄  ",
-    " ▄████████▄ ",
-    " ██████████ ",
-    " ▀████████▀ ",
-    "   ▀▀▀▀▀▀   ",
+/// The drop of the icon (`window/bled.svg`), with its two lines of text, shown over an empty text.
+/// Four pixels a character.
+const DROP: [str; 10] = [
+    "       ▗▖       ",
+    "     ▗▟██▙▖     ",
+    "    ▄██████▄    ",
+    "  ▄██████████▄  ",
+    " ▟████████████▙ ",
+    "▟███▀▀▀▀▀▀▀▀███▙",
+    "████▄▄▄▄▄▄▄▄████",
+    "▜███▀▀▀▀▀██████▛",
+    " ▀██▄▄▄▄▄█████▀ ",
+    "   ▀▀██████▀▀   ",
 ]
 
 priv fn Editor.draw_welcome(e: Editor, mut g: terminal.Grid) {
@@ -1345,13 +1348,13 @@ priv fn Editor.draw_welcome(e: Editor, mut g: terminal.Grid) {
     red.fg = terminal.ansi(terminal.ANSI_RED)
     let faint = terminal.default_style()
     faint.fg = terminal.ansi(terminal.ANSI_BRIGHT_BLACK)
-    let row = (e.rows - 15) / 2
-    for i in 0..DROP.len() { let _ = terminal.put_str(mut g, (e.cols - 12) / 2, row + i, DROP[i], red) }
-    let _ = terminal.put_str(mut g, (e.cols - 6) / 2, row + 9, " BLED ", label())
+    let row = (e.rows - 17) / 2
+    for i in 0..DROP.len() { let _ = terminal.put_str(mut g, (e.cols - 16) / 2, row + i, DROP[i], red) }
+    let _ = terminal.put_str(mut g, (e.cols - 6) / 2, row + 11, " BLED ", label())
     let lines = [e.t("écris, c'est du Markdown", "write, it's Markdown"), e.t("^O ouvrir   ^R récents   ^Espace insérer", "^O open   ^R recent   ^Space insert"), e.t("F10 menus   F1 raccourcis", "F10 menus   F1 shortcuts")]
     for i in 0..lines.len() {
         let w = x_of(lines[i], lines[i].len())
-        let _ = terminal.put_str(mut g, (e.cols - w) / 2, row + 11 + i, lines[i], faint)
+        let _ = terminal.put_str(mut g, (e.cols - w) / 2, row + 13 + i, lines[i], faint)
     }
 }
 
