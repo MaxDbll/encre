@@ -158,8 +158,47 @@ test "the infos go up, down or away, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.read_config()
         assert e.infos == .Bottom
-        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bas\nautre = 1\n"
+        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bas\nmontre = ligne colonne langage\nautre = 1\n"
         e.infos = .Hidden
         for l in rows_of(mut e, 80, 10) { assert !l.contains("Ligne") && !l.contains("Markdown") }
+    }
+}
+
+test "each info shows or not, and the choice is kept" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un\ndeux")
+        let e = open_at("/h/a.md")
+        e.config_file = "/h/c/config"
+        e.key(F10, 0)
+        e.key(terminal.KEY_LEFT, 0)
+        for _k in 0..5u64 { e.key(terminal.KEY_DOWN, 0) }
+        e.key(terminal.KEY_ENTER, 0)
+        // The menu stays open on the same item.
+        let r = rows_of(mut e, 80, 14)
+        assert r[0].ends_with("  Col 1  Markdown") && !r[0].contains("Ligne")
+        assert r[6].ends_with("Montrer la ligne") && r[7].ends_with("✓")
+        e.key(terminal.KEY_DOWN, 0)
+        e.key(terminal.KEY_ENTER, 0)
+        assert rows_of(mut e, 80, 14)[0].ends_with("  Markdown") && !rows_of(mut e, 80, 14)[0].contains("Col")
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.menu is .None && body(e) == "un\ndeux"
+        let f = open_at("/h/a.md")
+        f.config_file = "/h/c/config"
+        f.read_config()
+        assert f.no_line && f.no_column && !f.no_lang
+        // Without the language a click there does nothing; with nothing left, no empty bar.
+        f.no_column = false
+        f.no_lang = true
+        assert rows_of(mut f, 80, 14)[0].ends_with("  Col 1")
+        f.mouse(terminal.MOUSE_PRESS, 77, 0, 0, 0)
+        assert f.menu is .None
+        f.infos = .Bottom
+        assert f.foot() == 1
+        f.no_column = true
+        assert f.foot() == 0 && f.infos_text() == ""
+        f.write_config()
+        f.no_line = false
+        f.read_config()
+        assert f.no_line && f.no_column && f.no_lang
     }
 }

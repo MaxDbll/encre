@@ -52,4 +52,4 @@ Couleurs de la fenêtre (`window/kitty.conf`) reprises de blood-lang.org. Dans u
 
 Les 10 derniers fichiers ouverts sont notés dans `~/.local/state/bled/recents`. « Effacer cette liste » (Ctrl+R) la vide.
 
-Le menu Affichage place les infos (position et langage) en haut, en bas ou nulle part. Le choix est noté dans `~/.config/bled/config`.
+Le menu Affichage place les infos (position et langage) en haut, en bas ou nulle part, et montre ou non la ligne, la colonne et le langage. Le choix est noté dans `~/.config/bled/config`.

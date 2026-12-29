@@ -300,7 +300,7 @@ fn Editor.next_cell(mut e: Editor, back: bool) -> bool {
 // --- Insert menu ---
 
 @derive(Copy, Eq)
-pub enum Act { Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Lang { at: u64 }, Key { code: u32, mods: u8 }, FullPath, Place { to: Infos }, Folder, File, Forget }
+pub enum Act { Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Lang { at: u64 }, Key { code: u32, mods: u8 }, FullPath, Place { to: Infos }, Show { what: Info }, Folder, File, Forget }
 
 pub struct Item {
     pub name: str,
