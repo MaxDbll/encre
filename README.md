@@ -1,6 +1,12 @@
+<div align="center">
+
+<img src="window/encre.svg" width="112" alt="The icon of encre: a red drop with two lines of text">
+
 # encre
 
 **A Markdown editor for the terminal, ready in 2 milliseconds.**
+
+</div>
 
 encre opens before you notice, shows your Markdown formatted while you write it, and uses the shortcuts you already know. It is written in [Blood](https://github.com/anomalyco/blood).
 
@@ -15,6 +21,8 @@ encre opens before you notice, shows your Markdown formatted while you write it,
 - **Markdown as you mean it.** Headings, tables, to-do boxes and pictures show formatted. The line you are on shows its marks.
 - **Your files stay yours.** Plain text, no account, and nothing is downloaded unless you click.
 - **Code too.** Syntax colours for more than twenty languages.
+
+![encre without a file: a red drop and the first shortcuts](docs/welcome.png)
 
 ## What encre is not
 
