@@ -36,7 +36,10 @@ const FIRST_ID: u64 = 16
 const MOST_PICS: u64 = 240
 /// Pictures are sent no larger than this, on either side.
 const MOST_PIXELS: u32 = 1400
+/// The largest file of a picture, from the disk, the web or the clipboard.
 const MOST_BYTES: u64 = 64 * 1024 * 1024
+/// Larger pictures are refused before they are read.
+const CAPS: image.Caps = image.Caps { max_pixels: 100_000_000 }
 const MOST_COLS: u64 = 200
 const PLACEHOLDER: u32 = 0x10EEEE
 
@@ -86,12 +89,15 @@ pub fn width_in(line: str) -> Option<(u64, u64, u64)> {
     if wide == 0 { .None } else { .Some((bar - 1, end, wide)) }
 }
 
+/// The width asked for in the name of a picture, 0 for its own.
+priv fn asked_width(line: str) -> u64 { match width_in(line) { .Some((_, _, w)) => w, .None => 0 } }
+
 /// Whether a line of the text shows `src` at this width.
 priv fn Editor.shows(e: Editor, src: str, wide: u64) -> bool {
     for i in 0..e.doc.lines.len() {
         let s: view str = e.doc.lines[i]
         if !s.contains(src) { continue }
-        let w = match width_in(s) { .Some((_, _, w)) => w, .None => 0 }
+        let w = asked_width(s)
         if w == wide && picture_in(s) == .Some(src.clone()) { return true }
     }
     false
@@ -133,7 +139,7 @@ priv fn site_of(src: str) -> str {
 fn Editor.pic_under(mut e: Editor, line: u64) -> Option<u64> {
     if e.cell_w == 0 || e.cell_h == 0 { return .None }
     let .Some(src) = picture_in(e.doc.lines[line]) else { return .None }
-    let wide = match width_in(e.doc.lines[line]) { .Some((_, _, w)) => w, .None => 0 }
+    let wide = asked_width(e.doc.lines[line])
     let add = line != e.cur.line
     e.pic_of(src, wide, add)
 }
@@ -193,7 +199,7 @@ fn Editor.resize_picture(mut e: Editor, up: bool) -> bool {
 pub fn Editor.look_for_picture(mut e: Editor) needs { std.sys.Fs } {
     if e.cell_w == 0 || !is_markdown(e.ext) { return }
     let .Some(src) = picture_in(e.doc.lines[e.cur.line]) else { return }
-    let wide = match width_in(e.doc.lines[e.cur.line]) { .Some((_, _, w)) => w, .None => 0 }
+    let wide = asked_width(e.doc.lines[e.cur.line])
     if e.pic_of(src, wide, false).is_some() || is_online(src) || !is_picture(src) { return }
     let there = std.sys.Fs.exists(picture_path(e.full, src)) catch { _ => false }
     if there { let _ = e.pic_of(src, wide, true) }
@@ -245,8 +251,7 @@ fn Editor.draw_picture(mut e: Editor, mut g: terminal.Grid, row: u64, r: u64) {
     let .Some(i) = e.pic else { return }
     let left = e.gutter() + e.hang
     if e.pics[i].state != .Ready {
-        let faint = terminal.default_style()
-        faint.fg = terminal.ansi(terminal.ANSI_BRIGHT_BLACK)
+        let faint = grey()
         let room = if e.cols > left { e.cols - left } else { 0u64 }
         let why: view str = e.pics[i].why
         let _ = terminal.put_str_range(mut g, left, row, room, why, 0, why.len(), faint)
@@ -326,17 +331,16 @@ priv fn upright(move p: image.Image, turn: u64) -> image.Image {
 
 /// The pixels of any picture but a PNG, no larger than needed.
 priv fn pixels_of(bytes: [u8], head: image.Header) -> image.Image fails { image.Error } {
-    let caps = image.Caps { max_pixels: 100_000_000 }
     let p = if head.format == .Jpeg {
         // Large photos are read at a half, a quarter or an eighth, which is much faster.
         let scale: u32 = 8
         let side = std.num.max(head.w, head.h)
         while scale > 1 && side * (scale / 2) / 8 >= MOST_PIXELS { scale = scale / 2 }
         let pixels: Vec<u8> = []
-        let (w, h) = image.decode_jpeg_into(bytes, caps, image.JpegOptions { scale }, mut pixels)?
+        let (w, h) = image.decode_jpeg_into(bytes, CAPS, image.JpegOptions { scale }, mut pixels)?
         image.Image { w, h, pixels }
     } else {
-        image.decode(bytes, caps)?
+        image.decode(bytes, CAPS)?
     }
     let side = std.num.max(p.w, p.h)
     if side > MOST_PIXELS {
@@ -387,7 +391,7 @@ pub fn Editor.load_picture(mut e: Editor) -> Option<std.bytes.Bytes> needs { std
 pub fn Editor.take_picture(mut e: Editor, i: u64, bytes: [u8]) -> Option<std.bytes.Bytes> {
     let id = FIRST_ID + i
     let sent = try {
-        let head = image.inspect(bytes, image.Caps { max_pixels: 100_000_000 })?
+        let head = image.inspect(bytes, CAPS)?
         if head.format == .Png {
             // The terminal reads PNG itself.
             e.pics[i].w = head.w.to_u64()

@@ -85,9 +85,10 @@ pub fn Doc.mark_saved(mut d: Doc) {
 pub fn Doc.break_group(mut d: Doc) { d.merge = false }
 
 pub fn Doc.end(d: Doc) -> Pos {
-    let last = d.lines.len() - 1
-    Pos { line: last, col: d.lines[last].len() }
+    d.line_end(d.lines.len() - 1)
 }
+
+pub fn Doc.line_end(d: Doc, line: u64) -> Pos { Pos { line, col: d.lines[line].len() } }
 
 /// The nearest valid place to `p`.
 pub fn Doc.clamp(d: Doc, p: Pos) -> Pos {

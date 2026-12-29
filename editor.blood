@@ -27,6 +27,8 @@ pub struct Editor {
     priv starts: Vec<u64> = [],
     /// Column where its rows start, but for the first.
     priv hang: u64 = 0,
+    /// Whether it is part of a fenced block of code.
+    priv fenced: bool = false,
     /// Pictures of the text, and the one under the line last laid out.
     pub pics: Vec<Pic> = [],
     pub pic: Option<u64> = .None,
@@ -239,6 +241,9 @@ priv fn x_of(s: str, col: u64) -> u64 {
     x
 }
 
+/// Columns a whole text takes.
+fn wide_of(s: str) -> u64 { x_of(s, s.len()) }
+
 priv fn col_at(s: str, want: u64) -> u64 {
     let x: u64 = 0
     let at: u64 = 0
@@ -367,7 +372,7 @@ priv fn Editor.delete_to(mut e: Editor, to: Pos) {
 priv fn Editor.back(e: Editor) -> Pos {
     if e.cur.col > 0 { return Pos { line: e.cur.line, col: prev_cluster(e.doc.lines[e.cur.line], e.cur.col) } }
     if e.cur.line == 0 { return e.cur }
-    Pos { line: e.cur.line - 1, col: e.doc.lines[e.cur.line - 1].len() }
+    e.doc.line_end(e.cur.line - 1)
 }
 
 priv fn Editor.ahead(e: Editor) -> Pos {
@@ -434,7 +439,7 @@ fn Editor.rewrite(mut e: Editor, first: u64, last: u64, text: str) {
     let line = e.cur.line
     let after = e.doc.lines[line].len() - e.cur.col
     let from = Pos { line: first, col: 0 }
-    let to = Pos { line: last, col: e.doc.lines[last].len() }
+    let to = e.doc.line_end(last)
     e.change(from, to, text, false)
     if selected {
         e.anchor = .Some(from)
@@ -522,16 +527,16 @@ priv fn Editor.move_lines(mut e: Editor, down: bool) {
     let cur = e.cur
     let anchor = e.anchor
     let from = Pos { line: first, col: 0 }
-    let body = e.doc.text_range(from, Pos { line: last, col: e.doc.lines[last].len() })
+    let body = e.doc.text_range(from, e.doc.line_end(last))
     if down {
         let text: str = e.doc.lines[last + 1].clone()
         text.push("\n")
         text.push(body)
-        e.change(from, Pos { line: last + 1, col: e.doc.lines[last + 1].len() }, text, false)
+        e.change(from, e.doc.line_end(last + 1), text, false)
     } else {
         body.push("\n")
         body.push(e.doc.lines[first - 1])
-        e.change(Pos { line: first - 1, col: 0 }, Pos { line: last, col: e.doc.lines[last].len() }, body, false)
+        e.change(Pos { line: first - 1, col: 0 }, e.doc.line_end(last), body, false)
     }
     e.carried(cur, anchor, 1, down)
 }
@@ -541,7 +546,7 @@ priv fn Editor.duplicate(mut e: Editor, down: bool) {
     let (first, last) = e.touched()
     let cur = e.cur
     let anchor = e.anchor
-    let end = Pos { line: last, col: e.doc.lines[last].len() }
+    let end = e.doc.line_end(last)
     let text: str = "\n"
     text.push(e.doc.text_range(Pos { line: first, col: 0 }, end))
     e.change(end, end, text, false)
@@ -553,7 +558,7 @@ priv fn Editor.delete_lines(mut e: Editor) {
     let stop = if last + 1 < e.doc.lines.len() { Pos { line: last + 1, col: 0 } } else { e.doc.end() }
     let start = Pos { line: first, col: 0 }
     // Without a line break after them, take the one before.
-    if last + 1 >= e.doc.lines.len() && first > 0 { start = Pos { line: first - 1, col: e.doc.lines[first - 1].len() } }
+    if last + 1 >= e.doc.lines.len() && first > 0 { start = e.doc.line_end(first - 1) }
     e.change(start, stop, "", false)
 }
 
@@ -644,8 +649,7 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool) needs { std.sys.
         return
     }
     if code == terminal.KEY_BACKSPACE {
-        let n = e.input.len()
-        if n > 0 { e.input = e.input[0..prev_cluster(e.input, n)].clone() }
+        e.input = shorter(e.input)
         return
     }
     if code != terminal.KEY_ENTER && !(ctrl && code == 'f') {
@@ -663,6 +667,9 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool) needs { std.sys.
         .None | .Leave => {},
     }
 }
+
+/// `s` without its last character.
+fn shorter(s: str) -> str { s[0..prev_cluster(s, s.len())].clone() }
 
 /// Whether a key types something. Private-use codes are keys that type nothing.
 fn is_text(code: u32) -> bool { code >= 32 && code != 127 && !(code >= 0xE000 && code <= 0xF8FF) }
@@ -793,7 +800,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         if ctrl { e.go(Pos { line: 0, col: 0 }, shift) }
         else { e.go(Pos { line, col: if e.cur.col == blanks { 0 } else { blanks } }, shift) }
     }
-    else if code == terminal.KEY_END { e.go(if ctrl { e.doc.end() } else { Pos { line, col: e.doc.lines[line].len() } }, shift) }
+    else if code == terminal.KEY_END { e.go(if ctrl { e.doc.end() } else { e.doc.line_end(line) }, shift) }
     else if code == terminal.KEY_BACKSPACE { e.delete_to(if ctrl { e.word_back() } else { e.back() }) }
     else if code == terminal.KEY_DELETE { e.delete_to(if ctrl { e.word_ahead() } else { e.ahead() }) }
     else if code == terminal.KEY_ENTER { e.enter() }
@@ -821,14 +828,19 @@ priv fn Editor.jumped(mut e: Editor, step: Option<(Pos, Pos)>) {
     }
 }
 
+/// The place in the text under a cell of the window; `row` is not above the text.
+priv fn Editor.at_cell(mut e: Editor, col: u64, row: u64) -> Pos {
+    let gut = e.gutter()
+    e.under(std.num.min(row - e.head(), e.text_rows() - 1), e.left + if col > gut { col - gut } else { 0u64 })
+}
+
 /// The right button in a table: opens its menu on the cell under the mouse.
 pub fn Editor.right_click(mut e: Editor, col: u64, row: u64) {
     if e.help || !(e.prompt is .None) { return }
     e.menu = .None
     let head = e.head()
     if row < head || row >= head + e.text_rows() { return }
-    let gut = e.gutter()
-    let p = e.under(row - head, e.left + if col > gut { col - gut } else { 0u64 })
+    let p = e.at_cell(col, row)
     if !is_markdown(e.ext) || !e.doc.lines[p.line].trim().starts_with("|") { return }
     e.go(p, false)
     let _ = e.open_table()
@@ -857,16 +869,14 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
             if e.prefs.infos == .Top && e.on_lang(col) { e.list_langs(); return }
             let title = e.title()
             let start = e.title_at(title)
-            if col >= start && col < start + x_of(title, title.len()) { e.title_full = !e.title_full }
+            if col >= start && col < start + wide_of(title) { e.title_full = !e.title_full }
             return
         }
         if press && e.foot() == 1 && row + 1 == e.rows {
             if e.prefs.infos == .Bottom && e.on_lang(col) { e.list_langs() }
             return
         }
-        let gut = e.gutter()
-        let r = if row > head { row - head } else { 0u64 }
-        let p = e.under(std.num.min(r, e.text_rows() - 1), e.left + if col > gut { col - gut } else { 0u64 })
+        let p = e.at_cell(col, std.num.max(row, head))
         if press && e.on_pic && e.pic is .Some(i) && e.ask_picture(i) { return }
         // The hand may shake while it ticks a box: that selects nothing.
         if press { e.ticked = false } else if e.ticked { return }
@@ -931,7 +941,9 @@ priv fn Editor.formatted(e: Editor, line: u64) -> bool {
 /// Cuts `line` into pieces and rows. `raw` shows every byte, whatever `formatted` says.
 fn Editor.lay(mut e: Editor, line: u64, raw: bool) {
     let c = e.state_at(line)
+    let inside = c.in_fence()
     e.paint(mut c, line)
+    e.fenced = inside || c.in_fence()
     e.cells.clear()
     e.starts.clear()
     e.starts.push(0)
@@ -954,8 +966,7 @@ fn Editor.lay(mut e: Editor, line: u64, raw: bool) {
         let style: terminal.Style = if on { e.paints[k].style } else { terminal.default_style() }
         if on && raw && e.paints[k].swap == .Hide {
             // A mark steps back, and the text it is for stands out.
-            style = terminal.default_style()
-            style.fg = terminal.ansi(terminal.ANSI_BRIGHT_BLACK)
+            style = grey()
         }
         let swap: Swap = if on && !raw { e.paints[k].swap } else { .Keep }
         let end = if swap == .Keep { s.cluster_at(at).end } else { e.paints[k].end }
@@ -1109,11 +1120,11 @@ priv fn Editor.title_at(e: Editor, title: str) -> u64 {
     // The menus push it aside, or out when there is no room: the right side must not move, as the
     // mouse may be on its way there.
     let after = e.word_at(e.bar_words().len()) + 1
-    if middle >= after { middle } else if after + x_of(title, title.len()) < e.infos_col() { after } else { e.cols }
+    if middle >= after { middle } else if after + wide_of(title) < e.infos_col() { after } else { e.cols }
 }
 
 priv fn Editor.middle_of(e: Editor, title: str) -> u64 {
-    let w = x_of(title, title.len())
+    let w = wide_of(title)
     if e.cols > w { (e.cols - w) / 2 } else { 0 }
 }
 
@@ -1194,8 +1205,7 @@ priv fn Editor.follow(mut e: Editor) {
 
 priv fn Editor.draw_number(e: Editor, mut g: terminal.Grid, row: u64, line: u64) {
     if !e.prefs.numbers { return }
-    let num = terminal.default_style()
-    num.fg = if line == e.cur.line { terminal.ansi(terminal.ANSI_RED) } else { terminal.ansi(terminal.ANSI_BRIGHT_BLACK) }
+    let num = if line == e.cur.line { ink(terminal.ANSI_RED) } else { grey() }
     let label = std.text.show(line + 1)
     let _ = terminal.put_str(mut g, e.gutter() - 2 - label.len(), row, label, num)
 }
@@ -1209,15 +1219,12 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
     let skip = e.skip
     let line = e.top
     while row < bottom && line < e.doc.lines.len() {
-        // Fenced code sits on a band of its own.
-        let c = e.state_at(line)
-        let before = c.in_fence()
-        e.paint(mut c, line)
-        let fenced = before || c.in_fence()
-        let band = terminal.default_style()
-        if fenced { band.bg = terminal.palette(if e.light { 255 } else { 235 }) }
         let raw = !e.formatted(line)
         e.lay(line, raw)
+        // Fenced code sits on a band of its own.
+        let fenced = e.fenced
+        let band = terminal.default_style()
+        if fenced { band.bg = terminal.palette(if e.light { 255 } else { 235 }) }
         let tall = e.starts.len()
         for r in skip..tall + e.pic_rows() {
             if row >= bottom { break }
@@ -1227,7 +1234,7 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
                 continue
             }
             if r == 0 { e.draw_number(mut g, row, line) }
-            if fenced { for i in gut..std.num.max(e.cols, gut) { let _ = terminal.put_str(mut g, i, row, " ", band) } }
+            if fenced && e.cols > gut { fill(mut g, gut, row, e.cols - gut, band) }
             let end = if r + 1 < tall { e.starts[r + 1] } else { e.cells.len() }
             let x = if r == 0 { gut } else { gut + e.hang }
             for i in e.starts[r]..end {
@@ -1260,11 +1267,16 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
     }
 }
 
+/// Draws `n` blanks.
+fn fill(mut g: terminal.Grid, col: u64, row: u64, n: u64, style: terminal.Style) {
+    for i in 0..n { let _ = terminal.put_str(mut g, col + i, row, " ", style) }
+}
+
 /// Draws one cluster `w` columns wide; a tab as blanks, a control character as a dot.
 priv fn put_cluster(mut g: terminal.Grid, col: u64, row: u64, cluster: str, w: u64, style: terminal.Style) {
     let b = cluster.byte(0)
     if b == '\t' {
-        for i in 0..w { let _ = terminal.put_str(mut g, col + i, row, " ", style) }
+        fill(mut g, col, row, w, style)
     } else if b < 32 || b == 127 {
         let _ = terminal.put_str(mut g, col, row, "·", style)
     } else {
@@ -1309,11 +1321,11 @@ fn Editor.infos_text(e: Editor) -> str {
         .Top => {
             if e.head() == 0 { return "" }
             let title = e.title()
-            taken = e.middle_of(title) + x_of(title, title.len()) + 1
+            taken = e.middle_of(title) + wide_of(title) + 1
         },
         .Bottom => {
             if e.foot() == 0 || !(e.prompt is .None) { return "" }
-            taken = x_of(e.note, e.note.len()) + 2
+            taken = wide_of(e.note) + 2
         },
     }
     let x = x_of(e.doc.lines[e.cur.line], e.cur.col) + 1
@@ -1324,21 +1336,21 @@ fn Editor.infos_text(e: Editor) -> str {
     }
     if e.prefs.column { place.push(" Col $x ") }
     let full = if e.prefs.lang { "$place ${e.file_type()} " } else { place.clone() }
-    if taken + x_of(full, full.len()) <= e.cols { full }
-    else if taken + x_of(place, place.len()) <= e.cols { place }
+    if taken + wide_of(full) <= e.cols { full }
+    else if taken + wide_of(place) <= e.cols { place }
     else { "" }
 }
 
 /// The column where the infos start.
 priv fn Editor.infos_col(e: Editor) -> u64 {
     let text = e.infos_text()
-    e.cols - std.num.min(x_of(text, text.len()), e.cols)
+    e.cols - std.num.min(wide_of(text), e.cols)
 }
 
 /// Whether column `col` of the infos' row is on the language.
 priv fn Editor.on_lang(e: Editor, col: u64) -> bool {
     let name = e.file_type()
-    e.infos_text().ends_with(" $name ") && col + x_of(name, name.len()) + 2 >= e.cols
+    e.infos_text().ends_with(" $name ") && col + wide_of(name) + 2 >= e.cols
 }
 
 priv fn Editor.draw_infos(e: Editor, mut g: terminal.Grid, row: u64, move style: terminal.Style) {
@@ -1347,7 +1359,7 @@ priv fn Editor.draw_infos(e: Editor, mut g: terminal.Grid, row: u64, move style:
     let name = e.file_type()
     if text.ends_with(" $name ") {
         style.fg = terminal.ansi(terminal.ANSI_RED)
-        let _ = terminal.put_str(mut g, e.cols - x_of(name, name.len()) - 1, row, name, style)
+        let _ = terminal.put_str(mut g, e.cols - wide_of(name) - 1, row, name, style)
     }
 }
 
@@ -1368,16 +1380,14 @@ const DROP: [str; 10] = [
 
 priv fn Editor.draw_welcome(e: Editor, mut g: terminal.Grid) {
     if !e.has_welcome() { return }
-    let red = terminal.default_style()
-    red.fg = terminal.ansi(terminal.ANSI_RED)
-    let faint = terminal.default_style()
-    faint.fg = terminal.ansi(terminal.ANSI_BRIGHT_BLACK)
+    let red = ink(terminal.ANSI_RED)
+    let faint = grey()
     let row = (e.rows - 17) / 2
     for i in 0..DROP.len() { let _ = terminal.put_str(mut g, (e.cols - 16) / 2, row + i, DROP[i], red) }
     let _ = terminal.put_str(mut g, (e.cols - 7) / 2, row + 11, " ENCRE ", label())
     let lines = [e.t("écris, c'est du Markdown", "write, it's Markdown"), e.t("^O ouvrir   ^R récents   ^Espace insérer", "^O open   ^R recent   ^Space insert"), e.t("F2 menus   F1 raccourcis", "F2 menus   F1 shortcuts")]
     for i in 0..lines.len() {
-        let w = x_of(lines[i], lines[i].len())
+        let w = wide_of(lines[i])
         let _ = terminal.put_str(mut g, (e.cols - w) / 2, row + 13 + i, lines[i], faint)
     }
 }
@@ -1390,7 +1400,7 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     bar.fg = terminal.palette(if e.light { 240 } else { 250 })
     let hint = e.shows_hint()
     // Alone, the hint goes without the band, to stay discreet.
-    if !hint || e.prefs.infos == .Bottom { for i in 0..e.cols { let _ = terminal.put_str(mut g, i, row, " ", bar) } }
+    if !hint || e.prefs.infos == .Bottom { fill(mut g, 0, row, e.cols, bar) }
     let told = bar
     told.fg = terminal.Color.Default
     let ask = match e.prompt {
@@ -1406,7 +1416,7 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
         let _ = terminal.put_str_range(mut g, 0, row, e.cols, asked, 0, asked.len(), told)
         let typed: str = ask.clone()
         typed.push(e.input)
-        terminal.set_cursor(mut g, std.num.min(x_of(typed, typed.len()), e.cols - 1), row, true)
+        terminal.set_cursor(mut g, std.num.min(wide_of(typed), e.cols - 1), row, true)
         return
     }
     let left = " ${e.note}"
@@ -1437,11 +1447,9 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
         // The dot of unsaved changes.
         if e.is_unsaved() && start < e.cols {
             bold.fg = terminal.ansi(terminal.ANSI_RED)
-            let _ = terminal.put_str(mut g, start + x_of(title, title.len()) - 1, 0, "•", bold)
+            let _ = terminal.put_str(mut g, start + wide_of(title) - 1, 0, "•", bold)
         }
-        let faint = terminal.default_style()
-        faint.fg = terminal.ansi(terminal.ANSI_BRIGHT_BLACK)
-        if e.prefs.infos == .Top { e.draw_infos(mut g, 0, faint) }
+        if e.prefs.infos == .Top { e.draw_infos(mut g, 0, grey()) }
     }
     let gut = e.gutter()
     if e.wraps() {

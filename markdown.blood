@@ -158,7 +158,7 @@ priv fn Editor.quote_lines(mut e: Editor) {
 /// `at`, a place inside the block.
 fn Editor.insert_block(mut e: Editor, block: str, at: Pos, len: u64) {
     let line = e.cur.line
-    let end = Pos { line, col: e.doc.lines[line].len() }
+    let end = e.doc.line_end(line)
     let empty = e.doc.lines[line].trim().is_empty()
     let text: str = ""
     let from = end
@@ -186,7 +186,7 @@ priv fn Editor.fence(mut e: Editor) {
         return
     }
     let (first, last) = e.touched()
-    let body = e.doc.text_range(Pos { line: first, col: 0 }, Pos { line: last, col: e.doc.lines[last].len() })
+    let body = e.doc.text_range(Pos { line: first, col: 0 }, e.doc.line_end(last))
     e.rewrite(first, last, "```\n$body\n```")
     // Ready to type the language.
     e.go(Pos { line: first, col: 3 }, false)
@@ -272,7 +272,7 @@ priv fn Editor.write_table(mut e: Editor, t: Table) {
     let sides: Vec<Side> = []
     for k in 0..t.cols {
         let w: u64 = 3
-        for i in 0..t.rows.len() { if !t.rules[i] { w = std.num.max(w, x_of(t.rows[i][k], t.rows[i][k].len())) } }
+        for i in 0..t.rows.len() { if !t.rules[i] { w = std.num.max(w, wide_of(t.rows[i][k])) } }
         wide.push(w)
         sides.push(t.side(k))
     }
@@ -292,7 +292,7 @@ priv fn Editor.write_table(mut e: Editor, t: Table) {
                 for _d in 0..wide[k] { out.push("-") }
                 out.push(if text.ends_with(":") && text.len() > 1 { ":" } else { "-" })
             } else {
-                let spare = wide[k] - x_of(text, text.len())
+                let spare = wide[k] - wide_of(text)
                 let before = match sides[k] { .Left => 0u64, .Middle => spare / 2, .Right => spare }
                 for _d in 0..before + 1 { out.push(" ") }
                 if i == t.row && k == t.col { at = out.len() - start; len = text.len() }
@@ -303,7 +303,7 @@ priv fn Editor.write_table(mut e: Editor, t: Table) {
         }
     }
     let from = Pos { line: t.first, col: 0 }
-    let to = Pos { line: t.last, col: e.doc.lines[t.last].len() }
+    let to = e.doc.line_end(t.last)
     if e.doc.text_range(from, to) != out { e.change(from, to, out, false) }
     let line = t.first + t.row
     e.go(Pos { line, col: at }, false)

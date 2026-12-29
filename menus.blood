@@ -105,7 +105,7 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
             e.prefs.infos = to
             e.write_config()
             // The menu stays, to set several in a row.
-            e.open_infos(match to { .Top => 0, .Bottom => 1, .Hidden => 2 })
+            e.open_infos(it.act)
         },
         .Show { what } => {
             match what {
@@ -115,9 +115,9 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
                 .Lang => e.prefs.lang = !e.prefs.lang,
             }
             e.write_config()
-            e.open_infos(match what { .Line => 3, .Total => 4, .Column => if !e.prefs.line { 4 } else { 5 }, .Lang => if !e.prefs.line { 5 } else { 6 } })
+            e.open_infos(it.act)
         },
-        .Infos => e.open_infos(0),
+        .Infos => e.open_infos(.Place { to: .Top }),
         .Tongues => e.open_tongues(),
         .Tongue { english } => {
             e.prefs.english = english
@@ -177,9 +177,8 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
     } else if code == terminal.KEY_DOWN {
         m.pick = if m.pick + 1 < n { m.pick + 1 } else { 0 }
     } else if code == terminal.KEY_BACKSPACE {
-        let size = m.typed.len()
-        if size == 0 { return true }
-        m.typed = m.typed[0..prev_cluster(m.typed, size)].clone()
+        if m.typed.is_empty() { return true }
+        m.typed = shorter(m.typed)
         m.pick = 0
     } else if is_text(code) && mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0 {
         m.typed.push_scalar(code)
@@ -226,16 +225,26 @@ priv fn Editor.read_folder(mut e: Editor, folder: str) -> Option<(Vec<str>, Vec<
     .Some((folders, files))
 }
 
+/// The folder of the text, or the one encre was started from.
+priv fn Editor.here(e: Editor) -> str needs { std.sys.Fs } {
+    if e.path.is_empty() { absolute(".") } else { std.path.parent(e.full) catch { _ => absolute(".") } }
+}
+
+/// Adds the folder above `folder`, then its `folders`, which `into` enters.
+priv fn add_folders(mut list: Vec<Item>, folder: str, folders: Vec<str>, into: Act) {
+    if folder != "/" {
+        list.push(Item { name: "../", hint: "", words: "", act: into, path: std.path.parent(folder) catch { _ => "/" } })
+    }
+    for f in folders { list.push(Item { name: "$f/", hint: "", words: "", act: into, path: std.path.join(folder, f) }) }
+}
+
 /// Lists a folder: the one above, its folders, then its files, or only its pictures. False when it
 /// cannot be read.
 fn Editor.list_files(mut e: Editor, folder: str, pictures: bool) -> bool needs { std.sys.Fs } {
     let .Some((folders, files)) = e.read_folder(folder) else { return false }
     let into: Act = if pictures { .PictureFolder } else { .Folder }
     let list: Vec<Item> = []
-    if folder != "/" {
-        list.push(Item { name: "../", hint: "", words: "", act: into, path: std.path.parent(folder) catch { _ => "/" } })
-    }
-    for f in folders { list.push(Item { name: "$f/", hint: "", words: "", act: into, path: std.path.join(folder, f) }) }
+    add_folders(mut list, folder, folders, into)
     let above = list.len()
     for f in files {
         if pictures && !is_picture(f) { continue }
@@ -253,21 +262,18 @@ fn Editor.list_files(mut e: Editor, folder: str, pictures: bool) -> bool needs {
 
 /// Lists pictures to insert: from the folder of the last one, else from the text's.
 priv fn Editor.ask_picture_file(mut e: Editor) needs { std.sys.Fs } {
-    let here = if e.path.is_empty() { absolute(".") } else { std.path.parent(e.full) catch { _ => absolute(".") } }
-    for folder in [e.pictures_from.clone(), here, e.home.clone()] {
+    for folder in [e.pictures_from.clone(), e.here(), e.home.clone()] {
         if !folder.is_empty() && is_folder(folder) && e.list_files(folder, true) { break }
     }
 }
 
 fn Editor.ask_open(mut e: Editor) needs { std.sys.Fs } {
-    let here = if e.path.is_empty() { absolute(".") } else { std.path.parent(e.full) catch { _ => absolute(".") } }
-    let _ = e.list_files(here, false)
+    let _ = e.list_files(e.here(), false)
 }
 
 /// Asks where to save, from the text's folder.
 fn Editor.ask_save(mut e: Editor, name: str) needs { std.sys.Fs } {
-    let here = if e.path.is_empty() { absolute(".") } else { std.path.parent(e.full) catch { _ => absolute(".") } }
-    for folder in [here, e.home.clone(), "/"] { if is_folder(folder) && e.list_save(folder, name) { break } }
+    for folder in [e.here(), e.home.clone(), "/"] { if is_folder(folder) && e.list_save(folder, name) { break } }
 }
 
 priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
@@ -282,16 +288,9 @@ priv fn Editor.list_save(mut e: Editor, folder: str, name: str) -> bool needs { 
     // Notes get `.md`, unless the text already has a name that goes without.
     let ext = if is_markdown(e.ext) && (e.path.is_empty() || !ext_of(e.path).is_empty()) { ".md" } else { "" }
     let list: Vec<Item> = [Item { name: e.t("Enregistrer ici : ", "Save here: "), hint: "", words: ext, act: .SaveHere, path: e.t("Écris le nom du fichier, ou choisis un dossier", "Type the file's name, or pick a folder") }]
-    if folder != "/" {
-        list.push(Item { name: "../", hint: "", words: "", act: .Folder, path: std.path.parent(folder) catch { _ => "/" } })
-    }
-    for f in folders { list.push(Item { name: "$f/", hint: "", words: "", act: .Folder, path: std.path.join(folder, f) }) }
+    add_folders(mut list, folder, folders, .Folder)
     e.folder = folder.clone()
-    e.open_menu(.SaveTo, move list, 0)
-    if std.mem.take(mut e.menu) is .Some(m) {
-        m.typed = name.clone()
-        e.menu = .Some(m)
-    }
+    e.menu = .Some(Menu { kind: .SaveTo, list, typed: name.clone(), pick: 0 })
     true
 }
 
@@ -315,8 +314,7 @@ priv fn Editor.save_key(mut e: Editor, move m: Menu, code: u32, mods: u8) needs 
     else if code == terminal.KEY_UP { m.pick = if m.pick > 0 { m.pick - 1 } else { n - 1 } }
     else if code == terminal.KEY_DOWN { m.pick = if m.pick + 1 < n { m.pick + 1 } else { 0 } }
     else if code == terminal.KEY_BACKSPACE {
-        let size = m.typed.len()
-        m.typed = if ctrl || size == 0 { "" } else { m.typed[0..prev_cluster(m.typed, size)].clone() }
+        m.typed = if ctrl { "" } else { shorter(m.typed) }
         m.pick = 0
     }
     else if ctrl && code == 'v' { e.clip_wanted = true }
@@ -524,7 +522,7 @@ fn Editor.bar_words(e: Editor) -> Vec<str> {
 fn Editor.word_at(e: Editor, at: u64) -> u64 {
     let words = e.bar_words()
     let x: u64 = 1
-    for i in 0..at { x += x_of(words[i], words[i].len()) + 2 }
+    for i in 0..at { x += wide_of(words[i]) + 2 }
     x
 }
 
@@ -544,7 +542,10 @@ priv fn key_item(name: str, hint: str, code: u32, mods: u8) -> Item {
     Item { name: name.clone(), hint: hint.clone(), words: "", act: .Key { code, mods } }
 }
 
-fn Editor.open_bar(mut e: Editor, at: u64) {
+fn Editor.open_bar(mut e: Editor, at: u64) { e.open_bar_on(at, 0) }
+
+/// Opens the menu of word `at` with a row picked.
+priv fn Editor.open_bar_on(mut e: Editor, at: u64, pick: u64) {
     let c = terminal.MOD_CTRL
     let s = terminal.MOD_CTRL | terminal.MOD_SHIFT
     let list: Vec<Item> = if at == 0 {
@@ -582,20 +583,11 @@ fn Editor.open_bar(mut e: Editor, at: u64) {
         l.push(key_item(e.t("Raccourcis", "Shortcuts"), "F1", terminal.KEY_F1, 0))
         l
     }
-    e.open_menu(.Bar { at }, move list, 0)
-}
-
-/// Opens the menu of word `at` with a row picked.
-priv fn Editor.open_bar_on(mut e: Editor, at: u64, pick: u64) {
-    e.open_bar(at)
-    if std.mem.take(mut e.menu) is .Some(m) {
-        m.pick = pick
-        e.menu = .Some(m)
-    }
+    e.open_menu(.Bar { at }, move list, pick)
 }
 
 /// Opens the choices of the infos, beside their row in the last menu: one place, then what shows.
-priv fn Editor.open_infos(mut e: Editor, pick: u64) {
+priv fn Editor.open_infos(mut e: Editor, pick: Act) {
     let l: Vec<Item> = []
     for (name, to) in [(e.t("En haut", "At the top"), Infos.Top), (e.t("En bas", "At the bottom"), Infos.Bottom), (e.t("Cachées", "Hidden"), Infos.Hidden)] {
         l.push(Item { name: "${if e.prefs.infos == to { "●" } else { "○" }} $name", hint: "", words: "", act: .Place { to } })
@@ -606,7 +598,7 @@ priv fn Editor.open_infos(mut e: Editor, pick: u64) {
             l.push(Item { name: "${if on { "☑" } else { "☐" }} $name", hint: "", words: "", act: .Show { what } })
         }
     }
-    e.open_sub(true, move l, pick)
+    e.open_sub(.Infos, move l, pick)
 }
 
 /// Opens the choice of the language of the menus. Each is named in its own.
@@ -615,18 +607,22 @@ priv fn Editor.open_tongues(mut e: Editor) {
     for (name, english) in [("Français", false), ("English", true)] {
         l.push(Item { name: "${if e.prefs.english == english { "●" } else { "○" }} $name", hint: "", words: "", act: .Tongue { english } })
     }
-    e.open_sub(false, move l, if e.prefs.english { 1 } else { 0 })
+    e.open_sub(.Tongues, move l, .Tongue { english: e.prefs.english })
 }
 
-/// Opens a list beside its row in the last menu: the one of the infos, or of the languages.
-priv fn Editor.open_sub(mut e: Editor, infos: bool, move list: Vec<Item>, pick: u64) {
+/// The row of `list` that does `act`, or the first.
+priv fn row_of(list: Vec<Item>, act: Act) -> u64 {
+    for i in 0..list.len() { if list[i].act == act { return i } }
+    0
+}
+
+/// Opens a list beside the row `parent` of the last menu, on the row that does `pick`.
+priv fn Editor.open_sub(mut e: Editor, parent: Act, move list: Vec<Item>, pick: Act) {
     let at = e.bar_words().len() - 1
     e.open_bar(at)
-    let from: u64 = 0
-    if e.menu is .Some(m) {
-        for i in 0..m.list.len() { if (infos && m.list[i].act is .Infos) || (!infos && m.list[i].act is .Tongues) { from = i } }
-    }
-    e.open_menu(.Sub { at, from }, move list, pick)
+    let from = if e.menu is .Some(m) { row_of(m.list, parent) } else { 0 }
+    let on = row_of(list, pick)
+    e.open_menu(.Sub { at, from }, move list, on)
 }
 
 /// Where the mouse is, without a button. The bar shows while it is on the top row.
@@ -650,10 +646,10 @@ fn Editor.hover(mut e: Editor, col: u64, row: u64) {
     let .Some(i) = on else { return }
     let .Some(m) = std.mem.take(mut e.menu) else { return }
     m.pick = i
-    let infos = i < m.list.len() && m.list[i].act is .Infos
-    let tongues = i < m.list.len() && m.list[i].act is .Tongues
+    let act: Act = if i < m.list.len() { m.list[i].act } else { .SaveHere }
     e.menu = .Some(m)
-    if infos { e.open_infos(0) } else if tongues { e.open_tongues() }
+    // A row that leads to a list opens it at once.
+    if act is .Infos { e.open_infos(.Place { to: .Top }) } else if act is .Tongues { e.open_tongues() }
 }
 
 /// A press while a menu is open: picks, goes to another word of the bar, or closes.
@@ -689,9 +685,7 @@ fn Editor.draw_top(e: Editor, mut g: terminal.Grid) {
     let open: Option<u64> = if e.menu is .Some(m) { bar_of(m.kind) } else { .None }
     let words = e.bar_words()
     for i in 0..words.len() {
-        let style = terminal.default_style()
-        style.bg = terminal.palette(if e.light { 254 } else { 237 })
-        if open == .Some(i) { style = label() }
+        let style = if open == .Some(i) { label() } else { e.panel() }
         let x = e.word_at(i)
         let word = " ${words[i]} "
         if x < e.cols { let _ = terminal.put_str_range(mut g, x, 0, e.cols - x, word, 0, word.len(), style) }
@@ -699,6 +693,20 @@ fn Editor.draw_top(e: Editor, mut g: terminal.Grid) {
 }
 
 // --- Drawing ---
+
+/// The background of what lies over the text.
+priv fn Editor.panel(e: Editor) -> terminal.Style {
+    let s = terminal.default_style()
+    s.bg = terminal.palette(if e.light { 254 } else { 237 })
+    s
+}
+
+/// The same for text that steps back.
+priv fn Editor.panel_faint(e: Editor) -> terminal.Style {
+    let s = e.panel()
+    s.fg = terminal.palette(if e.light { 243 } else { 246 })
+    s
+}
 
 /// Where a menu goes. `ask` is 1 when a row above the items shows what is typed.
 @derive(Copy)
@@ -763,10 +771,8 @@ fn Editor.draw_menu(mut e: Editor, mut g: terminal.Grid) {
     }
     let items = m.items()
     let b = e.menu_box(m, items.len())
-    let base = terminal.default_style()
-    base.bg = terminal.palette(if e.light { 254 } else { 237 })
-    let faint = base
-    faint.fg = terminal.palette(if e.light { 243 } else { 246 })
+    let base = e.panel()
+    let faint = e.panel_faint()
     if b.ask == 1 && b.top < e.rows {
         let title: str = match m.kind {
             .Langs => e.t("Langage : ", "File type: "),
@@ -780,10 +786,10 @@ fn Editor.draw_menu(mut e: Editor, mut g: terminal.Grid) {
         let ask = if items.is_empty() { e.t(" Rien pour : ${m.typed}", " Nothing for: ${m.typed}") } else { " $title${m.typed}" }
         // A deep folder is cut on the left, so that what is typed shows.
         let from: u64 = 0
-        while x_of(ask, ask.len()) - x_of(ask, from) + 1 > b.wide { from = next_cluster(ask, from) }
-        for i in 0..b.wide { let _ = terminal.put_str(mut g, b.left + i, b.top, " ", faint) }
+        while wide_of(ask) - x_of(ask, from) + 1 > b.wide { from = next_cluster(ask, from) }
+        fill(mut g, b.left, b.top, b.wide, faint)
         let _ = terminal.put_str_range(mut g, b.left, b.top, b.wide, ask, from, ask.len(), faint)
-        terminal.set_cursor(mut g, std.num.min(b.left + x_of(ask, ask.len()) - x_of(ask, from), e.cols - 1), b.top, true)
+        terminal.set_cursor(mut g, std.num.min(b.left + wide_of(ask) - x_of(ask, from), e.cols - 1), b.top, true)
     }
     // The text's cursor would show through.
     if b.ask == 0 { terminal.set_cursor(mut g, 0, 0, false) }
@@ -796,10 +802,10 @@ fn Editor.draw_menu(mut e: Editor, mut g: terminal.Grid) {
             name = label()
             hint = name
         }
-        for k in 0..b.wide { let _ = terminal.put_str(mut g, b.left + k, row, " ", name) }
+        fill(mut g, b.left, row, b.wide, name)
         let text = " ${items[i].name}"
         let _ = terminal.put_str_range(mut g, b.left, row, b.wide, text, 0, text.len(), name)
-        let w = x_of(items[i].hint, items[i].hint.len())
+        let w = wide_of(items[i].hint)
         if w > 0 && b.wide > w + 20 { let _ = terminal.put_str(mut g, b.left + b.wide - w - 1, row, items[i].hint, hint) }
     }
     e.menu = .Some(m)
@@ -822,18 +828,15 @@ fn Editor.draw_help(e: Editor, mut g: terminal.Grid) {
     let room = e.text_rows()
     let shown = std.num.min(lines.len() + 2, room)
     let top = head + (room - shown) / 2
-    let base = terminal.default_style()
-    base.bg = terminal.palette(if e.light { 254 } else { 237 })
+    let base = e.panel()
     let key = base
     key.fg = terminal.ansi(terminal.ANSI_RED)
     for r in 0..shown {
-        for k in 0..wide { let _ = terminal.put_str(mut g, left + k, top + r, " ", base) }
+        fill(mut g, left, top + r, wide, base)
         if r == 0 {
             let _ = terminal.put_str_range(mut g, left, top, wide, e.t(" RACCOURCIS ", " SHORTCUTS "), 0, 12, label())
             let name = "encre $VERSION"
-            let faint = base
-            faint.fg = terminal.palette(if e.light { 243 } else { 246 })
-            if wide > name.len() + 14 { let _ = terminal.put_str(mut g, left + wide - name.len() - 1, top, name, faint) }
+            if wide > name.len() + 14 { let _ = terminal.put_str(mut g, left + wide - name.len() - 1, top, name, e.panel_faint()) }
         } else if r > 1 {
             let (keys, what) = lines[r - 2]
             let _ = terminal.put_str_range(mut g, left + 2, top + r, std.num.max(wide, 2) - 2, keys, 0, keys.len(), key)

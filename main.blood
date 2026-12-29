@@ -47,21 +47,19 @@ priv fn clip_png(wayland: bool) -> Option<Vec<u8>> needs { std.sys.Process } {
     if !types.stdout.contains("image/png") || types.stdout.contains("text/plain") { return .None }
     cmd.args = ["--type", "image/png"]
     cmd.timeout_ns = 5_000_000_000
-    let out = std.sys.run_bytes(cmd, 64 * 1024 * 1024) catch { _ => return .None }
+    let out = std.sys.run_bytes(cmd, MOST_BYTES) catch { _ => return .None }
     if out.stdout.is_empty() || out.truncated || out.timed_out { .None } else { .Some(out.stdout.clone()) }
 }
 
 /// A picture on its way from the web.
 struct Fetch { era: u64, pic: u64, child: std.sys.IoChild, got: std.bytes.Bytes }
 
-const MOST_FETCHED: u64 = 64 * 1024 * 1024
-
 /// Starts `curl` on `src`, so that keys go on being read meanwhile.
 priv fn fetch(era: u64, pic: u64, src: str) -> Option<Fetch> needs { std.sys.Process } {
     let cmd = std.sys.command("curl")
     cmd.args = [
         "--silent", "--fail", "--location", "--globoff", "--max-redirs", "5", "--max-time", "30",
-        "--max-filesize", "$MOST_FETCHED", "--proto", "=http,https", "--proto-redir", "=http,https",
+        "--max-filesize", "$MOST_BYTES", "--proto", "=http,https", "--proto-redir", "=http,https",
         "--url", src.replace(" ", "%20"),
     ]
     let how = std.sys.SpawnOptions.piped()
@@ -83,7 +81,7 @@ priv fn stop(move f: Option<Fetch>) needs { std.sys.Process } {
 priv fn Fetch.pump(mut f: Fetch) -> bool {
     // Bounded, so that a fast network does not hold the keys.
     for _k in 0..64u64 {
-        if f.got.len() > MOST_FETCHED { return true }
+        if f.got.len() > MOST_BYTES { return true }
         let n = f.child.read_stdout_within(mut f.got, 0) catch { std.sys.IoError { kind, .. } => return kind != .TimedOut }
         if n == 0 { return true }
     }
@@ -146,7 +144,7 @@ priv fn edit(mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Pro
             if f.pump() {
                 let i = f.pic
                 let Fetch { child, got: bytes, .. } = move f
-                let whole = bytes.len() <= MOST_FETCHED
+                let whole = bytes.len() <= MOST_BYTES
                 let end = if whole { std.sys.IoChild.close_exit(move child) catch { _ => .Unknown } } else {
                     std.sys.IoChild.abort(move child)
                     std.sys.Exit.Unknown
