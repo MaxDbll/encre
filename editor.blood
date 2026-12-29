@@ -741,7 +741,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         else if c == 'a' { e.anchor = .Some(Pos { line: 0, col: 0 }); e.cur = e.doc.end() }
         // Old terminals send Ctrl+Space as `@` or a backquote.
         else if c == ' ' || c == '@' || c == '`' {
-            if is_markdown(e.ext) { e.open_menu(.Insert, e.all_items(), 0) }
+            if is_markdown(e.ext) { e.open_insert() }
             else { e.note = e.t("Le menu d'insertion ne sert que pour le Markdown", "The insert menu is only for Markdown") }
         }
         else if is_markdown(e.ext) && c == 'b' { e.surround("**", "**") }
@@ -831,6 +831,19 @@ priv fn Editor.jumped(mut e: Editor, step: Option<(Pos, Pos)>) {
         },
         .None => e.note = e.t("Plus rien à annuler ou à rétablir", "Nothing left to undo or redo"),
     }
+}
+
+/// The right button in a table: opens its menu on the cell under the mouse.
+pub fn Editor.right_click(mut e: Editor, col: u64, row: u64) {
+    if e.help || !(e.prompt is .None) { return }
+    e.menu = .None
+    let head = e.head()
+    if row < head || row >= head + e.text_rows() { return }
+    let gut = e.gutter()
+    let p = e.under(row - head, e.left + if col > gut { col - gut } else { 0u64 })
+    if !is_markdown(e.ext) || !e.doc.lines[p.line].trim().starts_with("|") { return }
+    e.go(p, false)
+    let _ = e.open_table()
 }
 
 pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: u64) needs { std.sys.Fs } {

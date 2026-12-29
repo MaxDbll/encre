@@ -4,6 +4,8 @@ namespace encre
 @derive(Copy, Eq)
 pub enum MenuKind {
     Insert,
+    /// What can be done to the table around the cursor.
+    Table,
     /// Languages, next to the one of the text.
     Langs,
     Files,
@@ -33,6 +35,7 @@ pub enum Next { Quit, New, Open { path: str } }
 const MENU_WIDTH: u64 = 30
 const FILES_WIDTH: u64 = 64
 const MENU_ROWS: u64 = 9
+const TABLE_ROWS: u64 = 13
 const MOST_FILES: u64 = 5000
 const MOST_RECENTS: u64 = 10
 
@@ -752,12 +755,12 @@ priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
             if e.infos == .Bottom { b.top = bottom - b.shown - 1 }
         },
         .Files | .Recents | .SaveTo => b.left = most / 2,
-        .Insert => {
+        .Insert | .Table => {
             let row = head + (e.screen_row() ?? 0)
             let x = if e.wraps() { e.spot(e.cur.col).1 } else { 0 }
             let below = bottom - row - 1
             let space = std.num.max(below, row)
-            b.shown = std.num.min(std.num.min(count, MENU_ROWS), if space > 1 { space - 1 } else { 0 })
+            b.shown = std.num.min(std.num.min(count, if m.kind == .Table { TABLE_ROWS } else { MENU_ROWS }), if space > 1 { space - 1 } else { 0 })
             b.top = if below >= b.shown + 1 || below >= row { row + 1 } else { row - b.shown - 1 }
             b.left = std.num.min(e.gutter() + x, most)
         },
@@ -796,6 +799,7 @@ fn Editor.draw_menu(mut e: Editor, mut g: terminal.Grid) {
             .Files => e.t("Ouvrir ${e.short(e.folder)} : ", "Open ${e.short(e.folder)}: "),
             .SaveTo => e.t("Enregistrer dans ${e.short(e.folder)} : ", "Save in ${e.short(e.folder)}: "),
             .Recents => e.t("Récents : ", "Recent: "),
+            .Table => e.t("Tableau : ", "Table: "),
             _ => e.t("Insérer : ", "Insert: "),
         }
         let ask = if items.is_empty() { e.t(" Rien pour : ${m.typed}", " Nothing for: ${m.typed}") } else { " $title${m.typed}" }
@@ -833,7 +837,7 @@ fn Editor.draw_help(e: Editor, mut g: terminal.Grid) {
         ("^Z  ^Y", e.t("annuler, rétablir", "undo, redo")), ("^X  ^C  ^V", e.t("couper, copier, coller", "cut, copy, paste")), ("^F  F3  ^G", e.t("chercher, suivant, aller à la ligne", "find, next, go to line")),
         ("^← ^→", e.t("sauter un mot (Maj pour sélectionner)", "jump a word (Shift to select)")), ("^L  ^D  ^A", e.t("prendre la ligne, le mot, tout", "take the line, the word, all")),
         ("Alt ↑ ↓", e.t("déplacer la ligne (Maj la copie)", "move the line (Shift copies it)")), (e.t("^Maj K  ^/", "^Shift K ^/"), e.t("supprimer, commenter la ligne", "delete, comment the line")), (e.t("^Maj L", "^Shift L"), e.t("changer de langage", "change the file type")),
-        ("", ""), (e.t("^Espace", "^Space"), e.t("insérer un élément Markdown", "insert a Markdown element")), ("^B  ^I  ^T", e.t("gras, italique, cocher", "bold, italic, tick")), ("Tab", e.t("sous-élément, cellule suivante", "sub-item, next cell")),
+        ("", ""), (e.t("^Espace", "^Space"), e.t("insérer du Markdown, modifier un tableau", "insert Markdown, edit a table")), ("^B  ^I  ^T", e.t("gras, italique, cocher", "bold, italic, tick")), ("Tab", e.t("sous-élément, cellule suivante", "sub-item, next cell")),
         ("Alt ← →", e.t("taille de l'image", "size of the picture")), ("^E", e.t("Markdown brut ou mis en forme", "raw or formatted Markdown")), ("^Q", e.t("quitter", "quit")),
     ]
     terminal.set_cursor(mut g, 0, 0, false)

@@ -213,94 +213,239 @@ priv fn cells_of(line: str) -> Vec<(u64, u64)> {
     out
 }
 
-/// Tab in a table: lines its columns up and selects the next cell, or the one before. After the
-/// last cell, starts a new row. False outside a table.
-fn Editor.next_cell(mut e: Editor, back: bool) -> bool {
+/// The table around the cursor: lines `first` to `last`, and the cell of the cursor.
+priv struct Table {
+    first: u64,
+    last: u64,
+    rows: Vec<Vec<str>>,
+    /// For each row, whether it is the line under the titles.
+    rules: Vec<bool>,
+    cols: u64,
+    row: u64,
+    col: u64,
+}
+
+/// Reads the table the cursor is in. Every row gets as many cells as the longest.
+priv fn Editor.read_table(mut e: Editor) -> Option<Table> {
     let here = e.cur
-    if !e.in_prose() || cells_of(e.doc.lines[here.line]).is_empty() { return false }
+    if !e.in_prose() || cells_of(e.doc.lines[here.line]).is_empty() { return .None }
     let first = here.line
     while first > 0 && !cells_of(e.doc.lines[first - 1]).is_empty() { first -= 1 }
     let last = here.line
     while last + 1 < e.doc.lines.len() && !cells_of(e.doc.lines[last + 1]).is_empty() { last += 1 }
-
     let rows: Vec<Vec<str>> = []
     let rules: Vec<bool> = []
-    let wide: Vec<u64> = []
+    let cols: u64 = 0
+    let col: u64 = 0
     for i in first..=last {
         let s: view str = e.doc.lines[i]
-        let rule = is_table_rule(s)
         let row: Vec<str> = []
         for (a, b) in cells_of(s) {
-            let text = s[a..b].trim().clone()
-            let k = row.len()
-            if wide.len() <= k { wide.push(3) }
-            if !rule { wide[k] = std.num.max(wide[k], x_of(text, text.len())) }
-            row.push(text)
+            if i == here.line && a <= here.col { col = row.len() }
+            row.push(s[a..b].trim().clone())
         }
+        cols = std.num.max(cols, row.len())
         rows.push(row)
-        rules.push(rule)
+        rules.push(is_table_rule(s))
     }
-    let cols = wide.len()
+    for i in 0..rows.len() { while rows[i].len() < cols { rows[i].push("") } }
+    .Some(Table { first, last, rows, rules, cols, row: here.line - first, col })
+}
 
-    // Where to go.
-    let r = here.line - first
-    let c: u64 = 0
-    let k: u64 = 0
-    for (a, _) in cells_of(e.doc.lines[here.line]) {
-        if a <= here.col { c = k }
-        k += 1
-    }
-    if back {
-        if c > 0 { c -= 1 } else {
-            let up = r
-            while up > 0 && (up == r || rules[up]) { up -= 1 }
-            if up < r && !rules[up] { r = up; c = cols - 1 }
-        }
-    } else if c + 1 < cols {
-        c += 1
-    } else {
-        c = 0
-        r += 1
-        while r < rows.len() && rules[r] { r += 1 }
-        if r >= rows.len() { rows.push([]); rules.push(false); r = rows.len() - 1 }
-    }
+/// Where the rows under the titles start: 0 without titles.
+priv fn Table.body(t: Table) -> u64 {
+    for i in 0..t.rules.len() { if t.rules[i] { return i + 1 } }
+    0
+}
 
-    let margin: str = e.doc.lines[first][0..blank_len(e.doc.lines[first])].clone()
+/// How column `col` is aligned.
+priv fn Table.side(t: Table, col: u64) -> Side {
+    let body = t.body()
+    if body == 0 { return .Left }
+    let mark: view str = t.rows[body - 1][col]
+    if !mark.ends_with(":") || mark.len() < 2 { .Left } else if mark.starts_with(":") { .Middle } else { .Right }
+}
+
+/// Writes the table back with its columns lined up, and selects the cell of `t`.
+priv fn Editor.write_table(mut e: Editor, t: Table) {
+    let wide: Vec<u64> = []
+    let sides: Vec<Side> = []
+    for k in 0..t.cols {
+        let w: u64 = 3
+        for i in 0..t.rows.len() { if !t.rules[i] { w = std.num.max(w, x_of(t.rows[i][k], t.rows[i][k].len())) } }
+        wide.push(w)
+        sides.push(t.side(k))
+    }
+    let margin: str = e.doc.lines[t.first][0..blank_len(e.doc.lines[t.first])].clone()
     let out: str = ""
     let at: u64 = 0
     let len: u64 = 0
-    for i in 0..rows.len() {
+    for i in 0..t.rows.len() {
         if i > 0 { out.push("\n") }
         let start = out.len()
         out.push(margin)
         out.push("|")
-        for k in 0..cols {
-            let text: str = if k < rows[i].len() { rows[i][k].clone() } else { "" }
-            if rules[i] {
+        for k in 0..t.cols {
+            let text = t.rows[i][k].clone()
+            if t.rules[i] {
                 out.push(if text.starts_with(":") { ":" } else { "-" })
                 for _d in 0..wide[k] { out.push("-") }
                 out.push(if text.ends_with(":") && text.len() > 1 { ":" } else { "-" })
             } else {
-                out.push(" ")
-                if i == r && k == c { at = out.len() - start; len = text.len() }
+                let spare = wide[k] - x_of(text, text.len())
+                let before = match sides[k] { .Left => 0u64, .Middle => spare / 2, .Right => spare }
+                for _d in 0..before + 1 { out.push(" ") }
+                if i == t.row && k == t.col { at = out.len() - start; len = text.len() }
                 out.push(text)
-                for _d in x_of(text, text.len())..wide[k] + 1 { out.push(" ") }
+                for _d in 0..spare - before + 1 { out.push(" ") }
             }
             out.push("|")
         }
     }
-    let from = Pos { line: first, col: 0 }
-    let to = Pos { line: last, col: e.doc.lines[last].len() }
+    let from = Pos { line: t.first, col: 0 }
+    let to = Pos { line: t.last, col: e.doc.lines[t.last].len() }
     if e.doc.text_range(from, to) != out { e.change(from, to, out, false) }
-    e.go(Pos { line: first + r, col: at }, false)
-    if len > 0 { e.go(Pos { line: first + r, col: at + len }, true) }
+    let line = t.first + t.row
+    e.go(Pos { line, col: at }, false)
+    if len > 0 { e.go(Pos { line, col: at + len }, true) }
+}
+
+priv fn blank_row(cols: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for _k in 0..cols { out.push("") }
+    out
+}
+
+/// Tab in a table: lines its columns up and selects the next cell, or the one before. After the
+/// last cell, starts a new row. False outside a table.
+fn Editor.next_cell(mut e: Editor, back: bool) -> bool {
+    let .Some(t) = e.read_table() else { return false }
+    if back {
+        if t.col > 0 { t.col -= 1 } else {
+            let up = t.row
+            while up > 0 && (up == t.row || t.rules[up]) { up -= 1 }
+            if up < t.row && !t.rules[up] { t.row = up; t.col = t.cols - 1 }
+        }
+    } else if t.col + 1 < t.cols {
+        t.col += 1
+    } else {
+        t.col = 0
+        t.row += 1
+        while t.row < t.rows.len() && t.rules[t.row] { t.row += 1 }
+        if t.row >= t.rows.len() {
+            t.rows.push(blank_row(t.cols))
+            t.rules.push(false)
+            t.row = t.rows.len() - 1
+        }
+    }
+    e.write_table(t)
     true
+}
+
+priv fn table_item(op: TableOp, name: str, hint: str, words: str) -> Item {
+    Item { name: name.clone(), hint: hint.clone(), words: words.clone(), act: .Grid { op } }
+}
+
+/// Opens the insert menu. In a table, its first line leads to what can be done to it.
+fn Editor.open_insert(mut e: Editor) {
+    let l = e.all_items()
+    if e.read_table().is_some() {
+        l.insert(0, Item { name: e.t("Modifier le tableau", "Edit the table"), hint: "▸", words: "tableau table", act: .EditTable }) catch { _ => {} }
+    }
+    e.open_menu(.Insert, move l, 0)
+}
+
+/// Opens what can be done to the table around the cursor. False outside a table.
+fn Editor.open_table(mut e: Editor) -> bool {
+    let .Some(t) = e.read_table() else { return false }
+    let l: Vec<Item> = []
+    let body = t.body()
+    let in_body = t.row >= body
+    // The titles stay first, so a row added from them goes right under.
+    l.push(table_item(.RowBelow, e.t("Ligne en dessous", "Row below"), "", "ajouter inserer add insert"))
+    if in_body { l.push(table_item(.RowAbove, e.t("Ligne au-dessus", "Row above"), "", "ajouter inserer add insert")) }
+    l.push(table_item(.ColRight, e.t("Colonne à droite", "Column to the right"), "", "colonne a droite ajouter inserer add insert"))
+    l.push(table_item(.ColLeft, e.t("Colonne à gauche", "Column to the left"), "", "colonne a gauche ajouter inserer add insert"))
+    if in_body && t.rows.len() > 1 { l.push(table_item(.RowDrop, e.t("Supprimer la ligne", "Delete the row"), "", "effacer enlever remove")) }
+    if t.cols > 1 { l.push(table_item(.ColDrop, e.t("Supprimer la colonne", "Delete the column"), "", "effacer enlever remove")) }
+    if t.row > body { l.push(table_item(.RowUp, e.t("Monter la ligne", "Move the row up"), "↑", "deplacer")) }
+    if in_body && t.row + 1 < t.rows.len() { l.push(table_item(.RowDown, e.t("Descendre la ligne", "Move the row down"), "↓", "deplacer")) }
+    if t.col > 0 { l.push(table_item(.ColBack, e.t("Reculer la colonne", "Move the column left"), "←", "deplacer gauche")) }
+    if t.col + 1 < t.cols { l.push(table_item(.ColOn, e.t("Avancer la colonne", "Move the column right"), "→", "deplacer droite")) }
+    if body > 0 {
+        let side = t.side(t.col)
+        l.push(table_item(.AlignLeft, e.t("Aligner à gauche", "Align left"), if side == .Left { "●" } else { "" }, "aligner a gauche"))
+        l.push(table_item(.AlignMiddle, e.t("Centrer", "Centre"), if side == .Middle { "●" } else { "" }, "aligner align center milieu"))
+        l.push(table_item(.AlignRight, e.t("Aligner à droite", "Align right"), if side == .Right { "●" } else { "" }, "aligner a droite"))
+    }
+    e.open_menu(.Table, move l, 0)
+    true
+}
+
+/// Changes the table around the cursor, in one step to undo.
+priv fn Editor.edit_table(mut e: Editor, op: TableOp) {
+    let .Some(t) = e.read_table() else { return }
+    let body = t.body()
+    let c = t.col
+    match op {
+        .RowBelow | .RowAbove => {
+            let at = std.num.max(if op == .RowBelow { t.row + 1 } else { t.row }, body)
+            t.rows.insert(at, blank_row(t.cols)) catch { _ => return }
+            t.rules.insert(at, false) catch { _ => return }
+            t.row = at
+        },
+        .RowDrop => {
+            if t.row < body || t.rows.len() < 2 { return }
+            let _ = t.rows.try_remove(t.row)
+            let _ = t.rules.try_remove(t.row)
+            if t.row >= t.rows.len() { t.row -= 1 }
+            while t.row > 0 && t.rules[t.row] { t.row -= 1 }
+        },
+        .RowUp | .RowDown => {
+            let to = if op == .RowDown { t.row + 1 } else if t.row > 0 { t.row - 1 } else { return }
+            if t.row < body || to < body || to >= t.rows.len() { return }
+            t.rows.swap(t.row, to)
+            t.rules.swap(t.row, to)
+            t.row = to
+        },
+        .ColLeft | .ColRight => {
+            t.col = if op == .ColRight { c + 1 } else { c }
+            for i in 0..t.rows.len() { t.rows[i].insert(t.col, "") catch { _ => return } }
+            t.cols += 1
+        },
+        .ColDrop => {
+            if t.cols < 2 { return }
+            for i in 0..t.rows.len() { let _ = t.rows[i].try_remove(c) }
+            t.cols -= 1
+            t.col = std.num.min(c, t.cols - 1)
+        },
+        .ColBack | .ColOn => {
+            let to = if op == .ColOn { c + 1 } else if c > 0 { c - 1 } else { return }
+            if to >= t.cols { return }
+            for i in 0..t.rows.len() { t.rows[i].swap(c, to) }
+            t.col = to
+        },
+        .AlignLeft | .AlignMiddle | .AlignRight => {
+            if body == 0 { return }
+            t.rows[body - 1][c] = match op { .AlignMiddle => ":-:", .AlignRight => "--:", _ => ":--" }
+        },
+    }
+    // On the line under the titles there is no cell to select.
+    if t.rules[t.row] && t.row > 0 { t.row -= 1 }
+    e.write_table(t)
 }
 
 // --- Insert menu ---
 
 @derive(Copy, Eq)
-pub enum Act { Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Lang { at: u64 }, Key { code: u32, mods: u8 }, FullPath, LineNumbers, Place { to: Infos }, Show { what: Info }, Infos, Tongues, Tongue { english: bool }, Folder, File, Forget, SaveHere }
+priv enum Side { Left, Middle, Right }
+
+/// What the table menu does to the row or the column of the cursor.
+@derive(Copy, Eq)
+pub enum TableOp { RowAbove, RowBelow, RowDrop, RowUp, RowDown, ColLeft, ColRight, ColDrop, ColBack, ColOn, AlignLeft, AlignMiddle, AlignRight }
+
+@derive(Copy, Eq)
+pub enum Act { EditTable, Grid { op: TableOp }, Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Lang { at: u64 }, Key { code: u32, mods: u8 }, FullPath, LineNumbers, Place { to: Infos }, Show { what: Info }, Infos, Tongues, Tongue { english: bool }, Folder, File, Forget, SaveHere }
 
 pub struct Item {
     pub name: str,
@@ -414,6 +559,8 @@ fn Editor.make(mut e: Editor, act: Act) {
         .Link => e.link("["),
         .Image => e.link("!["),
         .Lang { at } => e.set_lang(at),
+        .EditTable => { let _ = e.open_table() },
+        .Grid { op } => e.edit_table(op),
         // Those are for `choose`.
         _ => {},
     }

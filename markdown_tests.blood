@@ -226,8 +226,8 @@ test "tab goes through a table and lines it up" {
         assert rows_of(mut e, 40, 8)[2] == "2  │  │ │"
         e = md("| a | b |\n|:--|--:|\n| c | d")
         e.key(terminal.KEY_TAB, 0)
-        assert body(e) == "| a   | b   |\n|:----|----:|\n| c   | d   |"
-        assert e.anchor == .Some(Pos { line: 0, col: 8 }) && e.cur == Pos { line: 0, col: 9 }
+        assert body(e) == "| a   |   b |\n|:----|----:|\n| c   |   d |"
+        assert e.anchor == .Some(Pos { line: 0, col: 10 }) && e.cur == Pos { line: 0, col: 11 }
     }
 }
 
@@ -417,5 +417,99 @@ test "a click ticks a box, drawn or raw, and beside it only moves the cursor" {
         let _ = rows_of(mut e, 40, 8)
         e.mouse(terminal.MOUSE_PRESS, 10, 3, 0, 0)
         assert body(e) == "ici\n- [ ] a\n  - [ ] b"
+    }
+}
+
+/// Opens the table menu from the first line of the insert one, types `word` and takes the first item.
+priv fn edit_table(mut e: Editor, word: str) needs { std.sys.Fs } {
+    e.key(' ', CTRL)
+    e.key(terminal.KEY_ENTER, 0)
+    write_keys(mut e, word)
+    e.key(terminal.KEY_ENTER, 0)
+}
+
+test "the table menu adds, drops, moves and aligns, one undo each" {
+    provide { std.sys.MemFs } {
+        let start = "| a   | b   |\n|-----|-----|\n| c   | d   |\n| e   | f   |"
+        let e = md(start)
+        e.go(Pos { line: 2, col: 2 }, false)
+        for (word, want) in [
+            ("ligne en", "| a   | b   |\n|-----|-----|\n| c   | d   |\n|     |     |\n| e   | f   |"),
+            ("ligne au", "| a   | b   |\n|-----|-----|\n|     |     |\n| c   | d   |\n| e   | f   |"),
+            ("colonne à d", "| a   |     | b   |\n|-----|-----|-----|\n| c   |     | d   |\n| e   |     | f   |"),
+            ("colonne à g", "|     | a   | b   |\n|-----|-----|-----|\n|     | c   | d   |\n|     | e   | f   |"),
+            ("supprimer la l", "| a   | b   |\n|-----|-----|\n| e   | f   |"),
+            ("supprimer la c", "| b   |\n|-----|\n| d   |\n| f   |"),
+            ("descendre", "| a   | b   |\n|-----|-----|\n| e   | f   |\n| c   | d   |"),
+            ("avancer", "| b   | a   |\n|-----|-----|\n| d   | c   |\n| f   | e   |"),
+            ("centrer", "|  a  | b   |\n|:---:|-----|\n|  c  | d   |\n|  e  | f   |"),
+            ("aligner a d", "|   a | b   |\n|----:|-----|\n|   c | d   |\n|   e | f   |"),
+        ] {
+            edit_table(mut e, word)
+            assert body(e) == want
+            assert e.menu is .None
+            e.key('z', CTRL)
+            assert body(e) == start
+            e.go(Pos { line: 2, col: 2 }, false)
+        }
+        // The new cell takes what is typed; the moved one stays selected.
+        edit_table(mut e, "ligne en")
+        write_keys(mut e, "x")
+        assert e.doc.lines[3].starts_with("| x")
+        edit_table(mut e, "monter")
+        assert e.doc.lines[2].starts_with("| x ") && e.range().is_some() && e.cur.line == 2
+        // From the titles, a row goes under them, and they can be neither dropped nor moved.
+        e = md(start)
+        edit_table(mut e, "ligne")
+        assert body(e) == "| a   | b   |\n|-----|-----|\n|     |     |\n| c   | d   |\n| e   | f   |"
+        e.go(Pos { line: 0, col: 2 }, false)
+        e.key(' ', CTRL)
+        assert e.menu is .Some(m) && m.kind is .Insert
+        assert rows_of(mut e, 60, 20)[3].contains("Modifier le tableau")
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.menu is .Some(m) && m.kind is .Table
+        write_keys(mut e, "supprimer la l")
+        let r = rows_of(mut e, 60, 20)
+        assert r[2].contains("Rien pour : supprimer la l")
+        e.key(terminal.KEY_ESCAPE, 0)
+        // On the line under the titles, dropping down to one row, and without titles.
+        e.go(Pos { line: 1, col: 3 }, false)
+        edit_table(mut e, "colonne à d")
+        assert e.cur.line == 0 && e.doc.lines[1] == "|-----|-----|-----|"
+        e = md("| a |\n|--:|\n| b |")
+        e.go(Pos { line: 2, col: 2 }, false)
+        edit_table(mut e, "supprimer la l")
+        assert body(e) == "|   a |\n|----:|" && e.cur.line == 0
+        e = md("| a | b\n| c |")
+        edit_table(mut e, "descendre")
+        assert body(e) == "| c   |     |\n| a   | b   |"
+    }
+}
+
+test "the table menu opens by the right button, and only in a table" {
+    provide { std.sys.MemFs } {
+        let e = md("ici\n\n| a | b |\n|---|---|\n| c | d |\n\n```\n| x |\n```")
+        let _ = rows_of(mut e, 60, 24)
+        e.right_click(9, 5)
+        assert e.menu is .Some(m) && m.kind is .Table
+        assert e.cur.line == 4 && rows_of(mut e, 60, 24)[6].contains("Tableau :")
+        e.right_click(5, 1)
+        assert e.menu is .None && e.cur.line == 4
+        e.right_click(5, 8)
+        assert e.menu is .None
+        for row in [0u64, 23, 90] { e.right_click(5, row); assert e.menu is .None }
+        // Elsewhere, the usual menu.
+        e.go(Pos { line: 0, col: 0 }, false)
+        e.key(' ', CTRL)
+        assert e.menu is .Some(m) && m.kind is .Insert && m.list[0].act is .Boxes
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.go(Pos { line: 4, col: 2 }, false)
+        for cols in 1..=12u64 { for rows in 1..=6u64 {
+            e.key(' ', CTRL)
+            e.key(terminal.KEY_ENTER, 0)
+            e.key(terminal.KEY_UP, 0)
+            let _ = rows_of(mut e, cols, rows)
+            e.key(terminal.KEY_ESCAPE, 0)
+        } }
     }
 }
