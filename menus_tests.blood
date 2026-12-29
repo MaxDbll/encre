@@ -91,6 +91,45 @@ test "files open from a list, after unsaved text is settled" {
     }
 }
 
+test "a picture is picked from a list" {
+    provide { std.sys.MemFs } {
+        put("/h/n/t.md", "")
+        put("/h/n/notes.txt", "x")
+        put("/h/n/chat.PNG", "x")
+        put("/h/n/img/un chien.jpg", "x")
+        put("/h/photos/mer.webp", "x")
+        let e = open_at("/h/n/t.md")
+        e.key(' ', CTRL)
+        write_keys(mut e, "image\n")
+        let r = rows_of(mut e, 80, 24)
+        // Folders and pictures only, on the first picture.
+        assert r[1].contains(" Image de ~/n :") && r[2] == "../" && r[3] == "img/" && r[4] == "chat.PNG" && r[5] == ""
+        write_keys(mut e, "\n")
+        assert e.menu is .None && body(e) == "![chat](chat.PNG)"
+        e.key(' ', CTRL)
+        write_keys(mut e, "image\nimg\n\n")
+        assert e.doc.lines[2] == "![un chien](img/un%20chien.jpg)"
+        // It starts again from the last folder, and a typed path goes to another.
+        e.key(' ', CTRL)
+        write_keys(mut e, "image\n")
+        assert e.folder == "/h/n/img"
+        write_keys(mut e, "~/photos/")
+        assert e.folder == "/h/photos" && rows_of(mut e, 80, 24)[3].ends_with(" mer.webp")
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.menu is .None && e.doc.lines.len() == 3
+        e.key(' ', CTRL)
+        write_keys(mut e, "image\n\n")
+        assert e.doc.lines[4] == "![mer](../photos/mer.webp)"
+        // The address can still be typed.
+        e.key(' ', CTRL)
+        write_keys(mut e, "adresse\n")
+        assert e.doc.lines[4].contains("![]()")
+        // Opening files does not list from there.
+        e.key('o', CTRL)
+        assert e.folder == "/h/n" && rows_of(mut e, 80, 24)[1].contains(" Ouvrir ~/n :")
+    }
+}
+
 test "saving under another name keeps the first file, and never replaces one at once" {
     provide { std.sys.MemFs } {
         put("/h/a.md", "un")

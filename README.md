@@ -100,6 +100,7 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | Ctrl+T, or a click on the box | tick a to-do |
 | Enter, Tab in a list | continue the list (an empty item ends it), make a sub-item |
 | Tab, Shift+Tab in a table | next and previous cell; columns line up again, and a row is added after the last |
+| Ctrl+Space, then `image` | pick a picture from your folders; type `~/` or `/` to jump |
 | Ctrl+V with a picture, or a dropped picture file | insert it; a copied picture is saved beside the text |
 | Ctrl+Space then Enter in a table, or a right click | add, delete, move or align its rows and columns, or format it |
 | Alt+←/→ on a picture | make it smaller or larger; the width is kept in the text, as `![name\|400](photo.png)` |

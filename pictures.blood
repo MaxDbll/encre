@@ -448,7 +448,7 @@ pub fn Editor.drop_pictures(e: Editor) -> str {
 pub fn Editor.takes_picture(e: Editor) -> bool { is_markdown(e.ext) && e.prompt is .None && e.menu is .None }
 
 /// Inserts the picture at `path`, written from the text's folder.
-priv fn Editor.insert_picture(mut e: Editor, path: str) {
+fn Editor.insert_picture(mut e: Editor, path: str) {
     let name = std.path.file_name(path) catch { _ => path.clone() }
     let dot = name.len()
     for i in 0..name.len() { if name.byte(i) == '.' { dot = i } }

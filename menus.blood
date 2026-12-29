@@ -9,6 +9,8 @@ pub enum MenuKind {
     /// Languages, next to the one of the text.
     Langs,
     Files,
+    /// Pictures, to insert one.
+    Pictures,
     /// Folders, to save the text in one under the name that is typed.
     SaveTo,
     Recents,
@@ -44,7 +46,7 @@ pub fn Menu.items(m: Menu) -> Vec<Item> {
     if m.kind == .SaveTo { return m.save_items() }
     let first: Vec<Item> = []
     let rest: Vec<Item> = []
-    let hidden = m.kind == .Files && !m.typed.starts_with(".")
+    let hidden = m.kind is .Files | .Pictures && !m.typed.starts_with(".")
     for it in move m.list.clone() {
         // Dot files show once a dot is typed.
         if hidden && it.name.starts_with(".") && !it.name.starts_with("..") { continue }
@@ -119,7 +121,10 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
             e.write_config()
             e.open_tongues()
         },
-        .Folder => e.list_files(it.path),
+        .Folder => { let _ = e.list_files(it.path, false) },
+        .PictureFolder => { let _ = e.list_files(it.path, true) },
+        .Pictures => e.ask_picture_file(),
+        .Picture => e.insert_picture(it.path),
         .File => e.leave(.Open { path: it.path.clone() }),
         .Forget => {
             e.recents.clear()
@@ -175,6 +180,11 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
     } else if is_text(code) && mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0 {
         m.typed.push_scalar(code)
         m.pick = 0
+        // The end of a folder's name goes into it, as `~/` or `/`.
+        if code == '/' && m.kind is .Files | .Pictures {
+            let folder = e.from_folder(m.typed)
+            if is_folder(folder) && e.list_files(folder, m.kind == .Pictures) { return true }
+        }
     } else {
         return false
     }
@@ -212,26 +222,42 @@ priv fn Editor.read_folder(mut e: Editor, folder: str) -> Option<(Vec<str>, Vec<
     .Some((folders, files))
 }
 
-/// Lists a folder: the one above, its folders, then its files.
-fn Editor.list_files(mut e: Editor, folder: str) needs { std.sys.Fs } {
-    let .Some((folders, files)) = e.read_folder(folder) else { return }
+/// Lists a folder: the one above, its folders, then its files, or only its pictures. False when it
+/// cannot be read.
+fn Editor.list_files(mut e: Editor, folder: str, pictures: bool) -> bool needs { std.sys.Fs } {
+    let .Some((folders, files)) = e.read_folder(folder) else { return false }
+    let into: Act = if pictures { .PictureFolder } else { .Folder }
     let list: Vec<Item> = []
     if folder != "/" {
-        list.push(Item { name: "../", hint: "", words: "", act: .Folder, path: std.path.parent(folder) catch { _ => "/" } })
+        list.push(Item { name: "../", hint: "", words: "", act: into, path: std.path.parent(folder) catch { _ => "/" } })
     }
-    for f in folders { list.push(Item { name: "$f/", hint: "", words: "", act: .Folder, path: std.path.join(folder, f) }) }
-    let first = if files.is_empty() { 0 } else { list.len() }
-    for f in files { list.push(Item { name: f.clone(), hint: "", words: "", act: .File, path: std.path.join(folder, f) }) }
+    for f in folders { list.push(Item { name: "$f/", hint: "", words: "", act: into, path: std.path.join(folder, f) }) }
+    let above = list.len()
+    for f in files {
+        if pictures && !is_picture(f) { continue }
+        list.push(Item { name: f.clone(), hint: "", words: "", act: if pictures { .Picture } else { .File }, path: std.path.join(folder, f) })
+    }
+    let first = if list.len() == above { 0 } else { above }
     e.folder = folder.clone()
     // Start on the first file that shows.
     let pick: u64 = 0
     for i in 0..first { if !list[i].name.starts_with(".") || list[i].name == "../" { pick += 1 } }
-    e.open_menu(.Files, move list, pick)
+    if pictures { e.pictures_from = folder.clone() }
+    e.open_menu(if pictures { .Pictures } else { .Files }, move list, pick)
+    true
+}
+
+/// Lists pictures to insert: from the folder of the last one, else from the text's.
+priv fn Editor.ask_picture_file(mut e: Editor) needs { std.sys.Fs } {
+    let here = if e.path.is_empty() { absolute(".") } else { std.path.parent(e.full) catch { _ => absolute(".") } }
+    for folder in [e.pictures_from.clone(), here, e.home.clone()] {
+        if !folder.is_empty() && is_folder(folder) && e.list_files(folder, true) { break }
+    }
 }
 
 fn Editor.ask_open(mut e: Editor) needs { std.sys.Fs } {
     let here = if e.path.is_empty() { absolute(".") } else { std.path.parent(e.full) catch { _ => absolute(".") } }
-    e.list_files(here)
+    let _ = e.list_files(here, false)
 }
 
 /// Asks where to save, from the text's folder.
@@ -526,6 +552,7 @@ priv fn Editor.become(mut e: Editor, move n: Editor) {
     n.clip_line = e.clip_line
     n.sought = e.sought.clone()
     n.home = e.home.clone()
+    n.pictures_from = e.pictures_from.clone()
     n.infos = e.infos
     n.no_line = e.no_line
     n.total = e.total
@@ -736,7 +763,7 @@ priv struct Box { left: u64, top: u64, wide: u64, ask: u64, shown: u64, first: u
 priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
     let head = e.head()
     let bottom = head + e.text_rows()
-    let wide = std.num.min(if m.kind is .Files | .Recents | .SaveTo { FILES_WIDTH } else { MENU_WIDTH }, e.cols)
+    let wide = std.num.min(if m.kind is .Files | .Pictures | .Recents | .SaveTo { FILES_WIDTH } else { MENU_WIDTH }, e.cols)
     let most = e.cols - wide
     let room = bottom - head
     let b = Box { left: 0, top: head, wide, ask: 1, shown: std.num.min(std.num.min(count, 15), std.num.max(room, 1) - 1), first: 0 }
@@ -757,7 +784,7 @@ priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
             b.left = most
             if e.infos == .Bottom { b.top = bottom - b.shown - 1 }
         },
-        .Files | .Recents | .SaveTo => b.left = most / 2,
+        .Files | .Pictures | .Recents | .SaveTo => b.left = most / 2,
         .Insert | .Table => {
             let row = head + (e.screen_row() ?? 0)
             let x = if e.wraps() { e.spot(e.cur.col).1 } else { 0 }
@@ -800,6 +827,7 @@ fn Editor.draw_menu(mut e: Editor, mut g: terminal.Grid) {
         let title: str = match m.kind {
             .Langs => e.t("Langage : ", "File type: "),
             .Files => e.t("Ouvrir ${e.short(e.folder)} : ", "Open ${e.short(e.folder)}: "),
+            .Pictures => e.t("Image de ${e.short(e.folder)} : ", "Image from ${e.short(e.folder)}: "),
             .SaveTo => e.t("Enregistrer dans ${e.short(e.folder)} : ", "Save in ${e.short(e.folder)}: "),
             .Recents => e.t("Récents : ", "Recent: "),
             .Table => e.t("Tableau : ", "Table: "),

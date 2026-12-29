@@ -448,7 +448,7 @@ priv enum Side { Left, Middle, Right }
 pub enum TableOp { RowAbove, RowBelow, RowDrop, RowUp, RowDown, ColLeft, ColRight, ColDrop, ColBack, ColOn, AlignLeft, AlignMiddle, AlignRight, Tidy }
 
 @derive(Copy, Eq)
-pub enum Act { EditTable, Grid { op: TableOp }, Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Lang { at: u64 }, Key { code: u32, mods: u8 }, FullPath, LineNumbers, Place { to: Infos }, Show { what: Info }, Infos, Tongues, Tongue { english: bool }, Folder, File, Forget, SaveHere }
+pub enum Act { EditTable, Grid { op: TableOp }, Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Pictures, Lang { at: u64 }, Key { code: u32, mods: u8 }, FullPath, LineNumbers, Place { to: Infos }, Show { what: Info }, Infos, Tongues, Tongue { english: bool }, Folder, File, PictureFolder, Picture, Forget, SaveHere }
 
 pub struct Item {
     pub name: str,
@@ -473,7 +473,8 @@ fn Editor.all_items(e: Editor) -> Vec<Item> {
         Item { name: e.t("Titre 2", "Heading 2"), hint: "##", words: "heading h2", act: .Head2 },
         Item { name: e.t("Titre 3", "Heading 3"), hint: "###", words: "heading h3", act: .Head3 },
         Item { name: e.t("Lien", "Link"), hint: "[ ]( )", words: "link url", act: .Link },
-        Item { name: "Image", hint: "![ ]( )", words: "photo", act: .Image },
+        Item { name: e.t("Image (fichier)…", "Image file…"), hint: "▸", words: "photo picture", act: .Pictures },
+        Item { name: e.t("Image (adresse)", "Image address"), hint: "![ ]( )", words: "photo picture url", act: .Image },
         Item { name: e.t("Séparateur", "Divider"), hint: "---", words: "separateur ligne", act: .Rule },
         Item { name: e.t("Gras", "Bold"), hint: "^B", words: "bold", act: .Bold },
         Item { name: e.t("Italique", "Italic"), hint: "^I", words: "italic", act: .Italic },
