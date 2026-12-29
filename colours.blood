@@ -3,11 +3,12 @@ namespace bled
 
 /// What a formatted line draws in place of the bytes themselves.
 @derive(Copy, Eq)
-pub enum Swap { Keep, Hide, Bullet, Todo, Done, Bar, Wall, Cross, Dash, Rule }
+pub enum Swap { Keep, Hide, Bullet, Todo, Done, Bar, Wall, Cross, Dash, Rule, Pad }
 
 pub fn Swap.glyph(w: Swap) -> str {
     match w {
         .Keep | .Hide => "",
+        .Pad => " ",
         .Bullet => "•",
         .Todo => "☐",
         .Done => "☑",
@@ -59,6 +60,13 @@ priv fn ink(colour: u8) -> terminal.Style {
 priv fn inked(colour: u8, attr: terminal.Attr) -> terminal.Style {
     let s = ink(colour)
     s.attr = attr
+    s
+}
+
+/// Black on red, as a printed label.
+fn label() -> terminal.Style {
+    let s = inked(terminal.ANSI_BLACK, terminal.ATTR_BOLD)
+    s.bg = terminal.ansi(terminal.ANSI_RED)
     s
 }
 
@@ -129,13 +137,13 @@ priv fn Colours.markdown_line(mut c: Colours, line: str, mut out: Vec<Paint>) ->
     if first == '#' {
         let level = run_len(s, at, '#')
         if level <= 6 && (at + level == n || s[at + level] == ' ') {
-            let base = if level == 1 { inked(terminal.ANSI_BLUE, terminal.attr_with(terminal.ATTR_BOLD, terminal.ATTR_UNDERLINE)) }
-                else if level == 2 { inked(terminal.ANSI_BLUE, terminal.ATTR_BOLD) }
+            let base = if level == 1 { label() }
+                else if level == 2 { inked(terminal.ANSI_RED, terminal.ATTR_BOLD) }
                 else { inked(terminal.ANSI_CYAN, terminal.ATTR_BOLD) }
             let text = std.num.min(at + level + 1, n)
             let mark = base
             mark.attr = terminal.ATTR_BOLD
-            out.push(Paint { start: 0, end: text, style: mark, swap: .Hide })
+            out.push(Paint { start: 0, end: text, style: mark, swap: if level == 1 { .Pad } else { .Hide } })
             // The title's own style fills what its inner marks leave.
             let inner: Vec<Paint> = []
             inline_marks(line, text, mut inner)
@@ -143,7 +151,8 @@ priv fn Colours.markdown_line(mut c: Colours, line: str, mut out: Vec<Paint>) ->
             for p in inner {
                 if p.start > done { out.push(Paint { start: done, end: p.start, style: base }) }
                 let q: Paint = p
-                if q.style.fg == terminal.Color.Default { q.style.fg = base.fg }
+                if level == 1 || q.style.fg == terminal.Color.Default { q.style.fg = base.fg }
+                q.style.bg = base.bg
                 q.style.attr = terminal.attr_with(q.style.attr, base.attr)
                 out.push(q)
                 done = p.end
@@ -170,17 +179,17 @@ priv fn Colours.markdown_line(mut c: Colours, line: str, mut out: Vec<Paint>) ->
     }
     let l = lead_of(line)
     for i in at..l.from {
-        if s[i] == '>' { out.push(Paint { start: i, end: i + 1, style: grey, swap: .Bar }) }
+        if s[i] == '>' { out.push(Paint { start: i, end: i + 1, style: ink(terminal.ANSI_RED), swap: .Bar }) }
     }
     if l.mark > l.from {
         let number = l.number.is_some()
         let mark = if number { Swap.Keep } else if l.todo.is_some() { Swap.Hide } else { Swap.Bullet }
-        out.push(Paint { start: l.from, end: l.mark, style: ink(terminal.ANSI_MAGENTA), swap: mark })
+        out.push(Paint { start: l.from, end: l.mark, style: ink(terminal.ANSI_RED), swap: mark })
         if l.todo is .Some(box) {
             // The blank goes with a hidden mark, so that boxes line up with bullets.
             if !number { out.push(Paint { start: l.mark, end: box, style: terminal.default_style(), swap: .Hide }) }
             let todo = s[box + 1] == ' '
-            out.push(Paint { start: box, end: box + 3, style: ink(if todo { terminal.ANSI_YELLOW } else { terminal.ANSI_GREEN }), swap: if todo { .Todo } else { .Done } })
+            out.push(Paint { start: box, end: box + 3, style: ink(if todo { terminal.ANSI_RED } else { terminal.ANSI_BRIGHT_BLACK }), swap: if todo { .Todo } else { .Done } })
         }
     }
     inline_marks(line, l.text, mut out)
@@ -237,7 +246,7 @@ priv fn inline_marks(line: str, from: u64, mut out: Vec<Paint>) {
         if b == 'h' && (line[i..n].starts_with("https://") || line[i..n].starts_with("http://")) {
             let end = i
             while end < n && s[end] > ' ' && s[end] != ')' && s[end] != '>' && s[end] != '|' { end += 1 }
-            out.push(Paint { start: i, end, style: inked(terminal.ANSI_CYAN, terminal.ATTR_UNDERLINE) })
+            out.push(Paint { start: i, end, style: inked(terminal.ANSI_RED, terminal.ATTR_UNDERLINE) })
             i = end
             continue
         }
@@ -246,18 +255,18 @@ priv fn inline_marks(line: str, from: u64, mut out: Vec<Paint>) {
                 .Ok(mid) => {
                     let end = std.text.find_byte_in(line, mid, n, ')')
                     if end < n {
-                        let blue = ink(terminal.ANSI_CYAN)
-                        if i > from && s[i - 1] == '!' { out.push(Paint { start: i - 1, end: i, style: blue, swap: .Hide }) }
-                        out.push(Paint { start: i, end: i + 1, style: blue, swap: .Hide })
+                        let link = ink(terminal.ANSI_RED)
+                        if i > from && s[i - 1] == '!' { out.push(Paint { start: i - 1, end: i, style: link, swap: .Hide }) }
+                        out.push(Paint { start: i, end: i + 1, style: link, swap: .Hide })
                         // A picture's width, as `|400`, is not part of its name.
                         let size = mid
                         if i > from && s[i - 1] == '!' {
                             while size > i + 1 && s[size - 1] >= '0' && s[size - 1] <= '9' { size -= 1 }
                             size = if size < mid && size > i + 1 && s[size - 1] == '|' { size - 1 } else { mid }
                         }
-                        if size > i + 1 { out.push(Paint { start: i + 1, end: size, style: blue }) }
+                        if size > i + 1 { out.push(Paint { start: i + 1, end: size, style: link }) }
                         if size < mid { out.push(Paint { start: size, end: mid, style: ink(terminal.ANSI_BRIGHT_BLACK), swap: .Hide }) }
-                        out.push(Paint { start: mid, end: mid + 1, style: blue, swap: .Hide })
+                        out.push(Paint { start: mid, end: mid + 1, style: link, swap: .Hide })
                         out.push(Paint { start: mid + 1, end: end + 1, style: ink(terminal.ANSI_BRIGHT_BLACK), swap: .Hide })
                         i = end + 1
                         continue
@@ -282,7 +291,7 @@ priv fn inline_marks(line: str, from: u64, mut out: Vec<Paint>) {
             if opens && (b != '~' || run == 2) && !dead.contains(" $mark ") {
                 let close = close_of(line, open, b, run)
                 if close < n {
-                    let style = if b == '`' { ink(terminal.ANSI_GREEN) }
+                    let style = if b == '`' { ink(terminal.ANSI_CYAN) }
                         else if b == '~' { plain(terminal.ATTR_STRIKE) }
                         else if run == 1 { plain(terminal.ATTR_ITALIC) }
                         else if run == 2 { plain(terminal.ATTR_BOLD) }

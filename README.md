@@ -42,3 +42,5 @@ bench/startup.py fichier.rs MOT 30 ./bled vi nano   # temps d'ouverture
 - `markdown.blood` : l'aide à l'écriture du Markdown et le menu d'insertion.
 - `editor.blood` : les touches et le dessin.
 - `main.blood` : la boucle du terminal.
+
+Couleurs de la fenêtre (`window/kitty.conf`) reprises de blood-lang.org. Dans un autre terminal, bled suit le rouge et les couleurs de ce terminal.

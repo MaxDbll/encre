@@ -26,7 +26,7 @@ priv fn painted(ext: str, lines: Vec<str>) -> str {
 }
 
 test "markdown blocks" {
-    assert painted("md", ["# Un `mot`"]) == "<# > <Un > <`mot`>"
+    assert painted("md", ["# Un `mot`"]) == "<# Un `mot`>"
     assert painted("md", ["## Titre"]) == "<## Titre>"
     assert painted("md", ["#hashtag"]) == ""
     assert painted("md", ["- [x] fait"]) == "<-> <[x]>"

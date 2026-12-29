@@ -1021,7 +1021,8 @@ fn Editor.gutter(e: Editor) -> u64 {
 /// `s` once selected: one soft background, and the text keeps its colour.
 priv fn selected(move s: terminal.Style, light: bool) -> terminal.Style {
     s.bg = terminal.palette(if light { 252 } else { 238 })
-    // Comments are too close to that background.
+    // A label's black would vanish, and comments are too close to that background.
+    if s.fg == terminal.ansi(terminal.ANSI_BLACK) { s.fg = terminal.Color.Default }
     if s.fg == terminal.ansi(terminal.ANSI_BRIGHT_BLACK) { s.fg = terminal.palette(if light { 240 } else { 250 }) }
     s
 }
@@ -1085,7 +1086,7 @@ priv fn Editor.follow(mut e: Editor) {
 
 priv fn Editor.draw_number(e: Editor, mut g: terminal.Grid, row: u64, line: u64) {
     let num = terminal.default_style()
-    num.fg = if line == e.cur.line { terminal.Color.Default } else { terminal.ansi(terminal.ANSI_BRIGHT_BLACK) }
+    num.fg = if line == e.cur.line { terminal.ansi(terminal.ANSI_RED) } else { terminal.ansi(terminal.ANSI_BRIGHT_BLACK) }
     let label = std.text.show(line + 1)
     let _ = terminal.put_str(mut g, e.gutter() - 2 - label.len(), row, label, num)
 }
@@ -1123,7 +1124,7 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
             for i in e.starts[r]..end {
                 let c: Piece = e.cells[i]
                 let style: terminal.Style = c.style
-                style.bg = band.bg
+                if fenced { style.bg = band.bg }
                 let p = Pos { line, col: c.at }
                 if sel is .Some((a, b)) && !p.before(a) && p.before(b) { style = selected(style, e.light) }
                 if c.swap == .Rule {
@@ -1134,6 +1135,11 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
                     put_cluster(mut g, x, row, e.doc.lines[line][c.at..c.end], c.w, style)
                 }
                 x += c.w
+            }
+            if r + 1 == tall && !e.cells.is_empty() {
+                // A label ends with a blank, as it starts.
+                let last: terminal.Style = e.cells[e.cells.len() - 1].style
+                if last.bg != terminal.Color.Default { let _ = terminal.put_str(mut g, x, row, " ", last) }
             }
             if sel is .Some((a, b)) && r + 1 == tall && line >= a.line && line < b.line {
                 let _ = terminal.put_str(mut g, x, row, " ", selected(terminal.default_style(), e.light))
@@ -1191,6 +1197,34 @@ priv fn Editor.bar_right(e: Editor) -> str {
     " ${lang_name(e.ext)}  Ligne ${e.cur.line + 1}/${e.doc.lines.len()}  Col $x "
 }
 
+/// The drop shown over an empty text, two pixels a character.
+const DROP: [str; 8] = [
+    "     ▄▄     ",
+    "    ▄██▄    ",
+    "   ▄████▄   ",
+    "  ▄██████▄  ",
+    " ▄████████▄ ",
+    " ██████████ ",
+    " ▀████████▀ ",
+    "   ▀▀▀▀▀▀   ",
+]
+
+priv fn Editor.draw_welcome(e: Editor, mut g: terminal.Grid) {
+    if e.rows < 20 || e.cols < 50 { return }
+    let red = terminal.default_style()
+    red.fg = terminal.ansi(terminal.ANSI_RED)
+    let faint = terminal.default_style()
+    faint.fg = terminal.ansi(terminal.ANSI_BRIGHT_BLACK)
+    let row = (e.rows - 15) / 2
+    for i in 0..DROP.len() { let _ = terminal.put_str(mut g, (e.cols - 12) / 2, row + i, DROP[i], red) }
+    let _ = terminal.put_str(mut g, (e.cols - 6) / 2, row + 9, " BLED ", label())
+    let lines = ["écris, c'est du Markdown", "^Espace  insérer un élément"]
+    for i in 0..lines.len() {
+        let w = x_of(lines[i], lines[i].len())
+        let _ = terminal.put_str(mut g, (e.cols - w) / 2, row + 11 + i, lines[i], faint)
+    }
+}
+
 priv fn Editor.shows_right(e: Editor, right: str) -> bool { e.cols > x_of(right, right.len()) + 20 }
 
 priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
@@ -1223,8 +1257,23 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     let hint = if e.note.is_empty() { "^S enregistrer  ^F chercher  $more  ^Q quitter" } else { e.note.clone() }
     let left = " $hint"
     let _ = terminal.put_str_range(mut g, 0, row, e.cols, left, 0, left.len(), if e.note.is_empty() { bar } else { told })
+    if e.note.is_empty() {
+        // The keys stand out from what they do.
+        let at: u64 = 0
+        while at < left.len() {
+            let end = std.text.find_byte_in(left, at + 1, left.len(), ' ')
+            if left.byte(at) == '^' && x_of(left, end) < e.cols { let _ = terminal.put_str(mut g, x_of(left, at), row, left[at..end], told) }
+            at = end + 1
+        }
+    }
     let right = e.bar_right()
-    if e.shows_right(right) { let _ = terminal.put_str(mut g, e.cols - x_of(right, right.len()), row, right, bar) }
+    if e.shows_right(right) {
+        let start = e.cols - x_of(right, right.len())
+        let _ = terminal.put_str(mut g, start, row, right, bar)
+        let lang = bar
+        lang.fg = terminal.ansi(terminal.ANSI_RED)
+        let _ = terminal.put_str(mut g, start + 1, row, lang_name(e.ext), lang)
+    }
 }
 
 /// Paints the whole screen into `g`. The terminal only receives what changed.
@@ -1240,7 +1289,13 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
         let title = e.title()
         let bold = terminal.default_style()
         bold.attr = terminal.ATTR_BOLD
-        let _ = terminal.put_str_range(mut g, e.title_at(title), 0, e.cols, title, 0, title.len(), bold)
+        let start = e.title_at(title)
+        let _ = terminal.put_str_range(mut g, start, 0, e.cols, title, 0, title.len(), bold)
+        // The dot of unsaved changes.
+        if e.doc.is_dirty() {
+            bold.fg = terminal.ansi(terminal.ANSI_RED)
+            let _ = terminal.put_str(mut g, start + x_of(title, title.len()) - 1, 0, "•", bold)
+        }
     }
     let gut = e.gutter()
     if e.wraps() {
@@ -1260,6 +1315,7 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
         let x = x_of(e.doc.lines[e.cur.line], e.cur.col)
         terminal.set_cursor(mut g, std.num.min(gut + x - e.left, e.cols - 1), head + e.cur.line - top, true)
     }
+    if e.path.is_empty() && !e.doc.is_dirty() && e.doc.lines.len() == 1 && e.doc.lines[0].is_empty() && e.menu is .None { e.draw_welcome(mut g) }
     e.draw_menu(mut g)
     if e.rows > 1 { e.draw_bar(mut g) }
 }
@@ -1320,8 +1376,7 @@ priv fn Editor.draw_menu(mut e: Editor, mut g: terminal.Grid) {
         let name = base
         let hint = faint
         if i == pick {
-            name.bg = terminal.ansi(terminal.ANSI_BLUE)
-            name.fg = terminal.ansi(terminal.ANSI_BLACK)
+            name = label()
             hint = name
         }
         for k in 0..wide { let _ = terminal.put_str(mut g, left + k, row, " ", name) }

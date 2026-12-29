@@ -245,18 +245,18 @@ test "clicking the title switches between the name and the full path" {
 test "markdown shows formatted away from the cursor" {
     provide { std.sys.MemFs } {
         let e = Editor.new("ici\n# Un **titre**\n- [ ] a [lien](u)\n- *b*\n---\n> q\n", "n.md", 40, 12)
-        assert screen_row(mut e, 40, 12, 2) == "2  Un titre"
+        assert screen_row(mut e, 40, 12, 2) == "2   Un titre"
         assert screen_row(mut e, 40, 12, 3) == "3  ☐ a lien"
         assert screen_row(mut e, 40, 12, 4) == "4  • b"
         assert screen_row(mut e, 40, 12, 5).ends_with("───")
         assert screen_row(mut e, 40, 12, 6) == "6  ▎ q"
         // The click lands on the text under it, and that line then shows its marks.
-        e.mouse(terminal.MOUSE_PRESS, 8, 2, 0, 1000)
+        e.mouse(terminal.MOUSE_PRESS, 9, 2, 0, 1000)
         assert e.cur == Pos { line: 1, col: 7 }
         assert screen_row(mut e, 40, 12, 2) == "2  # Un **titre**"
         assert screen_row(mut e, 40, 12, 3) == "3  ☐ a lien"
         // A second click on the same cell still means the word first clicked.
-        e.mouse(terminal.MOUSE_PRESS, 8, 2, 0, 2000)
+        e.mouse(terminal.MOUSE_PRESS, 9, 2, 0, 2000)
         assert e.anchor == .Some(Pos { line: 1, col: 7 }) && e.cur == Pos { line: 1, col: 12 }
         e.key('a', CTRL)
         assert screen_row(mut e, 40, 12, 4) == "4  - *b*"
