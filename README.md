@@ -6,6 +6,11 @@
 
 **A Markdown editor for the terminal, ready in 2 milliseconds.**
 
+[![Version](https://img.shields.io/github/v/tag/MaxDbll/encre?label=version&color=e8324c&labelColor=151212)](https://github.com/MaxDbll/encre/tags)
+[![License](https://img.shields.io/github/license/MaxDbll/encre?label=license&color=e8324c&labelColor=151212)](LICENSE)
+[![Written in Blood](https://img.shields.io/badge/written%20in-Blood-e8324c?labelColor=151212)](https://github.com/anomalyco/blood)
+![Platform: Linux](https://img.shields.io/badge/platform-Linux-e8324c?labelColor=151212)
+
 </div>
 
 encre opens before you notice, shows your Markdown formatted while you write it, and uses the shortcuts you already know. It is written in [Blood](https://github.com/anomalyco/blood).
