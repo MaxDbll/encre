@@ -1,7 +1,8 @@
 /// Editor state, edits, keys and mouse. Everything here runs without a terminal, so tests drive it.
 namespace encre
 
-pub enum Prompt { None, Find, Goto, Leave }
+/// What the bottom row asks for. Replacing asks what to look for with `Find`, then `With`.
+pub enum Prompt { None, Find, With, Goto, Leave }
 
 /// The same as in `package.blood`, which a program cannot read once built. A test compares them.
 pub const VERSION: str = "0.2.0"
@@ -82,6 +83,9 @@ pub struct Editor {
     clip_line: bool = false,
     /// What F3 looks for.
     sought: str = "",
+    /// Whether what is looked for will be replaced, and by what.
+    replacing: bool = false,
+    substitute: str = "",
     /// The last click: when, where, and how many in a row.
     priv click_at: u64 = 0,
     priv click_pos: Pos = Pos { line: 0, col: 0 },
@@ -514,6 +518,83 @@ priv fn Editor.find_next(mut e: Editor, needle: str) {
     }
 }
 
+/// Whether the selection is what `needle` looks for.
+priv fn Editor.on_match(e: Editor, needle: str) -> bool {
+    let .Some((a, b)) = e.range() else { return false }
+    a.line == b.line && b.col - a.col == needle.len() && e.doc.find(needle, a) == .Some(a)
+}
+
+/// Goes from what is looked for to what replaces it, and back.
+priv fn Editor.other_field(mut e: Editor) {
+    if e.prompt is .With {
+        e.substitute = e.input.clone()
+        e.input = e.sought.clone()
+        e.prompt = .Find
+        return
+    }
+    e.replacing = true
+    let needle = e.input.clone()
+    if needle.is_empty() { return }
+    // The first one shows before anything is replaced.
+    if !e.on_match(needle) {
+        if e.range() is .Some((a, _)) { e.go(a, false) }
+        e.find_next(needle)
+        if e.range() is .None { return }
+    }
+    e.sought = needle
+    e.input = e.substitute.clone()
+    e.prompt = .With
+}
+
+/// Replaces the one selected, then selects the next.
+priv fn Editor.replace_next(mut e: Editor, with: str) {
+    let needle = e.sought.clone()
+    e.substitute = with.clone()
+    if e.on_match(needle) && e.range() is .Some((a, b)) {
+        e.change(a, b, with, false)
+        if e.doc.find(needle, e.cur) is .None {
+            e.note = e.t("Plus rien à remplacer", "Nothing left to replace")
+            return
+        }
+    }
+    e.find_next(needle)
+}
+
+/// Replaces them all at once, so that one Ctrl+Z takes it back.
+priv fn Editor.replace_all(mut e: Editor) {
+    let with = e.input.clone()
+    let needle = e.sought.clone()
+    e.substitute = with.clone()
+    let first: Option<u64> = .None
+    let count: u64 = 0
+    let last: u64 = 0
+    // The text up to the end of line `last`.
+    let kept: u64 = 0
+    let text: str = ""
+    for i in 0..e.doc.lines.len() {
+        let line: view str = e.doc.lines[i]
+        if first.is_some() { text.push("\n") }
+        let from: u64 = 0
+        loop {
+            let hit = match try line.find_fold_from(needle, from) { .Ok(at) => at, .Err(_) => break }
+            if first is .None { first = .Some(i) }
+            text.push(line[from..hit])
+            text.push(with)
+            from = std.num.min(hit + needle.len(), line.len())
+            count += 1
+            last = i
+        }
+        if first.is_some() { text.push(line[from..line.len()]) }
+        if last == i { kept = text.len() }
+    }
+    e.prompt = .None
+    let .Some(top) = first else { return }
+    let at = e.cur
+    e.change(Pos { line: top, col: 0 }, e.doc.line_end(last), text[0..kept].clone(), false)
+    e.go(at, false)
+    e.note = if count == 1 { e.t("1 remplacement", "1 replaced") } else { e.t("$count remplacements", "$count replaced") }
+}
+
 // --- Keys ---
 
 priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool) needs { std.sys.Fs } {
@@ -539,13 +620,22 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool) needs { std.sys.
         e.input = shorter(e.input)
         return
     }
+    if e.prompt is .Find | .With && (code == terminal.KEY_TAB || (ctrl && code == 'h')) {
+        e.other_field()
+        return
+    }
+    if e.prompt is .With && ctrl && code == 'a' {
+        e.replace_all()
+        return
+    }
     if code != terminal.KEY_ENTER && !(ctrl && code == 'f') {
         if !ctrl && is_text(code) { e.input.push_scalar(code) }
         return
     }
     let input = e.input.clone()
     match e.prompt {
-        .Find => e.find_next(input),
+        .Find => if e.replacing { e.other_field() } else { e.find_next(input) },
+        .With => e.replace_next(input),
         .Goto => {
             e.prompt = .None
             let line = std.num.parse_u64(input.trim()) ?? 0
@@ -595,7 +685,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     if !(ctrl && (code == 's' || code == 'S')) { e.next = .None }
     if f3 {
         let needle = e.sought.clone()
-        if needle.is_empty() { e.ask(.Find) } else { e.find_next(needle) }
+        if needle.is_empty() { e.ask(.Find); e.replacing = false } else { e.find_next(needle) }
         return
     }
     let line = e.cur.line
@@ -645,13 +735,14 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         }
         // `/` needs Shift on a French keyboard, where `:` is the usual key. Old terminals send `_`.
         else if c == '/' || c == ':' || c == '_' { e.comment() }
-        else if c == 'f' {
+        else if c == 'f' || c == 'h' {
             // Look for the selected text, when it fits on a line.
             let needle: str = match e.range() {
                 .Some((a, b)) if a.line == b.line => e.doc.text_range(a, b),
                 _ => "",
             }
             e.ask(.Find)
+            e.replacing = c == 'h'
             if !needle.is_empty() {
                 // Enter finds the selection itself first.
                 if e.range() is .Some((a, _)) { e.go(a, false) }
@@ -659,7 +750,6 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
             }
         }
         else if c == 'g' { e.ask(.Goto) }
-        else if c == 'h' { e.delete_to(e.word_back()) }
         return
     }
     // On a Mac, terminals send Option+←/→ as Alt+B and Alt+F, which jump over a word in a shell.

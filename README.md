@@ -114,6 +114,7 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | Ctrl+Shift+K, Ctrl+/ or Ctrl+: | delete lines, comment lines |
 | Tab, Shift+Tab | indent or unindent the selected lines |
 | Ctrl+F, then Enter or F3 | find, next |
+| Ctrl+H, or Tab while finding | replace: Enter does one and shows the next, Ctrl+A does them all |
 | Ctrl+G | go to a line |
 
 ### Markdown

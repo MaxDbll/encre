@@ -26,6 +26,68 @@ test "type, save, reopen" {
     }
 }
 
+test "replace one, the next, then all" {
+    provide { std.sys.MemFs } {
+        let c = terminal.MOD_CTRL
+        let e = Editor.new("un chat, un Chat\nle chat\nfin", "a.txt", 60, 10)
+        e.key('h', c)
+        type_all(mut e, "chat")
+        assert screen_row(mut e, 60, 10, 9) == "Remplacer : chat"
+        // The first one shows, and waits.
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.range() == .Some((Pos { line: 0, col: 3 }, Pos { line: 0, col: 7 }))
+        type_all(mut e, "chien")
+        assert screen_row(mut e, 60, 10, 9).starts_with("Remplacer : chat   Par : chien ")
+        e.key(terminal.KEY_ENTER, 0)
+        assert saved_text(e) == "un chien, un Chat\nle chat\nfin" && e.range() is .Some((a, _)) && a == (Pos { line: 0, col: 13 })
+        // Back to what is looked for, and again: nothing is lost, nor replaced.
+        e.key(terminal.KEY_TAB, 0)
+        assert e.prompt is .Find && e.input == "chat"
+        e.key(terminal.KEY_TAB, 0)
+        assert e.prompt is .With && e.input == "chien" && e.range() is .Some((a, _)) && a.col == 13
+        e.key('a', c)
+        assert e.prompt is .None && e.note == "2 remplacements"
+        assert saved_text(e) == "un chien, un chien\nle chien\nfin"
+        e.key('z', c)
+        assert saved_text(e) == "un chien, un Chat\nle chat\nfin"
+        e.key('z', c)
+        assert saved_text(e) == "un chat, un Chat\nle chat\nfin"
+    }
+}
+
+test "replace from the search, up to the last, or by nothing" {
+    provide { std.sys.MemFs } {
+        let c = terminal.MOD_CTRL
+        let e = Editor.new("aé aé", "a.txt", 80, 10)
+        e.key('f', c)
+        type_all(mut e, "é")
+        assert screen_row(mut e, 80, 10, 9).ends_with("Tab remplacer")
+        e.key(terminal.KEY_TAB, 0)
+        // By what holds it: each once, not without end.
+        type_all(mut e, "éé")
+        e.key('a', c)
+        assert saved_text(e) == "aéé aéé"
+        // By nothing.
+        e.key('h', c)
+        type_all(mut e, "é")
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.input == "éé"
+        for _k in 0..2u64 { e.key(terminal.KEY_BACKSPACE, 0) }
+        for _k in 0..4u64 { e.key(terminal.KEY_ENTER, 0) }
+        assert saved_text(e) == "a a" && e.note == "Plus rien à remplacer"
+        e.key(terminal.KEY_ESCAPE, 0)
+        // Not there: it says so and stays on the first field.
+        e.key('h', c)
+        type_all(mut e, "zz\n")
+        assert e.prompt is .Find && e.note == "Introuvable : zz" && saved_text(e) == "a a"
+        e.key(terminal.KEY_ESCAPE, 0)
+        // Plain search is not left in the replacing way.
+        e.key('f', c)
+        type_all(mut e, "a\n")
+        assert e.prompt is .Find && e.range() is .Some(_)
+    }
+}
+
 test "a file changed on disk needs a second save" {
     provide { std.sys.MemFs } {
         std.sys.write_text("a.txt", "un")?
@@ -281,7 +343,7 @@ test "the bottom bar only shows to ask or tell, and never hides the cursor" {
         assert screen_row(mut e, 60, 6, 5) == "5  5" && screen_row(mut e, 60, 6, 1) == "1  1"
         // The cursor is on the last row: the text moves up under the question.
         e.key('f', CTRL)
-        assert screen_row(mut e, 60, 6, 5) == "Chercher :" && screen_row(mut e, 60, 6, 4) == "5  5"
+        assert screen_row(mut e, 60, 6, 5).starts_with("Chercher :  ") && screen_row(mut e, 60, 6, 4) == "5  5"
         e.key(terminal.KEY_ESCAPE, 0)
         assert screen_row(mut e, 60, 6, 5) == "6  6"
         e.key('e', CTRL)

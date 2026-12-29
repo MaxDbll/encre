@@ -43,7 +43,7 @@ test "the bar shows under the mouse or with F10, and its menus run" {
         assert rows_of(mut e, 80, 24)[1].contains("Nouveau")
         e.mouse(terminal.MOUSE_MOVE, 13, 0, 0, 0)
         let r = rows_of(mut e, 80, 24)
-        assert r[1].contains("Annuler") && r[6].contains("Tout sélectionner")
+        assert r[1].contains("Annuler") && r[8].contains("Remplacer") && r[6].contains("Tout sélectionner")
         e.mouse(terminal.MOUSE_PRESS, 14, 6, 0, 0)
         assert e.menu is .None && e.range() == .Some((Pos { line: 0, col: 0 }, Pos { line: 0, col: 2 }))
         // By keys: letters do nothing there, arrows go round.
@@ -58,7 +58,8 @@ test "the bar shows under the mouse or with F10, and its menus run" {
         e.key(terminal.KEY_ESCAPE, 0)
         assert e.menu is .None
         e.key(terminal.KEY_F1, 0)
-        assert rows_of(mut e, 80, 24)[2].contains("RACCOURCIS") && rows_of(mut e, 80, 24)[2].ends_with("encre $VERSION")
+        assert rows_of(mut e, 80, 24)[1].contains("RACCOURCIS") && rows_of(mut e, 80, 24)[1].ends_with("encre $VERSION")
+        assert rows_of(mut e, 80, 24)[22].contains("quitter")
         e.key('x', 0)
         assert !e.help && body(e) == "un"
     }

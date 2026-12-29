@@ -519,7 +519,13 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     told.fg = terminal.Color.Default
     let ask = match e.prompt {
         .None => "",
-        .Find => e.t("Chercher : ", "Find: "),
+        .Find => if e.replacing { e.t("Remplacer : ", "Replace: ") } else { e.t("Chercher : ", "Find: ") },
+        .With => {
+            let by = e.t("Par : ", "With: ")
+            let both = e.t("Remplacer : ${e.sought}   Par : ", "Replace: ${e.sought}   With: ")
+            // Without room for both, only what is being typed.
+            if wide_of(both) + wide_of(e.input) + 2 > e.cols { by } else { both }
+        },
         .Goto => e.t("Aller à la ligne : ", "Go to line: "),
         .Leave => e.t("Enregistrer avant ? (o)ui, (n)on, Échap pour rester", "Save first? (y)es, (n)o, Escape to stay"),
     }
@@ -528,6 +534,14 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
         asked.push(e.input)
         if !e.note.is_empty() { asked.push("   ${e.note}") }
         let _ = terminal.put_str_range(mut g, 0, row, e.cols, asked, 0, asked.len(), told)
+        // What else the keys do, on the right, where nothing is in its way.
+        let keys: str = match e.prompt {
+            .Find => if e.replacing { "" } else { e.t("Tab remplacer ", "Tab replace ") },
+            .With => e.t("Entrée remplacer   ^A tout ", "Enter replace   ^A all "),
+            _ => "",
+        }
+        let w = wide_of(keys)
+        if w > 0 && wide_of(asked) + w + 3 <= e.cols { let _ = terminal.put_str(mut g, e.cols - w, row, keys, bar) }
         let typed: str = ask.clone()
         typed.push(e.input)
         terminal.set_cursor(mut g, std.num.min(wide_of(typed), e.cols - 1), row, true)
