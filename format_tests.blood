@@ -1,0 +1,210 @@
+namespace encre
+
+/// `text` once formatted, and formatted again: nothing more must change.
+priv fn tidied(text: str) -> str needs { std.sys.Fs } {
+    let e = Editor.new(text, "a.md", 80, 24)
+    e.key('F', terminal.MOD_ALT | terminal.MOD_SHIFT)
+    let once = body(e)
+    assert e.doc.is_dirty() == (once != text)
+    let again = Editor.new(once, "a.md", 80, 24)
+    again.key('f', terminal.MOD_ALT | terminal.MOD_SHIFT)
+    assert body(again) == once && again.note == "Déjà en forme" && !again.doc.is_dirty() && again.doc.changes == 0
+    once
+}
+
+test "a formatted text takes the place of the old one in one step" {
+    provide { std.sys.MemFs } {
+        // Every way for the first lines, the last ones, or none of them to stay.
+        let texts: [str; 9] = ["", "a", "a\n", "a\nb", "a\nb\n", "b\na", "\na\n", "a\n\n\nb\nc", "x\ny\nz\n"]
+        for old in texts { for new in texts {
+            let e = Editor.new(old, "a.md", 80, 12)
+            assert e.put_formatted(new, 0) == (old != new)
+            assert body(e) == new
+            if old != new {
+                e.key('z', terminal.MOD_CTRL)
+                assert body(e) == old && !e.doc.is_dirty()
+                e.key('y', terminal.MOD_CTRL)
+                assert body(e) == new
+            }
+        } }
+    }
+}
+
+test "Markdown is laid out: titles, empty lines, blanks and tables" {
+    provide { std.sys.MemFs } {
+        assert tidied("\n\ntexte \n# Un  \t\n## Deux\nsuite   \nfin\n\n\n\n- a\n- b\t\n") == "texte\n\n# Un\n\n## Deux\n\nsuite  \nfin\n\n- a\n- b\n"
+        assert tidied("| a | long titre |\n|---|--:|\n| b | c |\n\n| seul |\n   ") == "| a   | long titre |\n|-----|-----------:|\n| b   |          c |\n\n| seul |\n"
+        // The end of the last line is its writer's.
+        assert tidied("") == "" && tidied("\n\n") == "" && tidied("a") == "a" && tidied("a\n\n\n") == "a\n"
+        // Not titles.
+        assert tidied("a\n#mot\n####### sept\n") == "a\n#mot\n####### sept\n"
+        assert tidied("- a\n  # dans une liste\n") == "- a\n  # dans une liste\n"
+        // Lists keep their marks and numbers, and the blank after an empty item.
+        assert tidied("3. a \n7. b\n   1) c\t\n* d\n- [ ] e \n- \n") == "3. a\n7. b\n   1) c\n* d\n- [ ] e\n- \n"
+        // `\r\n` stays, also when only some lines have it.
+        assert tidied("a \r\n# b\r\n\r\n\r\nc\r\n") == "a\r\n\r\n# b\r\n\r\nc\r\n"
+        assert tidied("a \r\n\r\n\r\nb\n") == "a\r\n\r\nb\n"
+    }
+}
+
+test "what a blank says stays" {
+    provide { std.sys.MemFs } {
+        let kept: [str; 7] = [
+            // Line breaks, and a backslash that would become one.
+            "a  \nb\n", "a\\ \nb\n", "a\\\nb\n",
+            // Code, a tag and an address over two lines.
+            "`a \nb` c\n", "<a title=\"x \ny\">b</a>\n", "[a](b \n\"c\")\n",
+            // Empty lines at the top that keep dashes from starting settings.
+            "\n---\na\n\n---\n",
+        ]
+        for text in kept { assert tidied(text) == text }
+        assert tidied("a\\\\ \nb\n") == "a\\\\\nb\n"
+        assert tidied("un `a  b` [c  d](e  \"f  g\") ![h  i](j) \\*k\\* \n") == "un `a  b` [c  d](e  \"f  g\") ![h  i](j) \\*k\\*\n"
+    }
+}
+
+test "code, HTML and the settings at the top stay as they are" {
+    provide { std.sys.MemFs } {
+        let kept: [str; 20] = [
+            "```\n# non  \n\n\n| x | y |\n|---|---|\n| long |  \n```\n",
+            "---\ntitle: a  \n# non\n\n\nb: 1\n---\n",
+            "+++\ntitle = 1  \n\n\n+++\n",
+            "a\n\n    code \n      \n\n    code\n",
+            "a\n\n\n\tcode  \n\n| a |\n",
+            "\t| a | b |\n\t|---|---|\n\t| long | c |\n",
+            "<pre>\n# non  \n\n\nfin </pre>\n",
+            "<!-- a\n\n\n# non  -->\n",
+            "<div>\n# non \n| x | y |\n|---|---|\n| long | z |\n</div>\n",
+            "<x-a b='>'>\n# non \n",
+            // A fence that is still open.
+            "```\na  \n\n\n",
+            // Code in an item and in a quote.
+            "- ```\n  a  \n\n\n  # b\n  ```\n",
+            "1. a\n\n   ~~~\n   b  \n\n\n   ~~~\n",
+            "> ```\n> a  \n>  \n> ```\n",
+            ">     a \n>       \n>     b\n",
+            "- a\n\n\n      code \n",
+            // The line that seems to end the code is part of it.
+            "```\n    ```\na  \n\n\nb\n```\n",
+            "````\n```\na  \n````\n",
+            // Code still open in an item.
+            "- ```\n  a\n# b\n",
+            // A footnote.
+            "[^1]: a\n\n\n    b \n",
+        ]
+        for text in kept { assert tidied(text) == text }
+        assert tidied("# Un\n```\na\n```\n# Deux\n") == "# Un\n\n```\na\n```\n\n# Deux\n"
+        assert tidied("<pre>a</pre>\n\n\n# Un\nb\n") == "<pre>a</pre>\n\n# Un\n\nb\n"
+        // An item under another is no code.
+        assert tidied("- a\n    - b \n\n\n    c \n") == "- a\n    - b\n\n    c\n"
+        // The code of an item ends with it.
+        assert tidied("- ```\n  a \nb \n```\nc  \n```\nd \n") == "- ```\n  a \nb\n```\nc  \n```\nd\n"
+        // Lines of dashes further down are only lines.
+        assert tidied("a\n\n---\n\n\nb\n\n---\n") == "a\n\n---\n\nb\n\n---\n"
+    }
+}
+
+test "a table that would show something else is left alone" {
+    provide { std.sys.MemFs } {
+        let kept: [str; 10] = [
+            // More cells than titles, not as many titles as dashes, or no dashes.
+            "| a |\n|---|\n| long | caché |\n", "| a | b |\n|---|\n| long | c |\n", "| a | b |\n| long | c |\n",
+            "| a | b |\n|- -|---|\n| long | c |\n",
+            // A row out of the item its table is in, or with another margin.
+            "- a\n\n  | b |\n  |---|\n| long |\n", "| a |\n|---|\n  | long |\n  | - |\n",
+            // What follows a table without an empty line is in it, and a quote has none without its mark.
+            "| a   |\n|-----|\nb\n| c |\n| - |\n", "a | b\n--|--\n| c | d |\n|---|---|\n",
+            "- | a |\n  |---|\n  | - |\n",
+            // Dashes in a cell are text.
+            "| a   | b   |\n|-----|-----|\n| -   | --- |\n",
+        ]
+        for text in kept { assert tidied(text) == text }
+        assert tidied("| a \\| b | `c` |\n|:-:|---|\n| d |\n") == "| a \\| b | `c` |\n|:------:|-----|\n|   d    |     |\n"
+        assert tidied("> a\n| b |\n|---|\n| long |\n") == "> a\n| b |\n|---|\n| long |\n"
+        assert tidied("- x\n\n  |a|b|\n  |---|---|\n  |c|d|\n") == "- x\n\n  | a   | b   |\n  |-----|-----|\n  | c   | d   |\n"
+    }
+}
+
+test "the cursor stays by its letter, at the same height of the screen" {
+    provide { std.sys.MemFs } {
+        let text = "a\n# Un\nb\n\n\n\nc  d \n| a | long titre |\n|---|---|\n| b | c |\n"
+        for (from, to) in [
+            (Pos { line: 0, col: 1 }, Pos { line: 0, col: 1 }), (Pos { line: 1, col: 4 }, Pos { line: 2, col: 4 }), (Pos { line: 2, col: 0 }, Pos { line: 4, col: 0 }),
+            (Pos { line: 5, col: 0 }, Pos { line: 5, col: 0 }), (Pos { line: 6, col: 4 }, Pos { line: 6, col: 4 }), (Pos { line: 6, col: 5 }, Pos { line: 6, col: 4 }),
+            (Pos { line: 9, col: 7 }, Pos { line: 9, col: 9 }), (Pos { line: 9, col: 6 }, Pos { line: 9, col: 8 }), (Pos { line: 10, col: 0 }, Pos { line: 10, col: 0 }),
+        ] {
+            let e = Editor.new(text, "a.md", 80, 24)
+            e.go(from, false)
+            e.key('F', terminal.MOD_ALT | terminal.MOD_SHIFT)
+            assert e.cur == to
+        }
+        // The title at the very top does not go out of sight.
+        let short = Editor.new("# Un\nb\n", "a.md", 80, 24)
+        short.go(Pos { line: 1, col: 0 }, false)
+        short.key('F', terminal.MOD_ALT | terminal.MOD_SHIFT)
+        assert short.cur.line == 2 && short.top == 0
+        let long = ""
+        for i in 0..60u64 { long.push("# a$i\n") }
+        let e = Editor.new(long, "a.md", 80, 12)
+        e.go(Pos { line: 30, col: 1 }, false)
+        let g = terminal.new_grid(80, 12)
+        e.draw(mut g)
+        // Not on the last row, which the message takes.
+        e.go(Pos { line: 27, col: 1 }, false)
+        let row = e.screen_row()
+        e.key('F', terminal.MOD_ALT | terminal.MOD_SHIFT)
+        e.draw(mut g)
+        assert e.cur == Pos { line: 54, col: 1 } && e.screen_row() == row
+    }
+}
+
+test "any text formats twice to the same, and one Ctrl+Z gives it back" (seed: u64, mut random: std.Tape) {
+    provide { std.sys.MemFs } {
+        let parts: [str; 34] = ["a", "b ", "# t", "## u ", "- ", "- x", "1. y", "2) z", "  ", "    ", "\t", "> ", "```", "~~~", "`", "\\", "<div>", "<!--", "-->", "<b>", "---", "===", "| a | b |", "|---|:-:|", "|", "[a](b", ")", "\r", "é", "   ", "\n", "\n", "\n\n", "\n\n\n"]
+        for _trial in 0..60u64 {
+            let text = ""
+            for _k in 0..random.pick(24) { text.push(parts[random.pick(34)]) }
+            let e = Editor.new(text, "a.md", 60, 12)
+            e.go(Pos { line: random.pick(e.doc.lines.len()), col: random.pick(6) }, false)
+            let _ = tidied(text)
+            e.key('F', terminal.MOD_ALT | terminal.MOD_SHIFT)
+            assert e.cur == e.doc.clamp(e.cur)
+            if e.doc.is_dirty() { e.key('z', terminal.MOD_CTRL) }
+            assert body(e) == text && !e.doc.is_dirty()
+        }
+    }
+}
+
+test "only Markdown offers to be formatted, from the menu and the list of commands" {
+    provide { std.sys.MemFs } {
+        for (name, offers) in [("a.md", true), ("a.py", false)] {
+            for english in [false, true] {
+                let e = Editor.new("a \nb", name, 80, 24)
+                e.prefs.english = english
+                e.key(terminal.KEY_F1 + 1, 0)
+                e.key(terminal.KEY_RIGHT, 0)
+                assert std.text.join(rows_of(mut e, 80, 24), "\n").contains(if english { "Format" } else { "Mettre en forme" }) == offers
+                e.key(terminal.KEY_ESCAPE, 0)
+                e.key('p', terminal.MOD_CTRL | terminal.MOD_SHIFT)
+                write_keys(mut e, if english { "format" } else { "mettre en forme" })
+                assert e.menu is .Some(m) && m.items().is_empty() == !offers
+                e.key(terminal.KEY_ENTER, 0)
+                assert body(e) == (if offers { "a\nb" } else { "a \nb" })
+            }
+        }
+        let e = Editor.new("a \nb", "a.py", 80, 24)
+        e.key('F', terminal.MOD_ALT | terminal.MOD_SHIFT)
+        assert body(e) == "a \nb" && e.note.contains("Markdown")
+        // Alt+F alone jumps over a word, as Option+→ on a Mac.
+        e = Editor.new("un deux \nb", "a.md", 80, 24)
+        e.key('f', terminal.MOD_ALT)
+        assert body(e) == "un deux \nb" && e.cur.col > 0
+        // Old terminals tell no Shift with a capital. In the window, that is Caps Lock.
+        e.in_window = true
+        e.key('F', terminal.MOD_ALT)
+        assert !e.doc.is_dirty()
+        e.in_window = false
+        e.key('F', terminal.MOD_ALT)
+        assert body(e) == "un deux\nb"
+    }
+}

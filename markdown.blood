@@ -214,7 +214,7 @@ priv fn cells_of(line: str) -> Vec<(u64, u64)> {
 }
 
 /// The table around the cursor: lines `first` to `last`, and the cell of the cursor.
-priv struct Table {
+struct Table {
     first: u64,
     last: u64,
     rows: Vec<Vec<str>>,
@@ -233,6 +233,12 @@ priv fn Editor.read_table(mut e: Editor) -> Option<Table> {
     while first > 0 && !cells_of(e.doc.lines[first - 1]).is_empty() { first -= 1 }
     let last = here.line
     while last + 1 < e.doc.lines.len() && !cells_of(e.doc.lines[last + 1]).is_empty() { last += 1 }
+    .Some(e.table_of(first, last))
+}
+
+/// The table on the lines `first` to `last`.
+fn Editor.table_of(e: Editor, first: u64, last: u64) -> Table {
+    let here = e.cur
     let rows: Vec<Vec<str>> = []
     let rules: Vec<bool> = []
     let cols: u64 = 0
@@ -249,7 +255,7 @@ priv fn Editor.read_table(mut e: Editor) -> Option<Table> {
         rules.push(is_table_rule(s))
     }
     for i in 0..rows.len() { while rows[i].len() < cols { rows[i].push("") } }
-    .Some(Table { first, last, rows, rules, cols, row: here.line - first, col })
+    Table { first, last, rows, rules, cols, row: here.line.saturating_sub(first), col }
 }
 
 /// Where the rows under the titles start: 0 without titles.
@@ -266,8 +272,8 @@ priv fn Table.side(t: Table, col: u64) -> Side {
     if !mark.ends_with(":") || mark.len() < 2 { .Left } else if mark.starts_with(":") { .Middle } else { .Right }
 }
 
-/// Writes the table back with its columns lined up, and selects the cell of `t`.
-priv fn Editor.write_table(mut e: Editor, t: Table) {
+/// The table with its columns lined up, then where the cell of `t` is on its line, and its length.
+fn Editor.table_text(e: Editor, t: Table) -> (str, u64, u64) {
     let wide: Vec<u64> = []
     let sides: Vec<Side> = []
     for k in 0..t.cols {
@@ -302,6 +308,12 @@ priv fn Editor.write_table(mut e: Editor, t: Table) {
             out.push("|")
         }
     }
+    (out, at, len)
+}
+
+/// Writes the table back with its columns lined up, and selects the cell of `t`.
+priv fn Editor.write_table(mut e: Editor, t: Table) {
+    let (out, at, len) = e.table_text(t)
     let from = Pos { line: t.first, col: 0 }
     let to = e.doc.line_end(t.last)
     if e.doc.text_range(from, to) != out { e.change(from, to, out, false) }

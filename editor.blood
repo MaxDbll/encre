@@ -798,6 +798,8 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         }
         return
     }
+    // Old terminals tell the capital without the Shift. In the window it is only Caps Lock.
+    if alt && !ctrl && ((shift && (code == 'f' || code == 'F')) || (code == 'F' && !e.in_window)) { e.format(); return }
     let line = e.cur.line
     if ctrl && is_text(code) {
         let c = if code >= 'A' && code <= 'Z' { code + 32 } else { code }

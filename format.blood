@@ -1,0 +1,450 @@
+/// "Format", for Markdown: what the page says never changes, only how its text is laid out.
+namespace encre
+
+/// The command.
+fn Editor.format(mut e: Editor) {
+    if !is_markdown(e.ext) { e.note = e.t("La mise en forme ne sert que pour le Markdown", "Formatting is only for Markdown"); return }
+    let (text, line) = e.tidy_text()
+    e.note = if e.put_formatted(text, line) { e.t("Texte mis en forme", "Text formatted") } else { e.t("Déjà en forme", "Already formatted") }
+}
+
+// --- What each line is ---
+
+/// `Kept` lines stay as they are, and so do the empty lines before `Code`, which is set by its margin.
+/// `Bare` is the mark of an item with nothing after it.
+@derive(Copy, Eq)
+priv enum Kind { Blank, Kept, Code, Title, Bare, Text }
+
+/// What a paragraph leaves open at the end of a line: a code span, a tag or an address.
+@derive(Copy, Eq)
+priv enum Inner { None, Ticks { run: u64 }, Until { mark: u8 } }
+
+/// The blocks left open by the lines read so far, as CommonMark has them.
+priv struct Blocks {
+    /// The quotes, as 0, and the items of lists, as the width of their margin.
+    inside: Vec<u64> = [],
+    /// The fence of the open code: its character, 0 for none, and its length.
+    fence: u8 = 0,
+    fence_len: u64 = 0,
+    /// What ends the open HTML, "" for an empty line.
+    html: Option<str> = .None,
+    /// Whether a paragraph is open, and what is open in it.
+    prose: bool = false,
+    inner: Inner = .None,
+    /// Whether that paragraph has rows of a table: what follows them is in it too.
+    rows: bool = false,
+    /// Whether the last line went on with a paragraph without the marks of its quote or item.
+    lazy: bool = false,
+    /// Whether the last line was `Bare`.
+    bare: bool = false,
+}
+
+/// The next byte that is not a blank, and its column: a tab goes to the next multiple of 4.
+priv fn past_blanks(s: str, from: u64, col: u64) -> (u64, u64) {
+    let at = from
+    let x = col
+    while at < s.len() && (s.byte(at) == ' ' || s.byte(at) == '\t') {
+        x = if s.byte(at) == '\t' { (x / 4 + 1) * 4 } else { x + 1 }
+        at += 1
+    }
+    (at, x)
+}
+
+priv fn is_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+/// Whether a title starts at `at`.
+priv fn is_title(s: str, at: u64) -> bool {
+    let level = run_len(s, at, '#')
+    let end = at + level
+    level > 0 && level < 7 && (end == s.len() || s.byte(end) == ' ' || s.byte(end) == '\t')
+}
+
+/// Whether what starts at `at` is `least` times the same mark and nothing else, with blanks between
+/// them when they are `apart`.
+priv fn only_marks(s: str, at: u64, marks: str, least: u64, apart: bool) -> bool {
+    let first = s.byte(at)
+    if !marks.contains(std.text.from_scalar(first.to_u32())) { return false }
+    let count: u64 = 0
+    let ended = false
+    for i in at..s.len() {
+        let b = s.byte(i)
+        if b == first && !(ended && !apart) { count += 1 }
+        else if b == ' ' || b == '\t' { ended = true }
+        else { return false }
+    }
+    count >= least
+}
+
+/// The length of the list mark at `at`, 0 for none. In a paragraph, only a list that starts at 1 and
+/// says something is one.
+priv fn mark_len(s: str, at: u64, in_prose: bool) -> u64 {
+    let n = s.len()
+    let end = at
+    if s.byte(at) == '-' || s.byte(at) == '*' || s.byte(at) == '+' { end += 1 } else {
+        while end < n && s.byte(end) >= '0' && s.byte(end) <= '9' { end += 1 }
+        if end == at || end - at > 9 || end == n || (s.byte(end) != '.' && s.byte(end) != ')') { return 0 }
+        if in_prose && (std.num.parse_u64(s[at..end]) ?? 0) != 1 { return 0 }
+        end += 1
+    }
+    if end < n && s.byte(end) != ' ' && s.byte(end) != '\t' { return 0 }
+    if in_prose && past_blanks(s, end, 0).0 == n { return 0 }
+    end - at
+}
+
+/// The tags that start HTML wherever they are, up to an empty line.
+const BLOCK_TAGS: str = " address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td tfoot th thead title tr track ul "
+
+/// The tags whose HTML goes on after an empty line.
+const RAW_TAGS: [str; 4] = ["pre", "script", "style", "textarea"]
+
+/// What ends the HTML that starts at `at`, "" for an empty line. `None` when it is not a block of HTML.
+priv fn html_from(s: str, at: u64, in_prose: bool) -> Option<str> {
+    if s.byte(at) != '<' { return .None }
+    let low = std.text.lower(s[at..s.len()])
+    let n = low.len()
+    if low.starts_with("<!--") { return .Some("-->") }
+    if low.starts_with("<?") { return .Some("?>") }
+    if low.starts_with("<![cdata[") { return .Some("]]>") }
+    if n > 2 && low.byte(1) == '!' && is_letter(low.byte(2)) { return .Some(">") }
+    let shut = n > 1 && low.byte(1) == '/'
+    let from: u64 = if shut { 2 } else { 1 }
+    let end = from
+    while end < n && (is_letter(low.byte(end)) || (end > from && (low.byte(end) == '-' || (low.byte(end) >= '0' && low.byte(end) <= '9')))) { end += 1 }
+    if end == from { return .None }
+    let name = low[from..end].clone()
+    let next: u8 = if end < n { low.byte(end) } else { ' ' }
+    let blank = next == ' ' || next == '\t'
+    if blank || next == '>' {
+        for raw in RAW_TAGS { if !shut && name == raw { return .Some("</") } }
+    }
+    if (blank || next == '>' || low[end..n].starts_with("/>")) && BLOCK_TAGS.contains(" $name ") { return .Some("") }
+    // Any other tag alone on its line, unless it goes on with a paragraph.
+    if in_prose || !(blank || next == '>' || next == '/') { return .None }
+    for raw in RAW_TAGS { if !shut && name == raw { return .None } }
+    let quote: u8 = 0
+    for i in end..n {
+        let b = low.byte(i)
+        if quote != 0 { if b == quote { quote = 0 } }
+        else if b == '"' || b == '\'' { quote = b }
+        else if b == '<' { return .None }
+        else if b == '>' { return if past_blanks(low, i + 1, 0).0 == n { .Some("") } else { .None } }
+    }
+    .None
+}
+
+/// Whether the HTML that `end` ends does so on this line.
+priv fn html_ends(end: str, s: str) -> bool {
+    if end != "</" { return !end.is_empty() && s.contains(end) }
+    let low = std.text.lower(s)
+    for raw in RAW_TAGS { if low.contains("</$raw>") { return true } }
+    false
+}
+
+/// What a paragraph leaves open after its line, read from `at`.
+priv fn Inner.after(was: Inner, s: str, at: u64) -> Inner {
+    let n = s.len()
+    let now = was
+    let i = at
+    while i < n {
+        if now is .Ticks { run } {
+            let found = close_of(s, i, '`', run)
+            if found == n { return now }
+            i = found + run
+            now = .None
+            continue
+        }
+        if now is .Until { mark } {
+            if s.byte(i) == mark { now = .None }
+            i += 1
+            continue
+        }
+        let b = s.byte(i)
+        if b == '\\' { i += 2; continue }
+        if b == '`' {
+            let run = run_len(s, i, '`')
+            now = .Ticks { run }
+            i += run
+            continue
+        }
+        if b == '<' && i + 1 < n && (is_letter(s.byte(i + 1)) || "/!?".contains(std.text.from_scalar(s.byte(i + 1).to_u32()))) { now = .Until { mark: '>' } }
+        else if b == '(' && i > at && s.byte(i - 1) == ']' { now = .Until { mark: ')' } }
+        i += 1
+    }
+    now
+}
+
+/// Closes what is deeper than `depth`.
+priv fn Blocks.leave(mut b: Blocks, depth: u64) {
+    b.inside.truncate(depth)
+    b.prose = false
+    b.inner = .None
+    b.rows = false
+}
+
+/// A line of a paragraph.
+priv fn Blocks.text(mut b: Blocks, s: str, at: u64) -> Kind {
+    b.prose = true
+    b.inner = b.inner.after(s, at)
+    if !b.lazy && is_table_rule(s[at..s.len()]) { b.rows = true }
+    if b.inner == .None { .Text } else { .Kept }
+}
+
+/// Reads the next line.
+priv fn Blocks.read(mut b: Blocks, s: str) -> Kind {
+    let n = s.len()
+    // The next byte to read, its column, and the column where what it is in starts.
+    let (at, col) = past_blanks(s, 0, 0)
+    let edge: u64 = 0
+    let depth: u64 = 0
+    let quoted = false
+    while depth < b.inside.len() {
+        let wide = b.inside[depth]
+        if wide == 0 {
+            if at == n || s.byte(at) != '>' || col - edge > 3 { break }
+            let next = past_blanks(s, at + 1, col + 1)
+            edge = if next.0 > at + 1 { col + 2 } else { col + 1 }
+            at = next.0
+            col = next.1
+            quoted = true
+        } else if at == n {
+            // An item that starts with two empty lines ends there.
+            if b.bare && depth + 1 == b.inside.len() { break }
+        } else if col - edge >= wide { edge += wide } else { break }
+        depth += 1
+    }
+    b.bare = false
+    let all = depth == b.inside.len()
+    b.lazy = b.prose && !all
+    if !all { b.fence = 0; b.html = .None }
+    if b.fence != 0 {
+        if at < n && col - edge < 4 && s.byte(at) == b.fence {
+            let run = run_len(s, at, b.fence)
+            if run >= b.fence_len && past_blanks(s, at + run, 0).0 == n { b.fence = 0 }
+        }
+        return .Kept
+    }
+    if b.html is .Some(end) && !(end.is_empty() && at == n) {
+        if html_ends(end, s) { b.html = .None }
+        return .Kept
+    }
+    b.html = .None
+    if at == n {
+        b.leave(depth)
+        // In a quote, what is past the margin of code may be part of it.
+        return if !quoted { .Blank } else if col - edge > 4 { .Kept } else { .Text }
+    }
+    // After a table, it may be code.
+    if b.prose && col - edge >= 4 { let kind = b.text(s, at); return if b.rows { .Kept } else { kind } }
+    // Anything can follow a table, which is no paragraph.
+    let in_prose = b.prose && all && !b.rows
+    if in_prose && only_marks(s, at, "=-", 1, false) { b.leave(depth); return .Text }
+    let opened = false
+    loop {
+        let c = s.byte(at)
+        let mark = mark_len(s, at, in_prose && !opened)
+        let run = run_len(s, at, c)
+        let fence = (c == '~' || (c == '`' && !s[at + run..n].contains("`"))) && run >= 3
+        let html = html_from(s, at, in_prose && !opened)
+        let code = col - edge >= 4
+        let title = is_title(s, at)
+        let rule = only_marks(s, at, "*-_", 3, true)
+        if !(code || c == '>' || title || fence || html.is_some() || rule || mark > 0) { break }
+        if !opened { b.leave(depth) }
+        opened = true
+        b.lazy = false
+        if code { return .Code }
+        if c == '>' {
+            let next = past_blanks(s, at + 1, col + 1)
+            edge = if next.0 > at + 1 { col + 2 } else { col + 1 }
+            at = next.0
+            col = next.1
+            b.inside.push(0)
+            if at == n { return if col - edge > 4 { .Kept } else { .Text } }
+            continue
+        }
+        if title { return if at == 0 { .Title } else { .Text } }
+        if fence {
+            b.fence = c
+            b.fence_len = run
+            return .Kept
+        }
+        if html is .Some(end) {
+            if !html_ends(end, s[at..n]) { b.html = .Some(end) }
+            return .Kept
+        }
+        if rule { return .Text }
+        let next = past_blanks(s, at + mark, col + mark)
+        // Five blanks or more are one, then code.
+        let gap = if next.0 == n || next.1 - col - mark > 4 { 1u64 } else { next.1 - col - mark }
+        b.inside.push(col - edge + mark + gap)
+        if next.0 == n { b.bare = true; return .Bare }
+        edge = col + mark + gap
+        at = next.0
+        col = next.1
+    }
+    // Text may go on with the paragraph of a quote or an item without their marks, but not with a table.
+    if !opened && (!b.lazy || b.rows) { b.inside.truncate(depth) }
+    b.text(s, at)
+}
+
+// --- Laying it out ---
+
+/// `s` without the blanks at its end, but for those that say something.
+priv fn trimmed_end(s: str, kind: Kind) -> str {
+    let end = s.len()
+    while end > 0 && (s.byte(end - 1) == ' ' || s.byte(end - 1) == '\t') { end -= 1 }
+    if end == s.len() { return s.clone() }
+    // Two blanks or more are a line break.
+    if s.ends_with("  ") { return "${s[0..end]}  " }
+    // What comes next in an empty item needs its blank.
+    if kind == .Bare { return "${s[0..end]} " }
+    let slashes: u64 = 0
+    while slashes < end && s.byte(end - 1 - slashes) == '\\' { slashes += 1 }
+    // A backslash at the very end would be one too.
+    if slashes % 2 == 1 { "${s[0..end]} " } else { s[0..end].clone() }
+}
+
+/// Whether a cell is one of those under the titles, as `:--`.
+priv fn is_dashes(cell: str) -> bool {
+    let from: u64 = if cell.starts_with(":") { 1 } else { 0 }
+    let run = run_len(cell, from, '-')
+    run > 0 && (from + run == cell.len() || (from + run + 1 == cell.len() && cell.ends_with(":")))
+}
+
+/// The rows from `first` to `last` with their columns lined up, `None` to leave them alone: a cell too
+/// many does not show, and a row with another margin may be out of the table. Then whether they are a table.
+priv fn Editor.tidy_rows(e: Editor, first: u64, last: u64) -> (Option<Vec<str>>, bool) {
+    if last == first { return (.None, false) }
+    let cols = cells_of(e.doc.lines[first]).len()
+    let t = e.table_of(first, last)
+    if cells_of(e.doc.lines[first + 1]).len() != cols { return (.None, false) }
+    for k in 0..cols { if !is_dashes(t.rows[1][k]) { return (.None, false) } }
+    let wall = "${e.doc.lines[first][0..blank_len(e.doc.lines[first])]}|"
+    for i in first..=last { if !e.doc.lines[i].starts_with(wall) { return (.None, true) } }
+    if t.cols != cols { return (.None, true) }
+    // Dashes further down are only text.
+    for i in 2..t.rules.len() { t.rules[i] = false }
+    (.Some(split_lines(e.table_text(t).0)), true)
+}
+
+/// The text with its tables lined up, one empty line around its titles, never two in a row, and no
+/// stray blanks. Then the line where the cursor goes.
+priv fn Editor.tidy_text(e: Editor) -> (str, u64) {
+    let count = e.doc.lines.len()
+    let cur = e.cur.line
+    let out: Vec<str> = []
+    let here: u64 = 0
+    let line: u64 = 0
+    // The settings at the top, between two lines of dashes.
+    let top = e.doc.lines[0].trim()
+    if top == "---" || top == "+++" {
+        let end: u64 = 1
+        while end < count && e.doc.lines[end].trim() != top && !(top == "---" && e.doc.lines[end].trim() == "...") { end += 1 }
+        if end < count {
+            for i in 0..=end { out.push(e.doc.lines[i].clone()) }
+            here = std.num.min(cur, end)
+            line = end + 1
+        }
+    }
+    let b = Blocks {}
+    let last_kind = Kind.Blank
+    // The empty lines that wait for the next one.
+    let empty: u64 = 0
+    while line < count {
+        let raw: view str = e.doc.lines[line]
+        // Where only some lines end by `\r\n`, they still do.
+        let cr = if raw.ends_with("\r") { "\r" } else { "" }
+        let s = raw[0..raw.len() - cr.len()].clone()
+        let open = b.inner != .None
+        let held = b.fence != 0 || b.html.is_some()
+        let kind = b.read(s)
+        if kind == .Blank { empty += 1; line += 1; continue }
+        let from = line - empty
+        // They may be part of the code, and blanks right under an empty item part of it.
+        let whole = kind == .Code || (last_kind == .Bare && empty > 0 && !e.doc.lines[from].is_empty())
+        // Dashes that come first would start settings.
+        let many = if whole { empty } else if out.is_empty() && !s.starts_with("---") && !s.starts_with("+++") { 0 } else { std.num.min(empty, 1) }
+        if cur >= from && cur < line { here = out.len() + std.num.min(cur - from, many.saturating_sub(1)) }
+        for i in 0..many { out.push(if whole { e.doc.lines[from + i].clone() } else if e.doc.lines[from].ends_with("\r") { "\r" } else { "" }) }
+        // Code that is still open would take one more line.
+        if empty == 0 && !out.is_empty() && !held && (last_kind == .Title || kind == .Title) && !out[out.len() - 1].trim().is_empty() { out.push("") }
+        empty = 0
+        last_kind = kind
+        if line == cur { here = out.len() }
+        if kind == .Text && !open && !b.rows && !b.lazy && s.byte(blank_len(s)) == '|' {
+            let last = line
+            while last + 1 < count && !cells_of(e.doc.lines[last + 1]).is_empty() { last += 1 }
+            let (rows, table) = e.tidy_rows(line, last)
+            if rows is .Some(rows) {
+                if cur >= line && cur <= last { here = out.len() + (cur - line) }
+                for i in 0..rows.len() { out.push(if e.doc.lines[line + i].ends_with("\r") { "${rows[i]}\r" } else { rows[i].clone() }) }
+                line = last
+            } else { out.push("${trimmed_end(s, kind)}$cr") }
+            if table { b.leave(b.inside.len()) }
+            b.rows = true
+            line += 1
+            continue
+        }
+        out.push(if kind is .Kept | .Code { raw.to_owned() } else { "${trimmed_end(s, kind)}$cr" })
+        line += 1
+    }
+    if empty > 0 {
+        if cur >= count - empty { here = out.len() }
+        out.push("")
+    }
+    // Empty lines and nothing else.
+    if out.len() == 1 && out[0].is_empty() { return ("", 0) }
+    (std.text.join(out, "\n"), std.num.min(here, out.len() - 1))
+}
+
+/// Puts `text` in place of the whole text as one undo step, touching only the lines that differ. The
+/// cursor goes to `line`, by the same letter. False when nothing changes.
+fn Editor.put_formatted(mut e: Editor, text: str, line: u64) -> bool {
+    let new = split_lines(text)
+    let old = e.doc.lines.len()
+    let head: u64 = 0
+    while head < old && head < new.len() && e.doc.lines[head] == new[head] { head += 1 }
+    if head == old && head == new.len() { return false }
+    let tail: u64 = 0
+    while tail < old - head && tail < new.len() - head && e.doc.lines[old - 1 - tail] == new[new.len() - 1 - tail] { tail += 1 }
+    let was = e.cur
+    let top = e.top
+    let col = col_kept(e.doc.lines[was.line], was.col, new[line])
+    // Whole lines, and the break that joins them to the others when one side has none.
+    let from = Pos { line: head, col: 0 }
+    let to = Pos { line: old - tail, col: 0 }
+    let part: str = ""
+    for i in head..new.len() - tail { part.push(new[i]); part.push("\n") }
+    if tail == 0 {
+        to = e.doc.end()
+        if !part.is_empty() { part = part[0..part.len() - 1].clone() }
+        if head > 0 && (head == old || head == new.len()) {
+            // Only at the end: from the end of the last line that stays.
+            from = e.doc.line_end(head - 1)
+            if head < new.len() { part = "\n$part" }
+        }
+    }
+    e.change(from, to, part, false)
+    e.go(Pos { line, col }, false)
+    // The line keeps its place on the screen, unless the start of the text showed: it still does.
+    if top > 0 { e.top = std.num.min(if line >= was.line { top + (line - was.line) } else { top.saturating_sub(was.line - line) }, line) }
+    true
+}
+
+/// Where `col` of the line `old` is in `new`, which has the same letters but other blanks.
+priv fn col_kept(old: str, col: u64, new: str) -> u64 {
+    if old == new { return col }
+    let left: u64 = 0
+    let blanks: u64 = 0
+    for k in 0..col { if old.byte(k) == ' ' || old.byte(k) == '\t' { blanks += 1 } else { left += 1; blanks = 0 } }
+    // Right before a letter, it stays there.
+    if col < old.len() && old.byte(col) != ' ' && old.byte(col) != '\t' && blanks > 0 { blanks = std.u64.MAX }
+    let at: u64 = 0
+    while at < new.len() {
+        let blank = new.byte(at) == ' ' || new.byte(at) == '\t'
+        if left == 0 && (!blank || blanks == 0) { break }
+        if left == 0 { blanks -= 1 } else if !blank { left -= 1 }
+        at += 1
+    }
+    new.floor_char_boundary(at)
+}

@@ -412,7 +412,11 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
             key_item(e.t("Remplacer…", "Replace…"), "^H", 'h', c),
             key_item(e.t("Aller à la ligne…", "Go to line…"), "^G", 'g', c),
         ]
-        if is_markdown(e.ext) { l.push(key_item(e.t("Aller à un titre…", "Go to heading…"), "^P", 'p', c)) }
+        if is_markdown(e.ext) {
+            l.push(key_item(e.t("Aller à un titre…", "Go to heading…"), "^P", 'p', c))
+            // On a Mac, most terminals write a sign for these keys.
+            l.push(key_item(e.t("Mettre en forme", "Format"), if std.os.macos() && !e.in_window { "" } else { e.t("Alt Maj F", "Alt Shift F") }, 'f', terminal.MOD_ALT | terminal.MOD_SHIFT))
+        }
         l
     } else if at + 2 < e.bar_words().len() {
         e.all_items()
