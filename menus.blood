@@ -96,6 +96,7 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
             e.prefs.hint = !e.prefs.hint
             e.write_config()
         },
+        .About => e.panel = .About,
         .Place { to } => {
             e.prefs.infos = to
             e.write_config()
@@ -293,6 +294,7 @@ priv fn Editor.open_bar_on(mut e: Editor, at: u64, pick: u64) {
         l.push(Item { name: if e.prefs.hint { e.t("Masquer l'aide au départ", "Hide the hint at start") } else { e.t("Montrer l'aide au départ", "Show the hint at start") }, hint: "", words: "", act: .Hint })
         l.push(key_item(e.t("Langage…", "File type…"), e.t("^Maj L", "^Shift L"), 'l', s))
         l.push(key_item(e.t("Raccourcis", "Shortcuts"), "F1", terminal.KEY_F1, 0))
+        l.push(Item { name: e.t("À propos d'encre", "About encre"), hint: "", words: "", act: .About })
         l
     }
     e.open_menu(.Bar { at }, move list, pick)
@@ -526,7 +528,7 @@ fn Editor.draw_menu(mut e: Editor, mut g: terminal.Grid) {
 
 /// The page of shortcuts, over the text until a key or a click.
 fn Editor.draw_help(e: Editor, mut g: terminal.Grid) {
-    let lines = [
+    let lines: Vec<(str, str)> = [
         ("F2  F10", e.t("menus (ou souris en haut)", "menus (or mouse at the top)")), ("^N  ^O  ^R", e.t("nouveau, ouvrir, récents", "new, open, recent")), ("^Tab", e.t("fichier précédent", "previous file")), (e.t("^S  ^Maj S", "^S  ^Shift S"), e.t("enregistrer, sous un autre nom", "save, under another name")),
         ("^Z  ^Y", e.t("annuler, rétablir", "undo, redo")), ("^X  ^C  ^V", e.t("couper, copier, coller", "cut, copy, paste")), ("^F  F3  ^H", e.t("chercher, suivant (Maj ↑), remplacer", "find, next (Shift back), replace")), ("^G  ^P", e.t("aller à une ligne, à un titre", "go to a line, to a heading")), (e.t("^Clic  Alt ⏎", "^Click Alt ⏎"), e.t("ouvrir le lien", "open the link")),
         ("^← ^→", e.t("sauter un mot (Maj pour sélectionner)", "jump a word (Shift to select)")), ("^L  ^D  ^A", e.t("prendre la ligne, le mot, tout", "take the line, the word, all")),
@@ -534,6 +536,25 @@ fn Editor.draw_help(e: Editor, mut g: terminal.Grid) {
         ("", ""), (e.t("^Espace", "^Space"), e.t("insérer du Markdown, modifier un tableau", "insert Markdown, edit a table")), ("^B  ^I  ^T", e.t("gras, italique, cocher", "bold, italic, tick")), ("Tab", e.t("sous-élément, cellule suivante", "sub-item, next cell")),
         ("Alt ← →", e.t("taille de l'image", "size of the picture")), ("^E", e.t("montrer ou masquer les marques # *", "show or hide the marks # *")), ("^Q", e.t("quitter", "quit")),
     ]
+    e.draw_panel(mut g, e.t(" RACCOURCIS ", " SHORTCUTS "), lines)
+}
+
+fn Editor.draw_about(e: Editor, mut g: terminal.Grid) {
+    let system = match std.os.target() { .Windows => "Windows", .Linux => "Linux", _ => "macOS" }
+    let lines: Vec<(str, str)> = [
+        ("Version", "$VERSION, ${if e.in_window { e.t("dans sa fenêtre", "in its window") } else { e.t("dans le terminal", "in the terminal") }}, $system"),
+        (e.t("Auteur", "Author"), "Maxence Duboille"),
+        (e.t("Licence", "License"), "MIT"),
+        (e.t("Langage", "Written in"), "Blood"),
+        (e.t("Réglages", "Settings"), e.short(e.config_file)),
+        ("Site", SITE[8..SITE.len()].clone()), ("", ""),
+        (e.t("Entrée", "Enter"), e.t("ouvrir le site", "open the site")),
+    ]
+    e.draw_panel(mut g, e.t(" À PROPOS ", " ABOUT "), lines)
+}
+
+/// A panel in the middle of the text: a name and what goes with it on each line.
+priv fn Editor.draw_panel(e: Editor, mut g: terminal.Grid, title: str, lines: Vec<(str, str)>) {
     terminal.set_cursor(mut g, 0, 0, false)
     let wide = std.num.min(56, e.cols)
     let left = (e.cols - wide) / 2
@@ -547,7 +568,7 @@ fn Editor.draw_help(e: Editor, mut g: terminal.Grid) {
     for r in 0..shown {
         fill(mut g, left, top + r, wide, base)
         if r == 0 {
-            let _ = terminal.put_str_range(mut g, left, top, wide, e.t(" RACCOURCIS ", " SHORTCUTS "), 0, 12, label())
+            let _ = terminal.put_str_range(mut g, left, top, wide, title, 0, title.len(), label())
             let name = "encre $VERSION"
             if wide > name.len() + 14 { let _ = terminal.put_str(mut g, left + wide - name.len() - 1, top, name, e.panel_faint()) }
         } else if r > 1 {

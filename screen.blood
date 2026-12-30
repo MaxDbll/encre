@@ -587,7 +587,7 @@ pub fn Editor.top_row(e: Editor) -> (u64, u64, u64, u64) {
 }
 
 /// Whether something is open that a press beside it closes.
-pub fn Editor.is_open(e: Editor) -> bool { e.help || e.menu.is_some() }
+pub fn Editor.is_open(e: Editor) -> bool { e.panel != .None || e.menu.is_some() }
 
 /// Paints the top row: the title, the infos, and the menus over them.
 pub fn Editor.draw_head(e: Editor, mut g: terminal.Grid) {
@@ -636,6 +636,10 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
     }
     if e.is_blank() && e.menu is .None { e.draw_welcome(mut g) }
     e.draw_menu(mut g)
-    if e.help { e.draw_help(mut g) }
+    match e.panel {
+        .None => {},
+        .Keys => e.draw_help(mut g),
+        .About => e.draw_about(mut g),
+    }
     if e.foot() == 1 { e.draw_bar(mut g) }
 }

@@ -61,7 +61,7 @@ test "the bar shows under the mouse or with F10, and its menus run" {
         assert rows_of(mut e, 80, 24)[1].contains("RACCOURCIS") && rows_of(mut e, 80, 24)[1].ends_with("encre $VERSION")
         assert rows_of(mut e, 80, 24)[23].contains("quitter")
         e.key('x', 0)
-        assert !e.help && body(e) == "un"
+        assert e.panel == .None && body(e) == "un"
     }
 }
 
@@ -659,5 +659,33 @@ test "the window and the terminal each keep where the infos go" {
         t.prefs.infos = .Top
         t.read_config()
         assert t.prefs.infos == .Bottom
+    }
+}
+
+/// Picks the last item of the last menu.
+priv fn open_about(mut e: Editor) needs { std.sys.Fs } {
+    e.key(terminal.KEY_F1 + 1, 0)
+    e.key(terminal.KEY_LEFT, 0)
+    e.key(terminal.KEY_UP, 0)
+    e.key(terminal.KEY_ENTER, 0)
+}
+
+test "About tells the version and opens the site" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        let e = open_at("/h/a.md")
+        e.config_file = "/h/c/config"
+        open_about(mut e)
+        let r = rows_of(mut e, 80, 24)
+        let all = ""
+        for l in r { all.push("$l\n") }
+        assert e.panel == .About && all.contains("À PROPOS ") && all.contains("$VERSION, dans le terminal") && all.contains("~/c/config")
+        e.key('x', 0)
+        assert e.panel == .None && body(e) == "un" && e.open_out is .None
+        open_about(mut e)
+        e.in_window = true
+        assert rows_of(mut e, 80, 24).len() == 24
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.panel == .None && e.open_out == .Some(SITE.clone())
     }
 }

@@ -96,7 +96,7 @@ fn Editor.leave(mut e: Editor, move next: Next) needs { std.sys.Fs } {
 pub fn Editor.request_close(mut e: Editor) needs { std.sys.Fs } {
     if e.prompt is .Leave && e.next is .Some(.Quit) { return }
     e.menu = .None
-    e.help = false
+    e.panel = .None
     e.prompt = .None
     e.leave(.Quit)
 }

@@ -86,7 +86,7 @@ Move the mouse to the top row, or press F2 (F10 works too, where the terminal do
 
 ## Shortcuts
 
-F1 shows the main ones inside encre, with its version. `encre --version` prints it too.
+F1 shows the main ones inside encre, with its version. `encre --version` prints it too. View → About encre tells the version, the author, the license and where the settings are.
 
 ### Files
 

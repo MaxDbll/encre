@@ -6,6 +6,11 @@ pub enum Prompt { None, Find, With, Goto, Leave }
 
 /// The same as in `package.blood`, which a program cannot read once built. A test compares them.
 pub const VERSION: str = "0.3.0"
+pub const SITE: str = "https://github.com/MaxDbll/encre"
+
+/// What is told over the text, until a key or a click.
+@derive(Copy, Eq)
+pub enum Panel { None, Keys, About }
 
 pub struct Editor {
     pub doc: Doc,
@@ -45,7 +50,7 @@ pub struct Editor {
     pub over_top: bool = false,
     /// Columns at the right of the top row that the window's own buttons cover, 0 in a terminal.
     pub buttons: u64 = 0,
-    pub help: bool = false,
+    pub panel: Panel = .None,
     /// The folder last listed, and the home one.
     pub folder: str = "",
     /// The folder of the last pictures listed.
@@ -674,7 +679,11 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     e.hint = false
     // Whoever types is done with the mouse.
     e.over_top = false
-    if e.help { e.help = false; return }
+    if e.panel != .None {
+        if e.panel == .About && code == terminal.KEY_ENTER { e.follow_link(SITE) }
+        e.panel = .None
+        return
+    }
     let ctrl = mods & terminal.MOD_CTRL != 0
     let shift = mods & terminal.MOD_SHIFT != 0
     let alt = mods & terminal.MOD_ALT != 0
@@ -693,7 +702,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         return
     }
     if e.menu.is_some() && e.menu_key(code, mods) { return }
-    if f1 { e.help = true; return }
+    if f1 { e.panel = .Keys; return }
     // Only a save goes on with what was waiting for it.
     if !(ctrl && (code == 's' || code == 'S')) { e.next = .None }
     if f3 {
@@ -828,7 +837,7 @@ priv fn Editor.at_cell(mut e: Editor, col: u64, row: u64) -> Pos {
 
 /// The right button in a table: opens its menu on the cell under the mouse.
 pub fn Editor.right_click(mut e: Editor, col: u64, row: u64) {
-    if e.help || !(e.prompt is .None) { return }
+    if e.panel != .None || !(e.prompt is .None) { return }
     e.menu = .None
     let head = e.head()
     if row < head || row >= head + e.text_rows() { return }
@@ -846,7 +855,7 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
         e.hint = false
         if press && row + 1 == e.rows { return }
     }
-    if press && e.help { e.help = false; return }
+    if press && e.panel != .None { e.panel = .None; return }
     if e.menu.is_some() {
         // A menu keeps the mouse to itself.
         if press { e.menu_press(col, row) }
