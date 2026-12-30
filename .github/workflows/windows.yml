@@ -2,7 +2,7 @@ name: Windows
 
 on:
   push:
-    branches: [windows]
+    branches: [windows, fenetre]
   workflow_dispatch:
 
 permissions:
@@ -60,5 +60,25 @@ jobs:
         with:
           name: encre-windows-x86_64
           path: encre.exe
+      - name: Build the window
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: blood build -o ../encre-desktop.exe
+      - name: Try the window
+        run: |
+          python -m pip install --quiet --disable-pip-version-check pillow==12.0.0
+          python .github/try_window.py .\encre-desktop.exe docs/welcome.png window-pictures
+      - name: Keep encre-desktop.exe
+        if: ${{ !cancelled() && hashFiles('encre-desktop.exe') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: encre-desktop-windows-x86_64
+          path: encre-desktop.exe
+      - name: Keep the pictures of the window
+        if: ${{ !cancelled() && hashFiles('window-pictures/*') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: window-pictures
+          path: window-pictures
       - run: blood test
         if: ${{ !cancelled() }}
