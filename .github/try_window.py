@@ -173,12 +173,13 @@ encre.kill()
 # The palette, and other colours while the window is open.
 SHIFT = 0x10
 encre = again()
-dark = look("before-light").getpixel((300, 300))
+look("before-light")
 press(CTRL, SHIFT, ord("P"))
 for letter in "LIGHT":
     press(ord(letter))
 look("palette")
 press(0x0D)
-wait("changes its colours from the palette", lambda: sum(ImageGrab.grab(bounds()).getpixel((300, 300))[:3]) > 700)
+# Right of the pictures, where there is only the background.
+wait("changes its colours from the palette", lambda: sum(ImageGrab.grab(bounds()).getpixel((700, 300))[:3]) > 700)
 look("light")
 encre.kill()
