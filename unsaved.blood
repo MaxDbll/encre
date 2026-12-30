@@ -1,5 +1,8 @@
 /// Copies of the text that is not saved yet, so that a crash or a power cut does not lose it. They
 /// stay beside the list of recent files, readable by their owner only, and go away with a save.
+///
+/// Pictures pasted in a text without a file stay there too, under the name of its copy and a number.
+/// They live as long as the window holds the lock of that copy, or the copy is there: see `sweep`.
 namespace encre
 
 /// A copy is made after this long without a change, or this long after the first one.
@@ -24,12 +27,15 @@ pub linear struct Keeper {
     last: u64 = 0,
     /// How long the last copy took: a huge text gets fewer of them.
     took: u64 = 0,
+    /// Whether the copy is on the disk, and whether pictures have its name.
+    there: bool = false,
+    pics: bool = false,
 }
 
 pub fn Keeper.new() -> Keeper { Keeper {} }
 
 /// Where the copies are, `None` when there is nowhere to keep them.
-priv fn Editor.copies(e: Editor) -> Option<str> {
+fn Editor.copies(e: Editor) -> Option<str> {
     if e.recents_file.is_empty() { return .None }
     let folder = above(e.recents_file) catch { _ => return .None }
     .Some("$folder/unsaved")
@@ -46,9 +52,12 @@ fn copy_of(path: str) -> str {
 /// A copy: where the cursor was, the file as it was on disk, its path, then the text.
 priv struct Copy { at: Pos, modified: i64, len: u64, ext: str, path: str, text: str }
 
-priv fn Editor.copy_head(e: Editor) -> str {
+/// An encre that knows nothing of pictures must leave a copy that has some: it would lose them.
+const WITH_PICTURES: str = "encre 1 pictures"
+
+priv fn Editor.copy_head(e: Editor, pics: bool) -> str {
     let (modified, len) = if e.disk is .Some(d) { (d.modified.ns, d.len) } else { (0i64, 0u64) }
-    "encre 1\n${e.cur.line} ${e.cur.col} $modified $len ${e.full.len()}\n${e.ext}\n${e.full}\n"
+    "${if pics { WITH_PICTURES } else { "encre 1" }}\n${e.cur.line} ${e.cur.col} $modified $len ${e.full.len()}\n${e.ext}\n${e.full}\n"
 }
 
 priv fn read_copy(file: str) -> Option<Copy> needs { std.sys.Fs } {
@@ -61,7 +70,7 @@ priv fn read_copy(file: str) -> Option<Copy> needs { std.sys.Fs } {
         ends.push(end)
         from = end + 1
     }
-    if all[0..ends[0]] != "encre 1" { return .None }
+    if all[0..ends[0]] != "encre 1" && all[0..ends[0]] != WITH_PICTURES { return .None }
     let line: str = all[ends[0] + 1..ends[1]].clone()
     let numbers = line.split(" ")
     if numbers.len() != 5 { return .None }
@@ -80,13 +89,30 @@ priv fn read_copy(file: str) -> Option<Copy> needs { std.sys.Fs } {
 
 /// Removes the copy and gives its lock back.
 priv fn Keeper.drop(mut k: Keeper) needs { std.sys.Fs } {
-    if !k.file.is_empty() { std.sys.Fs.remove(k.file) catch { _ => {} } }
+    k.wipe()
     k.free()
+}
+
+/// Removes the copy, and keeps its name and its lock for the pictures.
+priv fn Keeper.wipe(mut k: Keeper) needs { std.sys.Fs } {
+    if k.there { std.sys.Fs.remove(k.file) catch { _ => {} } }
+    k.there = false
     k.first = 0
+}
+
+/// Goes to another text: the one before was saved or given up.
+priv fn Keeper.turn(mut k: Keeper, e: Editor) needs { std.sys.Fs } {
+    k.drop()
+    if e.copies() is .Some(folder) { sweep(folder) }
+    k.era = e.era
+    k.kept = 0
+    k.seen = 0
 }
 
 /// Lets go of the copy, which stays.
 fn Keeper.free(mut k: Keeper) needs { std.sys.Fs } {
+    k.there = false
+    k.pics = false
     let file = std.mem.take(mut k.file)
     if std.mem.replace(mut k.lock, Option<std.sys.Fs.Lock>.None) is .Some(lock) {
         std.sys.Fs.Lock.release(move lock)
@@ -114,21 +140,30 @@ priv fn lock_of(file: str) -> str {
     "${above(file) catch { _ => return "" }}/.$name.lock"
 }
 
+/// Finds a name for the copy, and takes it for this window. False when there is no place for it.
+priv fn Keeper.name(mut k: Keeper, e: Editor) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(folder) = e.copies() else { return false }
+    std.sys.Fs.make_dir_all(folder) catch { _ => return false }
+    let now = std.sys.Clock.wall().ns
+    // Two windows may ask at the same moment.
+    for i in 0..COPIES_MOST {
+        let file = "$folder/${copy_of(e.full)}${now + i.to_i64()}"
+        if (std.sys.Fs.exists(file) catch { _ => true }) || !k.hold(file) { continue }
+        return true
+    }
+    false
+}
+
 /// Writes the copy. Without a place for it, encre goes on as before.
 priv fn Keeper.write(mut k: Keeper, e: Editor) needs { std.sys.Fs, std.sys.Clock } {
     let began = std.sys.Clock.now()
     k.kept = e.doc.changes
     k.first = 0
-    if k.file.is_empty() {
-        let .Some(folder) = e.copies() else { return }
-        std.sys.Fs.make_dir_all(folder) catch { _ => return }
-        let file = "$folder/${copy_of(e.full)}${std.sys.Clock.wall().ns}"
-        if !k.hold(file) { return }
-    }
+    if k.file.is_empty() && !k.name(e) { return }
     let out = std.bytes.Bytes.new()
-    out.push_str(e.copy_head())
+    out.push_str(e.copy_head(k.pics))
     out.push_bytes(e.doc.to_bytes().view_of())
-    write_file(k.file, out.view_of(), 0o600) catch { _ => {} }
+    try { write_file(k.file, out.view_of(), 0o600)?; k.there = true } catch { _ => {} }
     k.took = std.sys.Clock.now().saturating_sub(began)
 }
 
@@ -139,22 +174,26 @@ pub fn Keeper.recover(mut k: Keeper, mut e: Editor) -> bool needs { std.sys.Fs }
     let .Some(folder) = e.copies() else { return false }
     let names: Vec<str> = []
     let mine = copy_of(e.full)
+    // A text named since its first copy kept the name of that one.
+    let nameless = copy_of(tidy(""))
     for d in std.sys.Fs.list(folder) catch { _ => return false } {
-        if d.name.starts_with(mine) && names.len() < COPIES_MOST { names.push(d.name.clone()) }
+        if is_copy(d.name) && (d.name.starts_with(mine) || d.name.starts_with(nameless)) && names.len() < COPIES_MOST { names.push(d.name.clone()) }
     }
     // The newest first: the rest of the name is a time.
-    names.sort()
+    names.sort_by_key(|s| time_of(s))
     for i in 0..names.len() {
         let name = names[names.len() - 1 - i].clone()
         let file = "$folder/$name"
         // Another window still has it.
         if !k.hold(file) { continue }
+        k.there = true
         let .Some(copy) = read_copy(file) else { k.free(); continue }
         if copy.path != e.full { k.free(); continue }
         // Saved after all, by something else.
         let lost: [u8] = copy.text
         if e.doc.to_bytes().view_of() == lost { k.drop(); continue }
         e.take_copy(copy)
+        for p in kept_pictures(folder) { if owner_of(p) == .Some(name.clone()) { k.pics = true } }
         k.kept = e.doc.changes
         k.seen = k.kept
         return true
@@ -180,15 +219,12 @@ priv fn Editor.take_copy(mut e: Editor, copy: Copy) {
 /// 0 for never.
 pub fn Editor.pump_copy(mut e: Editor, mut k: Keeper, now: u64) -> (bool, u64) needs { std.sys.Fs, std.sys.Clock } {
     if e.era != k.era {
-        // Another text: the one before was saved or given up.
-        k.drop()
-        k.era = e.era
-        k.kept = 0
-        k.seen = 0
+        k.turn(e)
         if !e.path.is_empty() && k.recover(mut e) { return (true, 0) }
     }
     if !e.is_unsaved() {
-        k.drop()
+        // Ctrl+Z may bring back a link to a picture.
+        if k.pics { k.wipe() } else { k.drop() }
         k.kept = e.doc.changes
         k.seen = k.kept
         return (false, 0)
@@ -207,11 +243,142 @@ pub fn Editor.pump_copy(mut e: Editor, mut k: Keeper, now: u64) -> (bool, u64) n
 
 /// Ends it. A text that was saved or given up leaves nothing; one that lost its terminal stays.
 pub fn Keeper.leave(move k: Keeper, e: Editor) needs { std.sys.Fs, std.sys.Clock } {
+    if e.era != k.era { k.turn(e) }
     if e.done || !e.is_unsaved() { k.drop() }
     else {
         if e.doc.changes != k.kept { k.write(e) }
         k.free()
     }
+    if e.copies() is .Some(folder) { sweep(folder) }
     let Keeper { lock, .. } = move k
     if move lock is .Some(left) { std.sys.Fs.Lock.release(move left) }
+}
+
+// --- Pictures of a text without a file ---
+
+priv fn is_number(s: str) -> bool {
+    let bytes: [u8] = s
+    for b in bytes { if b < '0' || b > '9' { return false } }
+    !s.is_empty()
+}
+
+/// Whether a file of the folder is a copy, by its name.
+priv fn is_copy(name: str) -> bool {
+    let at = name.find("-") catch { _ => return false }
+    is_number(name[0..at]) && is_number(name[at + 1..name.len()])
+}
+
+priv fn time_of(copy: str) -> u64 {
+    let at = copy.find("-") catch { _ => return 0 }
+    std.num.parse_u64(copy[at + 1..copy.len()]) ?? 0
+}
+
+/// The copy that a kept picture belongs to, by its name: `<copy>-image-<k>.png`.
+priv fn owner_of(name: str) -> Option<str> {
+    let at = name.find("-image-") catch { _ => return .None }
+    if !name.ends_with(".png") || !is_copy(name[0..at]) || at + 7 > name.len() - 4 { return .None }
+    if is_number(name[at + 7..name.len() - 4]) { .Some(name[0..at].clone()) } else { .None }
+}
+
+/// The names of the kept pictures. A link is none of them.
+priv fn kept_pictures(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for d in std.sys.Fs.list(folder) catch { _ => return out } { if d.kind == .File && owner_of(d.name).is_some() { out.push(d.name.clone()) } }
+    out
+}
+
+/// Those that a text names, in its order.
+fn kept_in(doc: Doc, folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let all = kept_pictures(folder)
+    if all.is_empty() { return out }
+    for line in doc.lines {
+        if !line.contains("-image-") { continue }
+        for name in all { if line.contains(name) && !out.contains(name) { out.push(name.clone()) } }
+    }
+    out
+}
+
+/// Whether the file at `path`, from the root, is a kept picture.
+fn Editor.is_kept(e: Editor, path: str) -> bool needs { std.sys.Fs } {
+    let .Some(copies) = e.copies() else { return false }
+    let folder = std.sys.Fs.resolve(copies) catch { _ => return false }
+    let name = std.path.file_name(path) catch { _ => return false }
+    owner_of(name).is_some() && joined(slashed(folder), name) == path
+}
+
+/// Inserts a copied picture: beside the file, or with the copy of a text that has none yet.
+pub fn Keeper.paste_png(mut k: Keeper, mut e: Editor, bytes: [u8]) needs { std.sys.Fs, std.sys.Clock } {
+    // Where nothing can be kept, it says to save first.
+    if !e.path.is_empty() || !k.keep_png(mut e, bytes) { e.paste_png(bytes) }
+}
+
+priv fn Keeper.keep_png(mut k: Keeper, mut e: Editor, bytes: [u8]) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    // Keys may have come since the last frame, and gone to another text.
+    if e.era != k.era { k.turn(e) }
+    if k.file.is_empty() && !k.name(e) { return false }
+    let path = new_picture(absolute(k.file), bytes, 0o600) catch { _ => return false }
+    k.pics = true
+    e.clip_wanted = false
+    let at = path.rfind("-image-") catch { _ => return false }
+    e.insert_named(path, path[at + 1..path.len() - 4].clone())
+    // At once: a picture is more than a few letters.
+    k.write(e)
+    e.note = e.t("Image gardée par encre : elle ira à côté du texte quand tu l'enregistreras", "encre keeps the picture: it goes beside the text when you save it")
+    true
+}
+
+/// Where the files that link to a kept picture are listed, one on each line.
+priv fn links_file(picture: str) -> str { "${picture[0..picture.len() - 4]}.links" }
+
+/// Notes, before `doc` is written in the file, the kept pictures it still links to. Whether there are.
+fn Editor.tell_links(e: Editor, doc: Doc) -> bool needs { std.sys.Fs } {
+    let .Some(folder) = e.copies() else { return false }
+    let names = kept_in(doc, folder)
+    let line = "${e.full.replace("%", "%25").replace("\n", "%0A")}\n"
+    for name in names {
+        let list = links_file("$folder/$name")
+        let told = std.sys.Fs.read_text(list) catch { _ => "" }
+        if !"\n$told".contains("\n$line") { write_file(list, "$told$line", 0o600) catch { _ => {} } }
+    }
+    !names.is_empty()
+}
+
+/// Whether the file names the picture. One that cannot be read may: it can be on another disk.
+priv fn names_it(file: str, picture: str) -> bool needs { std.sys.Fs } {
+    let all = std.sys.Fs.read_regular_bounded(file, std.u64.MAX) catch { _ => return true }
+    let text = all.to_str() catch { _ => return true }
+    text.contains(picture)
+}
+
+/// Whether another copy, or a file saved with a link to it, still needs a picture.
+priv fn is_needed(folder: str, names: Vec<str>, picture: str) -> bool needs { std.sys.Fs } {
+    for name in names { if is_copy(name) && names_it("$folder/$name", picture) { return true } }
+    let list = links_file(picture)
+    if !names.contains(list) { return false }
+    let told = std.sys.Fs.read_text("$folder/$list") catch { _ => return true }
+    for line in told.split("\n") { if !line.is_empty() && names_it(path_of_address(line), picture) { return true } }
+    false
+}
+
+/// Removes the kept pictures whose text was left: no window has the lock of its copy, and there is no
+/// copy to bring back. Those that something still links to stay.
+priv fn sweep(folder: str) needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    for d in std.sys.Fs.list(folder) catch { _ => return } { if d.kind == .File { names.push(d.name.clone()) } }
+    for name in names {
+        let .Some(owner) = owner_of(name) else { continue }
+        if names.contains(owner) { continue }
+        let file = "$folder/$owner"
+        let got = std.sys.Fs.try_lock_path(file) catch { _ => continue }
+        if move got is .Some(lock) {
+            let back = std.sys.Fs.exists(file) catch { _ => true }
+            if !back && !is_needed(folder, names, name) {
+                std.sys.Fs.remove("$folder/$name") catch { _ => {} }
+                std.sys.Fs.remove(links_file("$folder/$name")) catch { _ => {} }
+            }
+            std.sys.Fs.Lock.release(move lock)
+            std.sys.Fs.remove(lock_of(file)) catch { _ => {} }
+        }
+    }
 }

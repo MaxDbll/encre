@@ -5,7 +5,7 @@ const SECOND: u64 = 1_000_000_000
 /// The copies there are, without their locks.
 priv fn copies_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
-    for d in std.sys.Fs.list(folder) catch { _ => return out } { if !d.name.starts_with(".") { out.push(d.name.clone()) } }
+    for d in std.sys.Fs.list(folder) catch { _ => return out } { if is_copy(d.name) { out.push(d.name.clone()) } }
     out
 }
 
@@ -164,5 +164,441 @@ test "a file changed since is told, one saved elsewhere is not, and a broken cop
         assert o.recover(mut c) && c.cur == (Pos { line: 1, col: 2 })
         c.done = true
         Keeper.leave(move o, c)
+    }
+}
+
+// --- Pictures of a text without a file ---
+
+priv const COPIES: str = "/h/state/unsaved"
+
+priv fn pictures_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for d in std.sys.Fs.list(folder) catch { _ => return out } { if d.name.ends_with(".png") { out.push(d.name.clone()) } }
+    out
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "?" } }
+
+/// Whether nothing is left in a folder, a lock or a list of links either.
+priv fn is_bare(folder: str) -> bool needs { std.sys.Fs } { (std.sys.Fs.list(folder) catch { _ => [] }).is_empty() }
+
+/// A picture of its own size, which the screen can read.
+priv fn png_of(w: u32) -> Vec<u8> {
+    image.png_encode(image.Image { w, h: 1, pixels: Vec.filled<u8>(w.to_u64() * 4, 9) }) catch { _ => [] }
+}
+
+/// Saves under a path typed from the root.
+priv fn save_as(mut e: Editor, path: str) needs { std.sys.Fs } {
+    if e.menu is .None { e.key('s', terminal.MOD_CTRL | terminal.MOD_SHIFT) }
+    e.key(terminal.KEY_BACKSPACE, terminal.MOD_CTRL)
+    for c in path.chars() { e.key(c, 0) }
+    e.key(terminal.KEY_ENTER, 0)
+}
+
+/// Draws, and says whether the picture `src` shows.
+priv fn shows(mut e: Editor, src: str) -> bool needs { std.sys.Fs } {
+    e.cell_w = 10
+    e.cell_h = 20
+    for _k in 0..3u64 {
+        e.look_for_picture()
+        let g = terminal.new_grid(80, 24)
+        e.draw(mut g)
+        while e.wants_picture() { let _ = e.load_picture() }
+    }
+    for p in e.pics { if p.src == src && p.state == .Ready { return true } }
+    false
+}
+
+test "a picture pasted without a file shows at once and is kept with the copy" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let e = started("")
+        let k = Keeper.new()
+        let _ = k.recover(mut e)
+        e.key('v', terminal.MOD_CTRL)
+        assert e.clip_wanted && e.takes_picture()
+        k.paste_png(mut e, png_of(3))
+        assert !e.clip_wanted && e.note.starts_with("Image gardée par encre")
+        let kept = pictures_in(COPIES)
+        assert kept.len() == 1 && body(e) == "![image-1]($COPIES/${kept[0]})"
+        assert shows(mut e, "$COPIES/${kept[0]}")
+        // Its copy did not wait.
+        let copies = copies_in(COPIES)
+        assert copies.len() == 1 && kept[0] == "${copies[0]}-image-1.png" && read("$COPIES/${copies[0]}").ends_with(body(e))
+        // Its name is that of its copy: it is not to be changed.
+        assert e.picture_to_rename() is .None
+        k.paste_png(mut e, png_of(4))
+        assert e.doc.lines[2] == "![image-2]($COPIES/${copies[0]}-image-2.png)"
+        e.done = true
+        Keeper.leave(move k, e)
+        assert is_bare(COPIES)
+        // Without a place for the copies, or when it cannot be made.
+        for nowhere in ["", "/h/a file/recents"] {
+            put("/h/a file", "x")
+            let f = started("")
+            f.recents_file = nowhere.clone()
+            f.prefs.english = true
+            let l = Keeper.new()
+            l.paste_png(mut f, "y")
+            assert f.note == "Save the text first: the picture goes beside it" && body(f).is_empty() && !f.clip_wanted
+            Keeper.leave(move l, f)
+        }
+    }
+}
+
+test "only their owner reads the kept pictures" {
+    if on_windows() { return }
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-kept-mode")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let e = Editor.open("")?
+        e.recents_file = "${temp.path()}/encre/recents"
+        let k = Keeper.new()
+        k.paste_png(mut e, "y")
+        let folder = "${temp.path()}/encre/unsaved"
+        let kept = pictures_in(folder)
+        let mode = if kept.len() == 1 { try { std.sys.Fs.stat("$folder/${kept[0]}")?.mode.to_u32() & 0o777 } catch { _ => 0u32 } } else { 0u32 }
+        assert mode == 0o600
+        e.done = true
+        Keeper.leave(move k, e)
+        assert is_bare(folder)
+    }
+}
+
+test "the first save puts the pictures beside the file, whatever its extension" {
+    for (file, stem) in [("/h/n/a.md", "a"), ("/h/n/b.txt", "b"), ("/h/n/c d.py", "c d")] {
+        provide { std.sys.MemFs, std.sys.Clock.Test } {
+            put("/h/n/$stem-image-1.png", "mine")
+            let e = started("")
+            let k = Keeper.new()
+            k.paste_png(mut e, png_of(3))
+            k.paste_png(mut e, png_of(4))
+            let first = "$COPIES/${pictures_in(COPIES)[0]}"
+            let second = "$COPIES/${pictures_in(COPIES)[1]}"
+            // The same one twice, with a width, in a block of code; and the other goes away.
+            e.key('a', terminal.MOD_CTRL)
+            e.insert("![image-1|40]($first)\nA [link](<$first> \"t\") é\n```\n![mine](file://$first)\n```\nend", false)
+            e.go(Pos { line: 1, col: e.doc.lines[1].len() - 2 }, false)
+            save_as(mut e, file)
+            let leaf = "${stem.replace(" ", "%20")}-image-2.png"
+            let want = "![$stem-image-2|40]($leaf)\nA [link](<$leaf> \"t\") é\n```\n![mine]($leaf)\n```\nend"
+            assert body(e) == want && read(file) == want && !e.doc.is_dirty() && e.note == "Enregistré"
+            assert e.cur == (Pos { line: 1, col: e.doc.lines[1].len() - 2 })
+            assert (std.sys.Fs.read("/h/n/$stem-image-2.png") catch { _ => [] }) == png_of(3) && read("/h/n/$stem-image-1.png") == "mine"
+            assert pictures_in("/h/n").len() == 2
+            // The kept ones wait for the text to be left, and its copy does not.
+            let _ = e.pump_copy(mut k, 100 * SECOND)
+            assert copies_in(COPIES).is_empty() && pictures_in(COPIES).len() == 2
+            e.key('q', terminal.MOD_CTRL)
+            assert e.done
+            Keeper.leave(move k, e)
+            assert is_bare(COPIES) && pictures_in("/h/n").len() == 2
+        }
+    }
+}
+
+test "undo and redo after the first save keep the pictures and the saved state" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        put("/h/n/z", "")
+        let e = started("")
+        let k = Keeper.new()
+        k.paste_png(mut e, png_of(3))
+        let kept = "$COPIES/${pictures_in(COPIES)[0]}"
+        let before = body(e)
+        assert shows(mut e, kept)
+        save_as(mut e, "/h/n/a.md")
+        let after = "![a-image-1](a-image-1.png)"
+        assert body(e) == after && shows(mut e, "a-image-1.png")
+        let _ = e.pump_copy(mut k, 100 * SECOND)
+        e.key('z', terminal.MOD_CTRL)
+        assert body(e) == before && e.is_unsaved() && shows(mut e, kept)
+        e.key('y', terminal.MOD_CTRL)
+        assert body(e) == after && !e.is_unsaved()
+        // Saved again from there: the picture is beside already.
+        e.key('z', terminal.MOD_CTRL)
+        let _ = e.pump_copy(mut k, 110 * SECOND)
+        let _ = e.pump_copy(mut k, 120 * SECOND)
+        assert copies_in(COPIES).len() == 1
+        e.key('s', terminal.MOD_CTRL)
+        assert body(e) == after && read("/h/n/a.md") == after && !e.is_unsaved() && pictures_in("/h/n").len() == 1
+        // Unless it is no longer the same one there.
+        e.key('z', terminal.MOD_CTRL)
+        put("/h/n/a-image-1.png", "other")
+        e.key('s', terminal.MOD_CTRL)
+        assert read("/h/n/a.md") == "![a-image-2](a-image-2.png)" && read("/h/n/a-image-1.png") == "other"
+        // All the way back to nothing, and forth.
+        while !body(e).is_empty() { e.key('z', terminal.MOD_CTRL) }
+        let _ = e.pump_copy(mut k, 130 * SECOND)
+        e.key('y', terminal.MOD_CTRL)
+        assert body(e) == before && is_there(kept)
+        // Given up: the file is right, and the kept one goes.
+        e.key('q', terminal.MOD_CTRL)
+        e.key('n', 0)
+        Keeper.leave(move k, e)
+        assert is_bare(COPIES)
+    }
+}
+
+test "a refused save moves no picture, and the next one does" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        put("/h/n/a.md", "there")
+        let e = started("")
+        let k = Keeper.new()
+        k.paste_png(mut e, "y")
+        let before = body(e)
+        save_as(mut e, "/h/n/a.md")
+        assert e.note.starts_with("Ce fichier existe déjà") && body(e) == before && pictures_in("/h/n").is_empty() && read("/h/n/a.md") == "there"
+        // A crash here: the text now has the name of the file, and comes back with it.
+        e.key(terminal.KEY_END, terminal.MOD_CTRL)
+        typed(mut e, mut k, " x")
+        crash(move k)
+        let f = started("/h/n/a.md")
+        let l = Keeper.new()
+        assert l.recover(mut f) && body(f) == "$before x"
+        f.key('s', terminal.MOD_CTRL)
+        assert read("/h/n/a.md") == "![a-image-1](a-image-1.png) x" && read("/h/n/a-image-1.png") == "y"
+        let _ = f.pump_copy(mut l, 200 * SECOND)
+        Keeper.leave(move l, f)
+        assert is_bare(COPIES)
+        // The folder went away: nothing is written, and the text can go elsewhere.
+        let g = started("")
+        let m = Keeper.new()
+        m.paste_png(mut g, "z")
+        g.path = "/h/gone/a.md"
+        g.full = "/h/gone/a.md"
+        g.save()
+        assert g.note.starts_with("Échec") && g.is_unsaved() && pictures_in(COPIES).len() == 1
+        save_as(mut g, "/h/n/b.md")
+        assert !g.is_unsaved() && read("/h/n/b-image-1.png") == "z"
+        Keeper.leave(move m, g)
+    }
+}
+
+test "a picture that cannot go beside the file stays, as long as a file links to it" {
+    if on_windows() { return }
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-kept-left")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let home = slashed(std.sys.Fs.resolve(temp.path())?)
+        let copies = "$home/state/unsaved"
+        // The name of the text fits in the folder, that of its picture does not.
+        let long = ""
+        for _k in 0..245u64 { long.push("n") }
+        let file = "$home/$long.md"
+        let e = Editor.open("")?
+        e.recents_file = "$home/state/recents"
+        e.home = home.clone()
+        let k = Keeper.new()
+        k.paste_png(mut e, "y")
+        let before = body(e)
+        let kept = "$copies/${pictures_in(copies)[0]}"
+        // While leaving: the note is read before.
+        e.key('q', terminal.MOD_CTRL)
+        e.key('o', 0)
+        save_as(mut e, file)
+        assert !e.is_unsaved() && !e.done && e.note.starts_with("Enregistré, mais une image")
+        assert read(file) == before && body(e) == before
+        e.prefs.english = true
+        e.key('s', terminal.MOD_CTRL)
+        assert e.note.starts_with("Saved, but a picture")
+        e.key('q', terminal.MOD_CTRL)
+        assert e.done
+        Keeper.leave(move k, e)
+        assert read(kept) == "y"
+        // Opened again, then saved under a name with room: the first file still needs it.
+        let f = Editor.open(file) catch { _ => started("") }
+        f.recents_file = "$home/state/recents"
+        f.home = home.clone()
+        let l = Keeper.new()
+        assert !l.recover(mut f)
+        f.path = "$home/b.md"
+        f.full = "$home/b.md"
+        f.disk = .None
+        f.save()
+        assert read("$home/b.md") == "![b-image-1](b-image-1.png)" && read("$home/b-image-1.png") == "y"
+        f.done = true
+        Keeper.leave(move l, f)
+        assert read(kept) == "y"
+        // On a disk that is not there, it may.
+        std.sys.Fs.rename(file, "$home/away")?
+        Keeper.leave(Keeper.new(), f)
+        assert is_there(kept)
+        std.sys.write_text(file, "nothing")?
+        Keeper.leave(Keeper.new(), f)
+        assert is_bare(copies)
+    }
+}
+
+test "the pictures of a text come back with it after a crash, and go when it is given up" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        put("/h/n/b.md", "b")
+        let e = started("")
+        let k = Keeper.new()
+        k.paste_png(mut e, png_of(3))
+        k.paste_png(mut e, png_of(4))
+        // One without a link any more is still of this text.
+        e.key('z', terminal.MOD_CTRL)
+        e.key(terminal.KEY_END, terminal.MOD_CTRL)
+        typed(mut e, mut k, "!")
+        let text = body(e)
+        // The terminal went away.
+        Keeper.leave(move k, e)
+        assert pictures_in(COPIES).len() == 2
+        // Another file opened and left does nothing to them.
+        let o = started("/h/n/b.md")
+        let n = Keeper.new()
+        assert !n.recover(mut o)
+        Keeper.leave(move n, o)
+        assert pictures_in(COPIES).len() == 2
+        let f = started("")
+        let l = Keeper.new()
+        assert l.recover(mut f) && body(f) == text
+        f.go(Pos { line: 0, col: 0 }, false)
+        // A real crash this time.
+        crash(move l)
+        let g = started("")
+        let m = Keeper.new()
+        assert m.recover(mut g) && body(g) == text
+        // Taken away, then back.
+        g.key('z', terminal.MOD_CTRL)
+        let _ = g.pump_copy(mut m, 300 * SECOND)
+        assert body(g).is_empty() && pictures_in(COPIES).len() == 2
+        g.key('y', terminal.MOD_CTRL)
+        g.leave(.Open { path: "/h/n/b.md", heading: "" })
+        g.key('n', 0)
+        assert body(g) == "b"
+        let _ = g.pump_copy(mut m, 301 * SECOND)
+        assert is_bare(COPIES)
+        Keeper.leave(move m, g)
+    }
+}
+
+test "opening another file after the save, or a crash after it, leaves no kept picture" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        put("/h/n/b.md", "b")
+        let e = started("")
+        let k = Keeper.new()
+        k.paste_png(mut e, "y")
+        save_as(mut e, "/h/n/a.md")
+        e.leave(.Open { path: "/h/n/b.md", heading: "" })
+        let _ = e.pump_copy(mut k, 100 * SECOND)
+        assert body(e) == "b" && is_bare(COPIES) && read("/h/n/a-image-1.png") == "y"
+        // A new text, and a picture before the next frame: it is not of the text before.
+        e.leave(.New)
+        k.paste_png(mut e, "1")
+        e.leave(.New)
+        e.key('n', 0)
+        k.paste_png(mut e, "2")
+        let _ = e.pump_copy(mut k, 101 * SECOND)
+        let kept = pictures_in(COPIES)
+        assert kept.len() == 1 && read("$COPIES/${kept[0]}") == "2" && body(e).contains(kept[0])
+        save_as(mut e, "/h/n/c.md")
+        let _ = e.pump_copy(mut k, 102 * SECOND)
+        crash(move k)
+        assert pictures_in(COPIES).len() == 1
+        // Nothing to bring back, and the next one that closes cleans.
+        let f = started("")
+        let l = Keeper.new()
+        assert !l.recover(mut f)
+        Keeper.leave(move l, f)
+        assert is_bare(COPIES) && read("/h/n/c-image-1.png") == "2"
+    }
+}
+
+test "two windows without a file leave the pictures of each other alone" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        put("/h/n/z", "")
+        let e = started("")
+        let k = Keeper.new()
+        let _ = k.recover(mut e)
+        let f = started("")
+        let l = Keeper.new()
+        let _ = l.recover(mut f)
+        // At the same moment.
+        k.paste_png(mut e, "e")
+        l.paste_png(mut f, "f")
+        let kept = pictures_in(COPIES)
+        assert kept.len() == 2 && body(e) != body(f)
+        // Saved, so without a copy, but still open.
+        save_as(mut e, "/h/n/e.md")
+        let _ = e.pump_copy(mut k, 100 * SECOND)
+        // A link to it, pasted in the other window.
+        e.key('z', terminal.MOD_CTRL)
+        let link = body(e)
+        e.key('y', terminal.MOD_CTRL)
+        let g = started("")
+        let m = Keeper.new()
+        assert !m.recover(mut g)
+        Keeper.leave(move m, g)
+        assert pictures_in(COPIES).len() == 2
+        f.key(terminal.KEY_END, terminal.MOD_CTRL)
+        f.insert("\n$link", false)
+        typed(mut f, mut l, " ")
+        e.done = true
+        Keeper.leave(move k, e)
+        assert pictures_in(COPIES).len() == 2
+        save_as(mut f, "/h/n/f.md")
+        assert read("/h/n/f.md") == "![f-image-1](f-image-1.png)\n![f-image-2](f-image-2.png) "
+        assert read("/h/n/f-image-1.png") == "f" && read("/h/n/f-image-2.png") == "e"
+        let _ = f.pump_copy(mut l, 200 * SECOND)
+        f.done = true
+        Keeper.leave(move l, f)
+        assert is_bare(COPIES)
+    }
+}
+
+test "what encre did not make in that folder is left alone" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        put("/h/n/z", "")
+        let mine = "${copy_of(tidy(""))}7"
+        put("/h/away.png", "away")
+        put("$COPIES/photo.png", "photo")
+        put("$COPIES/$mine-image-x.png", "x")
+        put("$COPIES/a-$mine-image-1.png", "a")
+        std.sys.Fs.symlink("/h/away.png", "$COPIES/$mine-image-1.png")?
+        std.sys.Fs.make_dir_all("$COPIES/$mine-image-2.png")?
+        // One that a crash left before its copy was written.
+        put("$COPIES/$mine-image-3.png", "lost")
+        let e = started("")
+        let k = Keeper.new()
+        let text = "![a]($COPIES/photo.png)\n![b]($COPIES/$mine-image-x.png)\n![c]($COPIES/$mine-image-1.png)"
+        e.insert(text, false)
+        save_as(mut e, "/h/n/a.md")
+        assert e.note == "Enregistré" && read("/h/n/a.md") == text && pictures_in("/h/n").is_empty()
+        e.done = true
+        Keeper.leave(move k, e)
+        assert read("$COPIES/photo.png") == "photo" && read("$COPIES/$mine-image-x.png") == "x" && read("$COPIES/a-$mine-image-1.png") == "a"
+        assert read("/h/away.png") == "away" && std.sys.Fs.exists("$COPIES/$mine-image-1.png")? && std.sys.Fs.exists("$COPIES/$mine-image-2.png")?
+        assert !std.sys.Fs.exists("$COPIES/$mine-image-3.png")?
+    }
+}
+
+test "a kept picture named otherwise than by a link stays, also when a rename saves the text" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        put("/h/n/p.png", "p")
+        let e = started("")
+        let k = Keeper.new()
+        k.paste_png(mut e, "y")
+        let kept = "$COPIES/${pictures_in(COPIES)[0]}"
+        e.key('a', terminal.MOD_CTRL)
+        e.insert("<img src=\"$kept\">\n`![a]($kept)`", false)
+        save_as(mut e, "/h/n/a.md")
+        assert e.note.starts_with("Enregistré, mais") && pictures_in("/h/n").len() == 1
+        e.key('a', terminal.MOD_CTRL)
+        e.insert("![p](p.png)\n![image-1]($kept)", false)
+        e.go(Pos { line: 0, col: 0 }, false)
+        let _ = e.pump_copy(mut k, 100 * SECOND)
+        // The rename writes the text as it is.
+        e.rename_picture("/h/n/p.png", "q")
+        assert read("/h/n/a.md") == "![q](q.png)\n![image-1]($kept)"
+        e.done = true
+        Keeper.leave(move k, e)
+        assert read(kept) == "y"
+        let f = started("/h/n/a.md")
+        let l = Keeper.new()
+        f.key('s', terminal.MOD_CTRL)
+        assert read("/h/n/a.md") == "![q](q.png)\n![a-image-1](a-image-1.png)"
+        f.done = true
+        Keeper.leave(move l, f)
+        assert is_bare(COPIES)
     }
 }

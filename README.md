@@ -214,7 +214,7 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | Tab, Shift+Tab in a table | next and previous cell; columns line up again, and a row is added after the last |
 | Ctrl+Space, then `image` | pick a picture from your folders; type `~/` or `/` to jump |
 | Ctrl+Space then Enter on a local picture | rename the file, update its links, and save the text if it already has a file |
-| Ctrl+V (Cmd+V on macOS) with a copied picture, or drop a picture file | insert the picture. A clipboard paste takes text first, or saves the picture as a PNG beside the Markdown file |
+| Ctrl+V (Cmd+V on macOS) with a copied picture, or drop a picture file | insert the picture. A clipboard paste takes text first, or saves the picture as a PNG beside the Markdown file. Without a file yet, encre keeps the picture [until you save](#unsaved-text) |
 | Ctrl+Space then Enter in a table, or a right click | add, delete, move or align its rows and columns, or format it |
 | Alt+←/→ (Option on a Mac) on a picture | make it smaller or larger; the width is kept in the text, as `![name\|400](photo.png)` |
 | A click under a web picture | load it |
@@ -269,6 +269,8 @@ The colours of `encre-window` are in `window/kitty.conf`, after blood-lang.org. 
 encre copies the text you have not saved two seconds after your last key, and every ten seconds while you keep typing (less often for a text of tens of megabytes). After a crash or a power cut, open the same file again: the text is back, and Ctrl+Z returns to the file as it was. A text without a name comes back when you open encre without a file.
 
 The copies are in `~/.local/state/encre/unsaved` (on Windows, `%LOCALAPPDATA%\encre\unsaved`), readable by you alone on Linux and macOS. A copy goes away when you save, or when you choose not to.
+
+A picture pasted in a text without a file waits in the same folder, readable by you alone too, and comes back with the text. The first save writes it beside the file, as `notes-image-1.png` for `notes.md`, and corrects its link. The kept picture goes away when you leave the text, so Ctrl+Z still shows it until then. If it cannot be written beside the file, encre says so, saves the text, and keeps the picture as long as the file links to it.
 
 ## Development
 

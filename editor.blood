@@ -41,6 +41,8 @@ pub struct Editor {
     /// Whether `under` last fell on a picture rather than on text.
     priv on_pic: bool = false,
     priv marks: Vec<u32> = [],
+    /// The kept pictures already written beside the file.
+    beside: Vec<Beside> = [],
     /// A cell's size in pixels, 0 when the terminal shows no pictures.
     pub cell_w: u64 = 0,
     pub cell_h: u64 = 0,

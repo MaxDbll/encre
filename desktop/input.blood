@@ -127,14 +127,14 @@ priv fn input(mut editor: encre.Editor, mut mouse: Mouse, metrics: ui.terminal.C
     true
 }
 
-priv fn respond(mut editor: encre.Editor, window: ui.Window) needs { std.sys.Fs, std.sys.Env, std.sys.Process, ui.WindowHost, encre.Win, Mac } {
+priv fn respond(mut editor: encre.Editor, mut keeper: encre.Keeper, window: ui.Window) needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, ui.WindowHost, encre.Win, Mac } {
     if std.mem.take(mut editor.clip_out) is .Some(text) { let _ = window.clipboard_write(text) }
     if editor.clip_wanted {
         let text = window.clipboard_read()
         let picture: Option<Vec<u8>> = if !editor.takes_picture() { .None }
             else if std.os.macos() { mac_picture(text) }
             else { encre.copied_picture() }
-        if move picture is .Some(png) { editor.paste_png(png) }
+        if move picture is .Some(png) { keeper.paste_png(mut editor, png) }
         else { editor.paste_clip(text) }
     }
     if std.mem.take(mut editor.open_out) is .Some(target) && !encre.open_in_desktop(target) {

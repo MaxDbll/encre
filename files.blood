@@ -71,6 +71,7 @@ fn Editor.write_picture_links(e: Editor, doc: Doc) -> bool needs { std.sys.Fs } 
         if !e.knows_disk(now) { return false }
         if now.mode != 0 { mode = now.mode.to_u32() & 0o777 }
     } else if e.disk.is_some() { return false }
+    let _ = e.tell_links(doc)
     let out = doc.to_bytes()
     let f = stage_file(target, out.view_of(), mode)?
     // If this fails, the old text must still be on disk so the picture name can be put back.
@@ -78,7 +79,8 @@ fn Editor.write_picture_links(e: Editor, doc: Doc) -> bool needs { std.sys.Fs } 
     true
 }
 
-priv fn Editor.write(mut e: Editor) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Writes the text. Whether a picture it links to could not go beside it.
+priv fn Editor.write(mut e: Editor) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     // Follow links, so that saving never replaces a link by a file.
     let there = std.sys.Fs.exists(e.path)?
     let target = if there { std.sys.Fs.resolve(e.path)? } else { e.path.clone() }
@@ -91,14 +93,30 @@ priv fn Editor.write(mut e: Editor) needs { std.sys.Fs } fails { std.sys.IoError
             // Asked once: the next save goes through.
             e.disk = .Some(now)
             e.note = if d_known { e.t("Le fichier a changé sur le disque. Ctrl+S encore pour l'écraser", "The file changed on disk. Ctrl+S again to overwrite it") } else { e.t("Ce fichier existe déjà. Ctrl+S encore pour le remplacer", "This file already exists. Ctrl+S again to replace it") }
-            return
+            return false
         }
     }
-    let out = e.doc.to_bytes()
-    write_file(target, out.view_of(), mode)?
+    let left = false
+    let done = false
+    if e.bring_pictures() is .Some(b) {
+        done = try { left = e.put_text(b.doc, target, mode)?; true } catch { _ => false }
+        if done { e.take_brought(b) }
+        // They may have taken the room of the text, which comes first.
+        else { for path in b.made { std.sys.Fs.remove(path) catch { _ => {} } } }
+    }
+    if !done { left = e.put_text(e.doc, target, mode)? }
     e.disk = .Some(std.sys.Fs.stat(target)?)
     e.doc.mark_saved()
-    e.note = e.t("Enregistré", "Saved")
+    e.note = if left { e.t("Enregistré, mais une image n'a pas pu aller à côté : encre la garde", "Saved, but a picture could not go beside the text: encre keeps it") } else { e.t("Enregistré", "Saved") }
+    left
+}
+
+/// Writes `doc` in place of the file. Whether it still links to a kept picture.
+priv fn Editor.put_text(e: Editor, doc: Doc, target: str, mode: u32) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let left = e.tell_links(doc)
+    let out = doc.to_bytes()
+    write_file(target, out.view_of(), mode)?
+    left
 }
 
 pub fn Editor.save(mut e: Editor) needs { std.sys.Fs } {
@@ -106,7 +124,10 @@ pub fn Editor.save(mut e: Editor) needs { std.sys.Fs } {
         e.ask_save("")
         return
     }
-    try { e.write()? } catch { x => e.note = e.t("Échec de l'enregistrement : $x", "Could not save: $x") }
+    let left = false
+    try { left = e.write()? } catch { x => e.note = e.t("Échec de l'enregistrement : $x", "Could not save: $x") }
+    // The note about it must be read: what was waiting has to be asked again.
+    if left { e.next = .None }
     if !e.doc.is_dirty() { e.go_next() }
 }
 

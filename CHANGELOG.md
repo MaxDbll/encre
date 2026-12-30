@@ -2,6 +2,11 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
+## Next
+
+- **Paste a picture before you save**: Ctrl+V shows it at once in a text without a file. The first save puts it beside the file, and it comes back with the text after a crash.
+- **A save that was refused** because the file exists no longer hides the unsaved text after a crash: open that file to get it back.
+
 ## 0.6.1 (2026-12-30)
 
 - **Ctrl+V inserts a copied picture** in the window on macOS (Cmd+V too) and Windows, as on Linux.

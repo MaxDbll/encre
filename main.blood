@@ -156,7 +156,7 @@ priv fn edit(mut e: Editor) -> bool needs { Win, std.sys.Fs, std.sys.Clock, std.
                 e.note = e.t("Rien pour ouvrir $what", "Nothing to open $what with")
             }
             if e.clip_wanted {
-                if e.takes_picture() && clip_png(wayland) is .Some(png) { e.paste_png(png) } else { e.paste_clip(clip_get(wayland)) }
+                if e.takes_picture() && clip_png(wayland) is .Some(png) { keeper.paste_png(mut e, png) } else { e.paste_clip(clip_get(wayland)) }
             }
         }
     }

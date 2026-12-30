@@ -333,7 +333,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                 if face.focused { daylight.next = 0 }
                 face.pane.handle_input(.Focus(face.focused), now, mut actions)
             } else if input(mut editor, mut mouse, face.pane.metrics, window, event, now) {
-                respond(mut editor, window)
+                respond(mut editor, mut keeper, window)
                 redraw = true
             }
             if editor.done { break }
