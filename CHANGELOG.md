@@ -12,7 +12,7 @@ In the window:
 - **A scroll bar** that shows while the text moves.
 - **A cursor you can see** on the red of a title.
 - **Colours as your system goes**, light or dark (View → Colours).
-- **Selected text** on a colour of the theme, instead of grey.
+- **A main colour for each theme**: titles, links, cursor, menus and selected text are mauve in Catppuccin, blue in Tokyo Night and Nord, red in Encre.
 - **Ctrl+V inserts a copied picture**, as in the terminal (Linux with Wayland, needs `wl-clipboard`).
 
 Everywhere:

@@ -108,7 +108,8 @@ priv fn tone_style(t: syntax.Tone) -> terminal.Style {
         .Number | .Constant => ink(terminal.ANSI_YELLOW),
         .Type => ink(terminal.ANSI_CYAN),
         .Function | .Info => ink(terminal.ANSI_BLUE),
-        .Property | .Deletion => ink(terminal.ANSI_RED),
+        // Not the plain red: the window's themes have their main colour there.
+        .Property | .Deletion => ink(terminal.ANSI_BRIGHT_RED),
         _ => terminal.default_style(),
     }
 }

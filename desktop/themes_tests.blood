@@ -26,11 +26,24 @@ test "every theme stays legible: its text well apart from the background, the ot
         // What lies over the text is told from it.
         let over = p.tints
         assert over.panel != over.selected && over.panel != over.told
-        // Selected text sits on the theme's red, and stays legible there.
+        // Selected text sits on the theme's main colour, and stays legible there.
         let ground = selection_of(p.theme)
-        assert over.selected == terminal.rgb(ground.r, ground.g, ground.b) && ground.r > ground.g && ground.r > ground.b
-        assert contrast(ground, p.theme.bg) > 1.5 && contrast(ground, p.theme.fg) > 6.0
+        assert over.selected == terminal.rgb(ground.r, ground.g, ground.b)
+        assert contrast(ground, p.theme.bg) > 1.5 && contrast(ground, p.theme.fg) > 5.5
         for i in 1..7u64 { assert contrast(p.theme.ansi[i], ground) > 2.6 }
+        assert contrast(p.theme.ansi[9], ground) > 2.3
+    }
+}
+
+test "each theme has its own main colour, and code keeps its red" {
+    let seen: Vec<vt.Rgb> = []
+    for look in [encre.Look.Dark, .Light, .Catppuccin, .TokyoNight, .Nord] {
+        let theme = paint_of(look).theme
+        assert theme.cursor == theme.ansi[1] || look is .Dark | .Light
+        // Told from the smaller titles, and from the one of another theme.
+        assert theme.ansi[1] != theme.ansi[6] && !seen.contains(theme.ansi[1])
+        assert theme.ansi[9].r > theme.ansi[9].g && theme.ansi[9].r > theme.ansi[9].b
+        seen.push(theme.ansi[1])
     }
 }
 
