@@ -65,7 +65,7 @@ fn between_in(windows: bool, folder: str, p: str) -> str {
 }
 
 /// A path from outside encre, with `/`.
-fn slashed(p: str) -> str { slashed_in(on_windows(), p) }
+pub fn slashed(p: str) -> str { slashed_in(on_windows(), p) }
 
 /// `p` without its `.`, its `..` and its last `/`.
 fn tidy(p: str) -> str { tidy_in(on_windows(), p) }

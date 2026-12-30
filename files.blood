@@ -92,6 +92,15 @@ fn Editor.leave(mut e: Editor, move next: Next) needs { std.sys.Fs } {
     if e.is_unsaved() { e.ask(.Leave) } else { e.go_next() }
 }
 
+/// A window can ask to close even while the editor is taking input for a menu or a search.
+pub fn Editor.request_close(mut e: Editor) needs { std.sys.Fs } {
+    if e.prompt is .Leave && e.next is .Some(.Quit) { return }
+    e.menu = .None
+    e.help = false
+    e.prompt = .None
+    e.leave(.Quit)
+}
+
 /// Does what was waiting.
 fn Editor.go_next(mut e: Editor) needs { std.sys.Fs } {
     let .Some(next) = std.mem.take(mut e.next) else { return }

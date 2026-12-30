@@ -2,7 +2,7 @@
 /// are only handles here, which Windows reads and writes: encre never follows them.
 namespace encre
 
-extern service Win {
+pub extern service Win {
     @target(os: "windows")
     priv fn open_clipboard(window: u64) -> i32 = "OpenClipboard"
     @target(os: "windows")

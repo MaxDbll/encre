@@ -53,7 +53,7 @@ priv fn clip_png(wayland: bool) -> Option<Vec<u8>> needs { std.sys.Process } {
 }
 
 /// Has the system open an address or a file. It goes on by itself after encre is closed.
-priv fn open_with_system(what: str) -> bool needs { std.sys.Process } {
+fn open_with_system(what: str) -> bool needs { std.sys.Process } {
     if on_windows() {
         // It opens an address or a file with the program chosen for it, and no shell reads the words.
         let cmd = std.sys.command("rundll32.exe")
@@ -75,43 +75,6 @@ priv fn open_with_system(what: str) -> bool needs { std.sys.Process } {
         let c = std.sys.spawn_stdin(cmd)?
         std.sys.PipeChild.close_exit(move c)? == .Code(0)
     } catch { std.sys.IoError { .. } => false }
-}
-
-/// A picture on its way from the web.
-struct Fetch { era: u64, pic: u64, child: std.sys.IoChild, got: std.bytes.Bytes }
-
-/// Starts `curl` on `src`, so that keys go on being read meanwhile.
-priv fn fetch(era: u64, pic: u64, src: str) -> Option<Fetch> needs { std.sys.Process } {
-    let cmd = std.sys.command("curl")
-    cmd.args = [
-        "--silent", "--fail", "--location", "--globoff", "--max-redirs", "5", "--max-time", "30",
-        "--max-filesize", "$MOST_BYTES", "--proto", "=http,https", "--proto-redir", "=http,https",
-        "--url", src.replace(" ", "%20"),
-    ]
-    let how = std.sys.SpawnOptions.piped()
-    how.stdin = .Null
-    how.stderr = .Null
-    cmd.stderr = .Null
-    let child = std.sys.spawn_io(cmd, how) catch { _ => return .None }
-    .Some(Fetch { era, pic, child, got: std.bytes.Bytes.new() })
-}
-
-priv fn stop(move f: Option<Fetch>) needs { std.sys.Process } {
-    if move f is .Some(f) {
-        let Fetch { child, .. } = move f
-        std.sys.IoChild.abort(move child)
-    }
-}
-
-/// Takes what has come. True when nothing more will.
-priv fn Fetch.pump(mut f: Fetch) -> bool {
-    // Bounded, so that a fast network does not hold the keys.
-    for _k in 0..64u64 {
-        if f.got.len() > MOST_BYTES { return true }
-        let n = f.child.read_stdout_within(mut f.got, 0) catch { std.sys.IoError { kind, .. } => return kind != .TimedOut }
-        if n == 0 { return true }
-    }
-    false
 }
 
 /// Whether the terminal places pictures by characters, as `pictures.blood` needs.
@@ -157,34 +120,12 @@ priv fn edit(mut e: Editor) -> bool needs { Win, std.sys.Fs, std.sys.Env, std.sy
             if e.load_picture() is .Some(data) && !h.write(data.view_of()) { break }
             due = h.now() + 1
         }
-        let now: Option<Fetch> = match std.mem.take(mut coming) {
-            // One asked for by a text since closed is given up.
-            .Some(f) => if f.era == e.era { .Some(move f) } else { stop(.Some(move f)); .None },
-            .None => if e.next_online() is .Some(i) {
-                let started = fetch(e.era, i, e.pics[i].src)
-                if started is .None { e.not_received(i); due = h.now() + 1 }
-                started
-            } else { .None },
-        }
-        if move now is .Some(f) {
-            if f.pump() {
-                let i = f.pic
-                let Fetch { child, got: bytes, .. } = move f
-                let whole = bytes.len() <= MOST_BYTES
-                let end = if whole { std.sys.IoChild.close_exit(move child) catch { _ => .Unknown } } else {
-                    std.sys.IoChild.abort(move child)
-                    std.sys.Exit.Unknown
-                }
-                if end == .Code(0) {
-                    if e.take_picture(i, bytes.view_of()) is .Some(data) && !h.write(data.view_of()) { break }
-                } else { e.not_received(i) }
-                due = h.now() + 1
-            } else {
-                // Nothing was there: it was taken above.
-                stop(std.mem.replace(mut coming, Option<Fetch>.Some(move f)))
-                let soon = h.now() + 20_000_000
-                if due == 0 || due > soon { due = soon }
-            }
+        let (data, changed) = pump_pictures(mut e, mut coming)
+        if data is .Some(bytes) && !h.write(bytes.view_of()) { break }
+        if changed { due = h.now() + 1 }
+        else if coming.is_some() {
+            let soon = h.now() + 20_000_000
+            if due == 0 || due > soon { due = soon }
         }
         let got = h.read(due, mut input.view_of_mut())
         if got < 0 { break }
@@ -211,36 +152,11 @@ priv fn edit(mut e: Editor) -> bool needs { Win, std.sys.Fs, std.sys.Env, std.sy
             }
         }
     }
-    stop(move coming)
+    stop_fetch(move coming)
     let _ = h.write(e.drop_pictures())
     let _ = terminal.Host.close(move h)
     e.keep_place()
     true
-}
-
-/// Finds the user's folders, language and choices.
-priv fn set_up(mut e: Editor) needs { Win, std.sys.Env, std.sys.Fs } {
-    if on_windows() {
-        e.home = slashed(std.sys.home_dir() ?? "")
-        if std.sys.state_dir() is .Some(folder) { e.recents_file = "${slashed(folder)}/encre/recents" }
-        if std.sys.config_dir() is .Some(folder) { e.config_file = "${slashed(folder)}/encre/config" }
-        e.prefs.english = !win_in_french()
-        e.read_config()
-        return
-    }
-    e.home = std.sys.Env.var("HOME") ?? ""
-    let state = std.sys.Env.var("XDG_STATE_HOME") ?? ""
-    if state.is_empty() && !e.home.is_empty() { state = "${e.home}/.local/state" }
-    if !state.is_empty() { e.recents_file = "$state/encre/recents" }
-    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
-    if config.is_empty() && !e.home.is_empty() { config = "${e.home}/.config" }
-    if !config.is_empty() { e.config_file = "$config/encre/config" }
-    // French for a French system, unless the menus chose.
-    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-        let v = std.sys.Env.var(name) ?? ""
-        if !v.is_empty() { e.prefs.english = !v.starts_with("fr"); break }
-    }
-    e.read_config()
 }
 
 pub fn main() -> u8 {

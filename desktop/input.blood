@@ -1,0 +1,132 @@
+namespace encre_desktop
+
+struct Mouse {
+    held: bool = false,
+    x: f32 = 0.0,
+    y: f32 = 0.0,
+    wheel: i64 = 0,
+    tracker: ui.terminal.InputTracker = ui.terminal.InputTracker.new(),
+}
+
+priv fn modifiers(mods: vt.KeyMods) -> u8 {
+    (if mods.shift { terminal.MOD_SHIFT } else { 0u8 }) |
+    (if mods.alt { terminal.MOD_ALT } else { 0u8 }) |
+    (if mods.ctrl { terminal.MOD_CTRL } else { 0u8 })
+}
+
+priv fn key_code(key: vt.Key) -> Option<u32> {
+    match key {
+        .Char(code) => .Some(code),
+        .Enter => .Some(terminal.KEY_ENTER),
+        .Tab => .Some(terminal.KEY_TAB),
+        .Backspace => .Some(terminal.KEY_BACKSPACE),
+        .Escape => .Some(terminal.KEY_ESCAPE),
+        .Insert => .Some(terminal.KEY_INSERT),
+        .Delete => .Some(terminal.KEY_DELETE),
+        .Left => .Some(terminal.KEY_LEFT),
+        .Right => .Some(terminal.KEY_RIGHT),
+        .Up => .Some(terminal.KEY_UP),
+        .Down => .Some(terminal.KEY_DOWN),
+        .Home => .Some(terminal.KEY_HOME),
+        .End => .Some(terminal.KEY_END),
+        .PageUp => .Some(terminal.KEY_PAGE_UP),
+        .PageDown => .Some(terminal.KEY_PAGE_DOWN),
+        .F(number) => .Some(terminal.KEY_F1 + number.to_u32() - 1),
+        .Keypad(_) => .None,
+    }
+}
+
+fn editor_key(event: ui.engine.HostEvent) -> Option<(u32, u8)> {
+    let mods = ui.terminal.mods_from_host(event.mods)
+    if event.kind == ui.engine.EV_TEXT {
+        // The native host has already applied the keyboard layout and the text modifiers.
+        let code = event.b
+        if code < 32 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF) || mods.ctrl || mods.super_key {
+            return .None
+        }
+        return .Some((code.to_u32(), 0u8))
+    }
+    if event.kind != ui.engine.EV_KEY { return .None }
+    let .Some(key) = ui.terminal.key_from_host(event.a, mods) else { return .None }
+    if key is .Char(_) && event.a != ui.engine.HOST_KEY_SPACE && !mods.ctrl && !mods.alt && !mods.super_key {
+        // The matching text event supplies the character.
+        return .None
+    }
+    if mods.super_key && !std.os.macos() { return .None }
+    let .Some(code) = key_code(key) else { return .None }
+    .Some((code, modifiers(mods) | if mods.super_key { terminal.MOD_CTRL } else { 0u8 }))
+}
+
+fn mouse_event(mut mouse: Mouse, event: ui.engine.HostEvent, metrics: ui.terminal.CellMetrics, size: vt.GridSize) -> Option<(u8, u64, u64, u8)> {
+    if event.kind == ui.engine.EV_MOVE || event.kind == ui.engine.EV_DOWN || event.kind == ui.engine.EV_UP {
+        mouse.x = event.a.to_f32() / 16.0
+        mouse.y = event.b.to_f32() / 16.0
+    }
+    let translated = ui.terminal.translate_host_event(event, metrics, size, mouse.x, mouse.y, ui.terminal.InputContext {}, "", mut mouse.tracker)
+    match translated {
+        .Some(.PointerDown { button: .Left, col, row, mods, .. }) => {
+            mouse.held = true
+            .Some((terminal.MOUSE_PRESS, col, row, modifiers(mods)))
+        },
+        .Some(.PointerUp { button: .Left, col, row, mods, .. }) => {
+            mouse.held = false
+            .Some((terminal.MOUSE_RELEASE, col, row, modifiers(mods)))
+        },
+        .Some(.PointerMove { col, row, mods, .. }) => {
+            let kind = if mouse.held { terminal.MOUSE_DRAG } else { terminal.MOUSE_MOVE }
+            .Some((kind, col, if mouse.y < 0.0 && !mouse.held { 1u64 } else { row }, modifiers(mods)))
+        },
+        .Some(.Scroll { delta_lines, col, row, mods, .. }) => {
+            // Encre moves three rows per wheel step. Each discrete click moves at least one step.
+            if ui.engine.wheel_precise(event.mods) { mouse.wheel += delta_lines }
+            else { mouse.wheel = if delta_lines > 0 { std.num.max(3, delta_lines) } else { std.num.min(-3, delta_lines) } }
+            let kind = if mouse.wheel >= 3 { terminal.MOUSE_SCROLL_UP }
+                else if mouse.wheel <= -3 { terminal.MOUSE_SCROLL_DOWN }
+                else { return .None }
+            .Some((kind, col, row, modifiers(mods)))
+        },
+        _ => .None,
+    }
+}
+
+priv fn input(mut editor: encre.Editor, mut mouse: Mouse, metrics: ui.terminal.CellMetrics, window: ui.Window, event: ui.engine.HostEvent, now: u64) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    if event.kind == ui.engine.EV_QUIT {
+        editor.request_close()
+        return true
+    }
+    if editor_key(event) is .Some((code, mods)) {
+        editor.key(code, mods)
+        return true
+    }
+    if event.kind == ui.engine.EV_COMMIT {
+        let text = ui.field_ime_text(window.host_handle(), event)
+        for scalar in text.chars() { editor.key(scalar, 0) }
+        return !text.is_empty()
+    }
+    if event.kind == ui.engine.EV_DOWN && ui.engine.button_from_mods(event.mods) == .Right {
+        let mods = ui.terminal.mods_from_host(event.mods)
+        let (col, row) = metrics.hit_cell(event.a.to_f32() / 16.0, event.b.to_f32() / 16.0, vt.GridSize.new(editor.rows, editor.cols))
+        if !mods.ctrl { editor.right_click(col, row) }
+        else { editor.mouse(terminal.MOUSE_PRESS, col, row, modifiers(mods), now) }
+        return true
+    }
+    if event.kind != ui.engine.EV_DOWN && event.kind != ui.engine.EV_UP &&
+        event.kind != ui.engine.EV_MOVE && event.kind != ui.engine.EV_SCROLL { return false }
+    let .Some((kind, col, row, mods)) = mouse_event(mut mouse, event, metrics, vt.GridSize.new(editor.rows, editor.cols)) else { return false }
+    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+        let steps = (mouse.wheel / 3).abs().to_u64()
+        mouse.wheel %= 3
+        for _step in 0..steps { editor.mouse(kind, col, row, mods, now) }
+    } else {
+        editor.mouse(kind, col, row, mods, now)
+    }
+    true
+}
+
+priv fn respond(mut editor: encre.Editor, window: ui.Window) needs { std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    if std.mem.take(mut editor.clip_out) is .Some(text) { let _ = window.clipboard_write(text) }
+    if editor.clip_wanted { editor.paste_clip(window.clipboard_read()) }
+    if std.mem.take(mut editor.open_out) is .Some(target) && !encre.open_in_desktop(target) {
+        editor.note = if editor.prefs.english { "Nothing to open $target with" } else { "Rien pour ouvrir $target" }
+    }
+}

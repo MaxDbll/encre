@@ -1,0 +1,41 @@
+namespace encre_desktop
+
+test "native navigation preserves Shift and Control" {
+    let event = ui.engine.HostEvent {
+        kind: ui.engine.EV_KEY, mods: 3, a: ui.engine.HOST_KEY_LEFT, b: 0, t_ns: 0,
+    }
+    assert editor_key(event) == .Some((terminal.KEY_LEFT, terminal.MOD_SHIFT | terminal.MOD_CTRL))
+}
+
+test "typing takes its scalar from the text event once" {
+    let event = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 2, a: 101, b: 0, t_ns: 0 }
+    assert editor_key(event) == .None
+    assert editor_key(ui.engine.HostEvent { kind: ui.engine.EV_TEXT, b: 201, ..event }) == .Some((201u32, 0u8))
+    assert editor_key(ui.engine.HostEvent { kind: ui.engine.EV_KEY_UP, ..event }) == .None
+}
+
+test "the native save chord becomes Control S" {
+    let event = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 115, b: 0, t_ns: 0 }
+    assert editor_key(event) == .Some(('s', terminal.MOD_CTRL))
+}
+
+test "mouse coordinates use the pane padding and cell size" {
+    let metrics = ui.terminal.CellMetrics { cell_w: 8.0, cell_h: 16.0, ..ui.terminal.CellMetrics.default_mono() }
+    let size = vt.GridSize.new(20, 40)
+    let mouse = Mouse {}
+    let event = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 2, a: 27 * 16, b: 57 * 16, t_ns: 1 }
+    assert mouse_event(mut mouse, event, metrics, size) == .Some((terminal.MOUSE_PRESS, 2u64, 3u64, terminal.MOD_SHIFT))
+    let moved = ui.engine.HostEvent { kind: ui.engine.EV_MOVE, a: 35 * 16, ..event }
+    assert mouse_event(mut mouse, moved, metrics, size) == .Some((terminal.MOUSE_DRAG, 3u64, 3u64, terminal.MOD_SHIFT))
+    assert mouse_event(mut mouse, ui.engine.HostEvent { kind: ui.engine.EV_UP, ..moved }, metrics, size)
+        == .Some((terminal.MOUSE_RELEASE, 3u64, 3u64, terminal.MOD_SHIFT))
+    assert mouse_event(mut mouse, moved, metrics, size) == .Some((terminal.MOUSE_MOVE, 3u64, 3u64, terminal.MOD_SHIFT))
+}
+
+test "wheel steps retain their cell and direction" {
+    let metrics = ui.terminal.CellMetrics.default_mono()
+    let mouse = Mouse { x: 30.0, y: 29.0 }
+    let size = vt.GridSize.new(20, 40)
+    let event = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: 0, a: 0, b: -24 * 16, t_ns: 1 }
+    assert mouse_event(mut mouse, event, metrics, size) == .Some((terminal.MOUSE_SCROLL_DOWN, 2u64, 1u64, 0u8))
+}

@@ -1,0 +1,115 @@
+namespace encre
+
+/// A picture on its way from the web.
+pub struct Fetch { era: u64, pic: u64, child: std.sys.IoChild, got: std.bytes.Bytes }
+
+/// Starts `curl` on `src`, so that keys go on being read meanwhile.
+priv fn fetch(era: u64, pic: u64, src: str) -> Option<Fetch> needs { std.sys.Process } {
+    let cmd = std.sys.command("curl")
+    cmd.args = [
+        "--silent", "--fail", "--location", "--globoff", "--max-redirs", "5", "--max-time", "30",
+        "--max-filesize", "$MOST_BYTES", "--proto", "=http,https", "--proto-redir", "=http,https",
+        "--url", src.replace(" ", "%20"),
+    ]
+    let how = std.sys.SpawnOptions.piped()
+    how.stdin = .Null
+    how.stderr = .Null
+    cmd.stderr = .Null
+    let child = std.sys.spawn_io(cmd, how) catch { _ => return .None }
+    .Some(Fetch { era, pic, child, got: std.bytes.Bytes.new() })
+}
+
+pub fn stop_fetch(move f: Option<Fetch>) needs { std.sys.Process } {
+    if move f is .Some(f) {
+        let Fetch { child, .. } = move f
+        std.sys.IoChild.abort(move child)
+    }
+}
+
+/// Takes what has come. True when nothing more will.
+priv fn Fetch.pump(mut f: Fetch) -> bool {
+    // Bounded, so that a fast network does not hold the keys.
+    for _k in 0..64u64 {
+        if f.got.len() > MOST_BYTES { return true }
+        let n = f.child.read_stdout_within(mut f.got, 0) catch { std.sys.IoError { kind, .. } => return kind != .TimedOut }
+        if n == 0 { return true }
+    }
+    false
+}
+
+/// Finds the user's folders, language and choices.
+pub fn set_up(mut e: Editor) needs { Win, std.sys.Env, std.sys.Fs } {
+    if on_windows() {
+        e.home = slashed(std.sys.home_dir() ?? "")
+        if std.sys.state_dir() is .Some(folder) { e.recents_file = "${slashed(folder)}/encre/recents" }
+        if std.sys.config_dir() is .Some(folder) { e.config_file = "${slashed(folder)}/encre/config" }
+        e.prefs.english = !win_in_french()
+        e.read_config()
+        return
+    }
+    e.home = std.sys.Env.var("HOME") ?? ""
+    let state = std.sys.Env.var("XDG_STATE_HOME") ?? ""
+    if state.is_empty() && !e.home.is_empty() { state = "${e.home}/.local/state" }
+    if !state.is_empty() { e.recents_file = "$state/encre/recents" }
+    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if config.is_empty() && !e.home.is_empty() { config = "${e.home}/.config" }
+    if !config.is_empty() { e.config_file = "$config/encre/config" }
+    // French for a French system, unless the menus chose.
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        let v = std.sys.Env.var(name) ?? ""
+        if !v.is_empty() { e.prefs.english = !v.starts_with("fr"); break }
+    }
+    e.read_config()
+}
+
+/// Passes the editor's target to the system opener without a shell.
+pub fn open_in_desktop(what: str) -> bool needs { std.sys.Process } {
+    if on_windows() { return open_with_system(what) }
+    let cmd = std.sys.command(if std.os.macos() { "open" } else { "xdg-open" })
+    cmd.args = [what.clone()]
+    let how = std.sys.SpawnOptions.piped()
+    how.stdin = .Null
+    how.stdout = .Null
+    how.stderr = .Null
+    how.detached = true
+    let child = std.sys.spawn_io(cmd, how) catch { _ => return false }
+    let detached = std.sys.IoChild.detach(move child)
+    match move detached {
+        .Ok(_) => true,
+        .Err(err) => {
+            let std.sys.IoDetachError { child, .. } = move err
+            std.sys.IoChild.abort(move child)
+            false
+        },
+    }
+}
+
+/// Gives up requests from a closed text and takes at most one completed picture.
+pub fn pump_pictures(mut e: Editor, mut coming: Option<Fetch>) -> (Option<std.bytes.Bytes>, bool) needs { std.sys.Process } {
+    let now: Option<Fetch> = match std.mem.take(mut coming) {
+        .Some(f) => if f.era == e.era { .Some(move f) } else { stop_fetch(.Some(move f)); .None },
+        .None => if e.next_online() is .Some(i) {
+            let started = fetch(e.era, i, e.pics[i].src)
+            match move started {
+                .Some(f) => .Some(move f),
+                .None => { e.not_received(i); return (.None, true) },
+            }
+        } else { .None },
+    }
+    let .Some(f) = move now else { return (.None, false) }
+    if !f.pump() {
+        stop_fetch(std.mem.replace(mut coming, Option<Fetch>.Some(move f)))
+        return (.None, false)
+    }
+    let i = f.pic
+    let Fetch { child, got: bytes, .. } = move f
+    let end = if bytes.len() <= MOST_BYTES {
+        std.sys.IoChild.close_exit(move child) catch { _ => .Unknown }
+    } else {
+        std.sys.IoChild.abort(move child)
+        std.sys.Exit.Unknown
+    }
+    if end == .Code(0) { return (e.take_picture(i, bytes.view_of()), true) }
+    e.not_received(i)
+    (.None, true)
+}

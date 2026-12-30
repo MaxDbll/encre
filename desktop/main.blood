@@ -1,0 +1,179 @@
+namespace encre_desktop
+
+priv const WIDTH: f32 = 880.0
+priv const HEIGHT: f32 = 600.0
+priv const FONT_SIZE: f32 = 14.0
+
+priv fn measure(window: ui.Window, headless: bool) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+    let metrics = ui.terminal.CellMetrics.default_mono()
+    let width = window.measure_text("MMMMMMMMMM", FONT_SIZE, ui.FACE_MONO, "") / 10.0
+    if width >= 2.0 { metrics.cell_w = width }
+    if window.font_metrics(FONT_SIZE, ui.FACE_MONO) is .Some(font) && font.valid() {
+        metrics.cell_h = std.num.max(font.line_h() * 1.12, 8.0)
+        metrics.ascent = font.ascent
+        metrics.descent = font.descent
+    }
+    let display = if window.window_display() is .Some(d) && d.scale > 0.0 { d.scale } else { 1.0 }
+    metrics.scale_factor = if headless { 2.0 } else { display * window.ui_scale() }
+    metrics
+}
+
+priv fn draw(pane: ui.terminal.PaneState, mut view: ui.View<u8>) {
+    ui.terminal.view_pane(pane, mut view)
+}
+
+priv fn on(mut _pane: ui.terminal.PaneState, move _msg: u8, move cmds: ui.Cmds<u8>) -> ui.Cmds<u8> { cmds }
+
+priv fn draw_editor(mut editor: encre.Editor, mut screen: terminal.Screen, mut pane: ui.terminal.PaneState, now: u64, mut actions: Vec<ui.terminal.PaneAction>) needs { std.sys.Fs } {
+    let size = pane.term.size()
+    screen.fit(size.cols.to_u16(), size.rows.to_u16())
+    let metrics = pane.metrics
+    editor.cell_w = std.num.max(1, (metrics.cell_w * metrics.scale_factor + 0.5).to_u64())
+    editor.cell_h = std.num.max(1, (metrics.cell_h * metrics.scale_factor + 0.5).to_u64())
+    editor.look_for_picture()
+    editor.draw(mut screen.grid)
+    let places = std.mem.take(mut editor.out)
+    places.push(editor.place_pictures())
+    pane.feed_deferred(places, now, mut actions)
+    // Each editor draw is a new revision, even if several events fall in the same clock tick.
+    let revision = if screen.drawn is .Some(frame) { frame.rev + 1 } else { 1u64 }
+    if screen.present(revision) != 0 { pane.feed_deferred(screen.out.view_of(), now, mut actions) }
+}
+
+priv fn render(mut pane: ui.terminal.PaneState, mut scene: ui.Scene<u8>, mut window: ui.Window, offscreen: bool) needs { ui.WindowHost } {
+    pane.flush_snapshot()
+    if pane.has_pending_media_sync() { pane.sync_gpu_media(mut window) }
+    scene.invalidate()
+    let kind = scene.step_host_with(pane, mut window, draw)
+    if !(kind is .Idle) {
+        if offscreen { let _ = window.present_offscreen(mut scene, kind, false) }
+        else { let _ = window.present(mut scene, kind, scene.wants_frame()) }
+        pane.mark_presented()
+    }
+}
+
+priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let headless = screenshot.is_some()
+    let mode: ui.SurfaceMode = if headless {
+        .Headless { scale: .Retina2x }
+    } else {
+        .Standard { min_w_pt: 240.0, min_h_pt: 140.0 }
+    }
+    let window = ui.Window.open(WIDTH, HEIGHT, "encre", .Dark, mode)
+    if !window.is_open() {
+        std.sys.Stdio.eprintln("encre-desktop: cannot open window")
+        return 1
+    }
+    let metrics = measure(window, headless)
+    let size = metrics.grid_for(WIDTH, HEIGHT)
+    let pane = ui.terminal.PaneState.new(size.rows, size.cols, .Dark)
+    pane.set_metrics(metrics, FONT_SIZE)
+    let scene = ui.Scene.open<u8>(64, WIDTH, HEIGHT)
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm-kitty", "truecolor", .None, .None), .Dark, size.cols.to_u16(), size.rows.to_u16())
+    let actions: Vec<ui.terminal.PaneAction> = []
+    let now = std.sys.Clock.now()
+    // The editor owns scrolling, and the pane only presents the current screen.
+    pane.feed_deferred("\x1b[?1049h\x1b[5 q", now, mut actions)
+    editor.cols = size.cols
+    editor.rows = size.rows
+    editor.hint = true
+    if !headless { editor.find_place() }
+    draw_editor(mut editor, mut screen, mut pane, now, mut actions)
+
+    let status: u8 = 0
+    if screenshot is .Some(path) {
+        // Loading changes the row layout, so draw again until the visible pictures have settled.
+        while editor.wants_picture() {
+            if editor.load_picture() is .Some(data) { pane.feed_deferred(data.view_of(), now, mut actions) }
+            draw_editor(mut editor, mut screen, mut pane, now, mut actions)
+            actions.clear()
+        }
+        render(mut pane, mut scene, mut window, true)
+        if !window.screenshot(path) {
+            std.sys.Stdio.eprintln("encre-desktop: cannot write screenshot $path")
+            status = 1
+        }
+    } else {
+        render(mut pane, mut scene, mut window, false)
+        editor.remember()
+        edit(mut editor, mut screen, mut pane, mut window, mut scene)
+        editor.keep_place()
+    }
+    pane.release_gpu_media(mut window)
+    scene.close()
+    window.close()
+    status
+}
+
+priv fn edit(mut editor: encre.Editor, mut screen: terminal.Screen, mut pane: ui.terminal.PaneState, mut window: ui.Window, mut scene: ui.Scene<u8>) needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let events = Vec.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let actions: Vec<ui.terminal.PaneAction> = []
+    let mouse = Mouse {}
+    let coming: Option<encre.Fetch> = .None
+    while !editor.done {
+        let now = std.sys.Clock.now()
+        let deadline = pane.next_tick_deadline_ns(now) ?? (now + 250_000_000)
+        let wait = if editor.wants_picture() { 0u64 } else {
+            std.num.min(if coming.is_some() { 20u64 } else { 250u64 }, (deadline.saturating_sub(now) + 999_999) / 1_000_000)
+        }
+        let count = window.poll(wait, mut events.view_of_mut())
+        now = std.sys.Clock.now()
+        let redraw = false
+        for index in 0..count {
+            let event = events[index]
+            if event.kind == ui.engine.EV_RESIZE {
+                let width = event.a.to_f32() / 16.0
+                let height = event.b.to_f32() / 16.0
+                pane.set_metrics(measure(window, false), FONT_SIZE)
+                pane.handle_input(.Resize { width_pt: width, height_pt: height }, now, mut actions)
+                scene.input_with(mut pane, .Resize { width, height }, draw, on)
+                redraw = true
+            } else if event.kind == ui.engine.EV_FOCUS || event.kind == ui.engine.EV_BLUR {
+                if event.kind == ui.engine.EV_BLUR { mouse.held = false }
+                pane.handle_input(.Focus(event.kind == ui.engine.EV_FOCUS), now, mut actions)
+            } else if input(mut editor, mut mouse, pane.metrics, window, event, now) {
+                respond(mut editor, window)
+                redraw = true
+            }
+            if editor.done { break }
+        }
+        if editor.done { break }
+        let old_size = pane.term.size()
+        pane.tick(now, mut actions)
+        if old_size != pane.term.size() { redraw = true }
+        if editor.wants_picture() {
+            if editor.load_picture() is .Some(data) { pane.feed_deferred(data.view_of(), now, mut actions) }
+            redraw = true
+        }
+        let (data, changed) = encre.pump_pictures(mut editor, mut coming)
+        if data is .Some(bytes) { pane.feed_deferred(bytes.view_of(), now, mut actions) }
+        if redraw || changed {
+            draw_editor(mut editor, mut screen, mut pane, now, mut actions)
+            editor.remember()
+        }
+        if redraw || changed || pane.dirty || pane.has_pending_media_sync() {
+            render(mut pane, mut scene, mut window, false)
+        }
+        actions.clear()
+    }
+    encre.stop_fetch(move coming)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, encre.Win } {
+        let args = std.os.args()
+        let shot = args.len() > 0 && args[0] == "--screenshot"
+        if (shot && (args.len() < 2 || args.len() > 3)) || (!shot && args.len() > 1) {
+            std.sys.Stdio.eprintln("Usage: encre-desktop [--screenshot OUT.png] [FILE]")
+            return 1
+        }
+        let at = if shot { 2u64 } else { 0u64 }
+        let path = if at < args.len() { encre.slashed(args[at]) } else { "" }
+        let editor = encre.Editor.open(path) catch {
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("encre-desktop: $path is not UTF-8 text"); return 1 },
+            std.sys.IoError { path: p, kind } => { std.sys.Stdio.eprintln("encre-desktop: cannot open $p ($kind)"); return 1 },
+        }
+        encre.set_up(mut editor)
+        run(mut editor, if shot { .Some(args[1].clone()) } else { .None })
+    }
+}
