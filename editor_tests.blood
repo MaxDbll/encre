@@ -391,3 +391,53 @@ test "the bottom bar only shows to ask or tell, and never hides the cursor" {
         assert screen_row(mut e, 60, 6, 5) == "6  6"
     }
 }
+
+test "the top row ends before the window's own buttons" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/projet/un dossier au nom assez long/src")?
+        std.sys.write_text("/projet/un dossier au nom assez long/src/é.rs", "let x = 1")?
+        let e = Editor.open("/projet/un dossier au nom assez long/src/é.rs")?
+        let plain = screen_row(mut e, 100, 6, 0)
+        assert plain.ends_with("Ln 1  Col 1  Rust")
+        e.buttons = 17
+        let g = terminal.new_grid(100, 6)
+        e.draw(mut g)
+        for c in 82..100u64 { assert terminal.cell_text(g, c, 0).trim().is_empty() }
+        // The title has not moved, and the infos end where the buttons start.
+        assert terminal.cell_text(g, 48, 0) == "é" && terminal.cell_text(g, 81, 0) == "t"
+        assert e.top_row() == (30u64, 48u64, 52u64, 64u64)
+        // A click there still changes the type of the file.
+        e.mouse(terminal.MOUSE_PRESS, 80, 0, 0, 0)
+        assert e.menu is .Some(m) && m.kind == .Langs
+        e.key(terminal.KEY_ESCAPE, 0)
+        // A path too long for the middle goes in the middle of what is left, then is cut.
+        e.title_full = true
+        e.prefs.infos = .Hidden
+        let _ = screen_row(mut e, 60, 6, 0)
+        assert e.top_row() == (30u64, 0u64, 43u64, 43u64)
+        assert screen_row(mut e, 60, 6, 0).starts_with("…") && screen_row(mut e, 60, 6, 0).ends_with("src/é.rs")
+        let _ = screen_row(mut e, 66, 6, 0)
+        assert e.top_row() == (30u64, 2u64, 47u64, 49u64)
+        // Another text keeps the room.
+        e.key('n', terminal.MOD_CTRL)
+        assert e.buttons == 17
+    }
+}
+
+test "the infos leave the menus and a place to drag the window by" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("a", "a.md", 100, 6)
+        e.buttons = 17
+        for cols in 1..=120u64 {
+            let _ = screen_row(mut e, cols, 6, 0)
+            let (menus, _, _, infos) = e.top_row()
+            assert e.infos_text().is_empty() || infos >= menus + 6
+            assert infos <= e.top_end()
+            e.mouse(terminal.MOUSE_MOVE, 1, 0, 0, 0)
+            let g = terminal.new_grid(cols, 6)
+            e.draw(mut g)
+            for c in e.top_end()..cols { assert terminal.cell_text(g, c, 0).trim().is_empty() }
+            e.mouse(terminal.MOUSE_MOVE, 1, 3, 0, 0)
+        }
+    }
+}

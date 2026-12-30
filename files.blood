@@ -130,6 +130,7 @@ priv fn Editor.become(mut e: Editor, move n: Editor) {
     n.era = e.era + 1
     n.cols = e.cols
     n.rows = e.rows
+    n.buttons = e.buttons
     n.cell_w = e.cell_w
     n.cell_h = e.cell_h
     n.light = e.light

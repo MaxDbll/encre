@@ -400,7 +400,7 @@ fn Editor.draw_top(e: Editor, mut g: terminal.Grid) {
         let style = if open == .Some(i) { label() } else { e.panel() }
         let x = e.word_at(i)
         let word = " ${words[i]} "
-        if x < e.cols { let _ = terminal.put_str_range(mut g, x, 0, e.cols - x, word, 0, word.len(), style) }
+        if x < e.top_end() { let _ = terminal.put_str_range(mut g, x, 0, e.top_end() - x, word, 0, word.len(), style) }
     }
 }
 

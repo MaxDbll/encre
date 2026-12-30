@@ -43,6 +43,8 @@ pub struct Editor {
     pub next: Option<Next> = .None,
     /// Whether the mouse is on the top row, where the menu bar then shows.
     pub over_top: bool = false,
+    /// Columns at the right of the top row that the window's own buttons cover, 0 in a terminal.
+    pub buttons: u64 = 0,
     pub help: bool = false,
     /// The folder last listed, and the home one.
     pub folder: str = "",

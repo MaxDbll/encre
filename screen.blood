@@ -204,6 +204,12 @@ fn Editor.is_blank(e: Editor) -> bool { e.path.is_empty() && e.doc.lines.len() =
 /// Whether leaving would lose something.
 fn Editor.is_unsaved(e: Editor) -> bool { e.doc.is_dirty() && !e.is_blank() }
 
+/// Columns kept free on the top row, to drag the window by, when its buttons are there.
+const GRIP: u64 = 6
+
+/// The column where the top row ends: the window's buttons may cover its right side.
+fn Editor.top_end(e: Editor) -> u64 { e.cols - std.num.min(e.buttons, e.cols) }
+
 /// The file's name or its full path, cut on the left when the window is too narrow.
 fn Editor.title(e: Editor) -> str {
     let mark = if e.is_unsaved() { " •" } else { "" }
@@ -217,10 +223,11 @@ fn Editor.title(e: Editor) -> str {
     let text = "${e.full[from..n]}$mark"
     let end = text.len()
     let wide = x_of(text, end)
-    if wide <= e.cols { return text }
+    let room = e.top_end()
+    if wide <= room { return text }
     // One column goes to the ellipsis.
     let at: u64 = 0
-    while at < end && wide + 1 > e.cols {
+    while at < end && wide + 1 > room {
         wide -= width_at(text, at, 0)
         at = next_cluster(text, at)
     }
@@ -234,12 +241,15 @@ fn Editor.title_at(e: Editor, title: str) -> u64 {
     // The menus push it aside, or out when there is no room: the right side must not move, as the
     // mouse may be on its way there.
     let after = e.word_at(e.bar_words().len()) + 1
-    if middle >= after { middle } else if after + wide_of(title) < e.infos_col() { after } else { e.cols }
+    if middle >= after { middle } else if after + wide_of(title) < std.num.min(e.infos_col(), e.top_end()) { after } else { e.cols }
 }
 
 priv fn Editor.middle_of(e: Editor, title: str) -> u64 {
     let w = wide_of(title)
-    if e.cols > w { (e.cols - w) / 2 } else { 0 }
+    let middle = if e.cols > w { (e.cols - w) / 2 } else { 0u64 }
+    let end = e.top_end()
+    // In the middle of the window, or of what its buttons leave.
+    if middle + w <= end { middle } else if end > w { (end - w) / 2 } else { 0 }
 }
 
 /// Columns before the text: the numbers of the lines, or a thin margin.
@@ -436,6 +446,8 @@ fn Editor.infos_text(e: Editor) -> str {
             if e.head() == 0 { return "" }
             let title = e.title()
             taken = e.middle_of(title) + wide_of(title) + 1
+            // The menus and a place to drag the window by go first.
+            if e.buttons > 0 { taken = std.num.max(taken, e.word_at(e.bar_words().len()) + GRIP) }
         },
         .Bottom => {
             if e.foot() == 0 || !(e.prompt is .None) { return "" }
@@ -450,21 +462,27 @@ fn Editor.infos_text(e: Editor) -> str {
     }
     if e.prefs.column { place.push(" Col $x ") }
     let full = if e.prefs.lang { "$place ${e.file_type()} " } else { place.clone() }
-    if taken + wide_of(full) <= e.cols { full }
-    else if taken + wide_of(place) <= e.cols { place }
+    let end = e.infos_end()
+    if taken + wide_of(full) <= end { full }
+    else if taken + wide_of(place) <= end { place }
     else { "" }
 }
+
+/// The column where the infos end.
+priv fn Editor.infos_end(e: Editor) -> u64 { if e.prefs.infos == .Top { e.top_end() } else { e.cols } }
 
 /// The column where the infos start.
 priv fn Editor.infos_col(e: Editor) -> u64 {
     let text = e.infos_text()
-    e.cols - std.num.min(wide_of(text), e.cols)
+    let end = e.infos_end()
+    end - std.num.min(wide_of(text), end)
 }
 
 /// Whether column `col` of the infos' row is on the language.
 fn Editor.on_lang(e: Editor, col: u64) -> bool {
     let name = e.file_type()
-    e.infos_text().ends_with(" $name ") && col + wide_of(name) + 2 >= e.cols
+    let end = e.infos_end()
+    e.infos_text().ends_with(" $name ") && col < end && col + wide_of(name) + 2 >= end
 }
 
 priv fn Editor.draw_infos(e: Editor, mut g: terminal.Grid, row: u64, move style: terminal.Style) {
@@ -473,7 +491,7 @@ priv fn Editor.draw_infos(e: Editor, mut g: terminal.Grid, row: u64, move style:
     let name = e.file_type()
     if text.ends_with(" $name ") {
         style.fg = terminal.ansi(terminal.ANSI_RED)
-        let _ = terminal.put_str(mut g, e.cols - wide_of(name) - 1, row, name, style)
+        let _ = terminal.put_str(mut g, e.infos_end() - wide_of(name) - 1, row, name, style)
     }
 }
 
@@ -557,6 +575,37 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     if e.prefs.infos == .Bottom { e.draw_infos(mut g, row, bar) }
 }
 
+/// What takes the mouse on the top row, in columns: the end of the menus, the start and the end of
+/// the title, the start of the infos. The rest is free, up to `top_end`.
+pub fn Editor.top_row(e: Editor) -> (u64, u64, u64, u64) {
+    let end = e.top_end()
+    if e.head() == 0 { return (0, 0, 0, end) }
+    let title = e.title()
+    let start = std.num.min(e.title_at(title), end)
+    let infos = if e.prefs.infos == .Top { e.infos_col() } else { end }
+    (std.num.min(e.word_at(e.bar_words().len()), end), start, std.num.min(start + wide_of(title), end), infos)
+}
+
+/// Whether something is open that a press beside it closes.
+pub fn Editor.is_open(e: Editor) -> bool { e.help || e.menu.is_some() }
+
+/// Paints the top row: the title, the infos, and the menus over them.
+pub fn Editor.draw_head(e: Editor, mut g: terminal.Grid) {
+    if e.head() == 0 { return }
+    let title = e.title()
+    let bold = terminal.default_style()
+    bold.attr = terminal.ATTR_BOLD
+    let start = e.title_at(title)
+    let _ = terminal.put_str_range(mut g, start, 0, e.cols, title, 0, title.len(), bold)
+    // The dot of unsaved changes.
+    if e.is_unsaved() && start < e.cols {
+        bold.fg = terminal.ansi(terminal.ANSI_RED)
+        let _ = terminal.put_str(mut g, start + wide_of(title) - 1, 0, "•", bold)
+    }
+    if e.prefs.infos == .Top { e.draw_infos(mut g, 0, grey()) }
+    e.draw_top(mut g)
+}
+
 /// Paints the whole screen into `g`. The terminal only receives what changed.
 pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
     e.cols = g.cols
@@ -566,19 +615,7 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
     let sel = e.range()
     let rows = e.text_rows()
     let head = e.head()
-    if head > 0 {
-        let title = e.title()
-        let bold = terminal.default_style()
-        bold.attr = terminal.ATTR_BOLD
-        let start = e.title_at(title)
-        let _ = terminal.put_str_range(mut g, start, 0, e.cols, title, 0, title.len(), bold)
-        // The dot of unsaved changes.
-        if e.is_unsaved() && start < e.cols {
-            bold.fg = terminal.ansi(terminal.ANSI_RED)
-            let _ = terminal.put_str(mut g, start + wide_of(title) - 1, 0, "•", bold)
-        }
-        if e.prefs.infos == .Top { e.draw_infos(mut g, 0, grey()) }
-    }
+    e.draw_head(mut g)
     let gut = e.gutter()
     if e.wraps() {
         e.draw_wrapped(mut g, sel)
@@ -598,7 +635,6 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
         terminal.set_cursor(mut g, std.num.min(gut + x - e.left, e.cols - 1), head + e.cur.line - top, true)
     }
     if e.is_blank() && e.menu is .None { e.draw_welcome(mut g) }
-    e.draw_top(mut g)
     e.draw_menu(mut g)
     if e.help { e.draw_help(mut g) }
     if e.foot() == 1 { e.draw_bar(mut g) }
