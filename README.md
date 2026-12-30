@@ -114,7 +114,7 @@ The installer checks each download against its SHA-256 sum. The programs are not
 
 ### The window
 
-`encreui` is the same editor without a terminal: same keys, same menus, same settings, and pictures everywhere. It has no title bar, only the buttons of your system; drag its top row to move it.
+`encreui` is the same editor without a terminal: same keys, same menus, same settings, and pictures everywhere. It has no title bar, only the buttons of your system; drag its top row to move it. Ctrl++ and Ctrl+- change the size of its text, and so does Ctrl with the wheel; Ctrl+0 goes back to the usual size.
 
 ![encre in its own window on a Mac](docs/window.png)
 
@@ -195,7 +195,7 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | Alt+↑/↓, Alt+Shift+↑/↓ | move lines, duplicate lines |
 | Ctrl+Shift+K, Ctrl+/ or Ctrl+: | delete lines, comment lines |
 | Tab, Shift+Tab | indent or unindent the selected lines |
-| Ctrl+F, then Enter or F3, Shift+F3 | find, next, previous |
+| Ctrl+F, then Enter or F3, Shift+F3 | find, next, previous; the bottom tells how many there are |
 | Ctrl+H, or Tab while finding | replace: Enter does one and shows the next, Ctrl+A does them all |
 | Ctrl+G, Ctrl+P | go to a line, go to a heading |
 
@@ -222,7 +222,7 @@ Click, drag, double-click for a word, triple-click for a line, Shift+click, whee
 
 ## Settings
 
-Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, the hint at the start, the Markdown marks, the smooth cursor of the window, the language of the interface (English or French), and what to do about updates. encre follows the language of your system until you choose.
+Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, the hint at the start, the Markdown marks, the smooth cursor and the text size of the window, the language of the interface (English or French), and what to do about updates. encre follows the language of your system until you choose.
 
 The choices are kept in `~/.config/encre/config` (on Windows, `%APPDATA%\encre\config`), which you can also edit:
 
@@ -233,6 +233,7 @@ numbers = on
 hint = on
 marks = on
 glide = on
+size = 14
 language = en
 updates = tell
 ```
@@ -243,6 +244,7 @@ updates = tell
 - `hint`: `on` shows the main keys at the bottom when encre starts, until the first key or click
 - `marks`: `on` keeps `#`, `**` and the others in sight, in grey; with `off`, only the line you are on shows them
 - `glide`: `on` lets the cursor glide to its new place, in the window only; `off` makes it jump
+- `size`: the size of the text in the window, from 8 to 32
 - `language`: `en` or `fr`
 - `updates`: `tell`, `install` or `off`
 

@@ -136,6 +136,12 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
             e.news.wish = .Check
             e.note = e.t("Recherche d'une mise à jour…", "Looking for an update…")
         },
+        .Sizes => e.open_sizes(.Larger),
+        .Larger | .Smaller | .Usual => {
+            e.resize_text(if it.act is .Larger { 1 } else if it.act is .Smaller { -1 } else { 0 })
+            // The menu stays, to try several.
+            e.open_sizes(it.act)
+        },
         .Updates => e.open_updates(),
         .Updating { how } => {
             e.prefs.updates = how
@@ -182,7 +188,7 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
     if bar_of(m.kind) is .Some(at) {
         let count = e.bar_words().len()
         if code == terminal.KEY_LEFT { e.open_bar(if at > 0 { at - 1 } else { count - 1 }); return true }
-        if code == terminal.KEY_RIGHT && m.kind is .Bar { .. } && m.pick < n && items[m.pick].act is .Infos | .Tongues | .Updates { e.choose(items[m.pick]); return true }
+        if code == terminal.KEY_RIGHT && m.kind is .Bar { .. } && m.pick < n && items[m.pick].act is .Infos | .Sizes | .Tongues | .Updates { e.choose(items[m.pick]); return true }
         if code == terminal.KEY_RIGHT { e.open_bar(if at + 1 < count { at + 1 } else { 0 }); return true }
         // Nothing to narrow here, and a letter must not end up in the text.
         if code != terminal.KEY_UP && code != terminal.KEY_DOWN {
@@ -274,6 +280,10 @@ priv fn key_item(name: str, hint: str, code: u32, mods: u8) -> Item {
     Item { name: name.clone(), hint: hint.clone(), words: "", act: .Key { code, mods } }
 }
 
+/// A row of the view menu with its box, ticked when `on`. The others line up with `under`.
+priv fn boxed(on: bool, name: str) -> str { "${if on { "☑" } else { "☐" }} $name" }
+priv fn under(name: str) -> str { "  $name" }
+
 fn Editor.open_bar(mut e: Editor, at: u64) { e.open_bar_on(at, 0) }
 
 /// Opens the menu of word `at` with a row picked.
@@ -308,16 +318,17 @@ priv fn Editor.open_bar_on(mut e: Editor, at: u64, pick: u64) {
         e.all_items()
     } else if at + 2 == e.bar_words().len() {
         let l: Vec<Item> = []
-        if is_markdown(e.ext) { l.push(key_item(if e.prefs.marks { e.t("Masquer les marques # *", "Hide the marks # *") } else { e.t("Montrer les marques # *", "Show the marks # *") }, "^E", 'e', c)) }
-        l.push(Item { name: if e.title_full { e.t("Nom du fichier seul", "File name only") } else { e.t("Chemin complet", "Full path") }, hint: "", words: "", act: .FullPath })
-        l.push(Item { name: e.t("Infos", "Info"), hint: "▸", words: "", act: .Infos })
-        l.push(Item { name: e.t("Langue de l'interface", "Interface language"), hint: "▸", words: "", act: .Tongues })
-        l.push(Item { name: if e.prefs.numbers { e.t("Masquer les numéros de ligne", "Hide line numbers") } else { e.t("Montrer les numéros de ligne", "Show line numbers") }, hint: "", words: "", act: .LineNumbers })
-        // In a terminal, the cursor is the terminal's.
-        if e.in_window { l.push(Item { name: "${if e.prefs.glide { "☑" } else { "☐" }} ${e.t("Curseur fluide", "Smooth cursor")}", hint: "", words: "", act: .Glide }) }
-        l.push(Item { name: if e.prefs.hint { e.t("Masquer l'aide au départ", "Hide the hint at start") } else { e.t("Montrer l'aide au départ", "Show the hint at start") }, hint: "", words: "", act: .Hint })
-        l.push(key_item(e.t("Langage…", "File type…"), e.t("^Maj L", "^Shift L"), 'l', s))
-        l.push(Item { name: e.t("Mises à jour", "Updates"), hint: "▸", words: "", act: .Updates })
+        if is_markdown(e.ext) { l.push(key_item(boxed(e.prefs.marks, e.t("Marques # *", "Marks # *")), "^E", 'e', c)) }
+        l.push(Item { name: boxed(e.title_full, e.t("Chemin complet", "Full path")), hint: "", words: "", act: .FullPath })
+        l.push(Item { name: boxed(e.prefs.numbers, e.t("Numéros de ligne", "Line numbers")), hint: "", words: "", act: .LineNumbers })
+        // In a terminal, the cursor and the size of the text are the terminal's.
+        if e.in_window { l.push(Item { name: boxed(e.prefs.glide, e.t("Curseur fluide", "Smooth cursor")), hint: "", words: "", act: .Glide }) }
+        l.push(Item { name: boxed(e.prefs.hint, e.t("Aide au départ", "Hint at start")), hint: "", words: "", act: .Hint })
+        if e.in_window { l.push(Item { name: under(e.t("Taille du texte", "Text size")), hint: "${e.prefs.size} ▸", words: "", act: .Sizes }) }
+        l.push(Item { name: under(e.t("Infos", "Info")), hint: "▸", words: "", act: .Infos })
+        l.push(key_item(under(e.t("Langage…", "File type…")), e.t("^Maj L", "^Shift L"), 'l', s))
+        l.push(Item { name: under(e.t("Langue de l'interface", "Interface language")), hint: "▸", words: "", act: .Tongues })
+        l.push(Item { name: under(e.t("Mises à jour", "Updates")), hint: "▸", words: "", act: .Updates })
         l
     } else {
         [
@@ -344,6 +355,16 @@ priv fn Editor.open_infos(mut e: Editor, pick: Act) {
         }
     }
     e.open_sub(.Infos, move l, pick)
+}
+
+/// Opens the size of the text, which shows beside its row in the view menu.
+priv fn Editor.open_sizes(mut e: Editor, pick: Act) {
+    let l: Vec<Item> = [
+        Item { name: e.t("Plus grand", "Larger"), hint: "^+", words: "", act: .Larger },
+        Item { name: e.t("Plus petit", "Smaller"), hint: "^-", words: "", act: .Smaller },
+        Item { name: e.t("Normal", "Usual"), hint: "^0", words: "", act: .Usual },
+    ]
+    e.open_sub(.Sizes, move l, pick)
 }
 
 /// Opens the choice of the language of the menus. Each is named in its own.
@@ -403,7 +424,7 @@ fn Editor.hover(mut e: Editor, col: u64, row: u64) {
     let act: Act = if i < m.list.len() { m.list[i].act } else { .SaveHere }
     e.menu = .Some(m)
     // A row that leads to a list opens it at once.
-    if act is .Infos { e.open_infos(.Place { to: .Top }) } else if act is .Tongues { e.open_tongues() } else if act is .Updates { e.open_updates() }
+    if act is .Infos { e.open_infos(.Place { to: .Top }) } else if act is .Sizes { e.open_sizes(.Larger) } else if act is .Tongues { e.open_tongues() } else if act is .Updates { e.open_updates() }
 }
 
 /// A press while a menu is open: picks, goes to another word of the bar, or closes.

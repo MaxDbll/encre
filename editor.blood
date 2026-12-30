@@ -100,6 +100,9 @@ pub struct Editor {
     /// Whether what is looked for will be replaced, and by what.
     replacing: bool = false,
     substitute: str = "",
+    hits: Hits = Hits {},
+    /// Whether the size of the text changed since the settings were written.
+    resized: bool = false,
     /// The last click: when, where, and how many in a row.
     priv click_at: u64 = 0,
     priv click_pos: Pos = Pos { line: 0, col: 0 },
@@ -114,6 +117,17 @@ pub struct Editor {
     pub light: bool = false,
     pub done: bool = false,
 }
+
+/// Every place of what is looked for, as long as neither changes.
+struct Hits { needle: str = "", changes: u64 = 0, at: Vec<Pos> = [], more: bool = false }
+
+/// More matches than this are not counted, so that a letter in a huge text costs nothing.
+const HITS_MAX: u64 = 9999
+
+/// The size of the window's text, in points: the usual one, and how far it goes.
+const SIZE: u64 = 14
+const SIZE_LEAST: u64 = 8
+const SIZE_MOST: u64 = 32
 
 /// Two clicks closer than this make a double click.
 const CLICK_NS: u64 = 400_000_000
@@ -535,6 +549,24 @@ priv fn Editor.find(mut e: Editor, needle: str, back: bool) {
     }
 }
 
+/// Counts the matches of `needle`, unless that is already done.
+fn Editor.count_hits(mut e: Editor, needle: str) {
+    if e.hits.needle == needle && e.hits.changes == e.doc.changes { return }
+    let (at, more) = e.doc.find_all(needle, HITS_MAX)
+    e.hits = Hits { needle: needle.clone(), changes: e.doc.changes, at, more }
+}
+
+/// How many matches there are, and which one is selected.
+fn Editor.tell_hits(e: Editor) -> str {
+    let n = e.hits.at.len()
+    if n == 0 { return e.t("aucun résultat", "no match") }
+    let count = "$n${if e.hits.more { "+" } else { "" }}"
+    if e.range() is .Some((a, b)) && a.line == b.line && b.col - a.col == e.hits.needle.len() {
+        for i in 0..n { if e.hits.at[i] == a { return e.t("${i + 1} sur $count", "${i + 1} of $count") } }
+    }
+    if n == 1 { e.t("1 résultat", "1 match") } else { e.t("$count résultats", "$count matches") }
+}
+
 /// Whether the selection is what `needle` looks for.
 priv fn Editor.on_match(e: Editor, needle: str) -> bool {
     let .Some((a, b)) = e.range() else { return false }
@@ -610,6 +642,37 @@ priv fn Editor.replace_all(mut e: Editor) {
     e.change(Pos { line: top, col: 0 }, e.doc.line_end(last), text[0..kept].clone(), false)
     e.go(at, false)
     e.note = if count == 1 { e.t("1 remplacement", "1 replaced") } else { e.t("$count remplacements", "$count replaced") }
+}
+
+// --- The size of the text, in the window ---
+
+/// Makes the text `by` points larger, or back to the usual size with 0.
+fn Editor.resize_text(mut e: Editor, by: i64) {
+    let size = if by == 0 { SIZE } else { std.num.clamp(e.prefs.size.to_i64() + by, SIZE_LEAST.to_i64(), SIZE_MOST.to_i64()).to_u64() }
+    if size == e.prefs.size { return }
+    e.prefs.size = size
+    e.resized = true
+}
+
+/// The same from the keys or the wheel: the bottom tells the size.
+pub fn Editor.zoom(mut e: Editor, by: i64) {
+    e.resize_text(by)
+    e.note = e.t("Taille du texte : ${e.prefs.size}", "Text size: ${e.prefs.size}")
+}
+
+/// Keeps a new size, once it has settled: a wheel changes it many times in a row.
+pub fn Editor.keep_size(mut e: Editor) needs { std.sys.Fs } {
+    if std.mem.take(mut e.resized) { e.write_config() }
+}
+
+/// Whether a key pressed with Ctrl changes the size. A French keyboard has `=` where others have `+`,
+/// and `à` on the key of 0.
+priv fn Editor.size_key(mut e: Editor, code: u32) -> bool {
+    if code == '+' || code == '=' { e.zoom(1) }
+    else if code == '-' { e.zoom(-1) }
+    else if code == '0' || code == 'à' { e.zoom(0) }
+    else { return false }
+    true
 }
 
 // --- Keys ---
@@ -692,6 +755,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     let ctrl = mods & terminal.MOD_CTRL != 0
     let shift = mods & terminal.MOD_SHIFT != 0
     let alt = mods & terminal.MOD_ALT != 0
+    if e.in_window && ctrl && e.size_key(code) { return }
     if !(e.prompt is .None) {
         e.prompt_key(code, ctrl, shift)
         return
@@ -712,7 +776,13 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     if !(ctrl && (code == 's' || code == 'S')) { e.next = .None }
     if f3 {
         let needle = e.sought.clone()
-        if needle.is_empty() { e.ask(.Find); e.replacing = false } else { e.find(needle, shift) }
+        if needle.is_empty() { e.ask(.Find); e.replacing = false } else {
+            e.find(needle, shift)
+            if e.note.is_empty() {
+                e.count_hits(needle)
+                e.note = e.tell_hits()
+            }
+        }
         return
     }
     let line = e.cur.line

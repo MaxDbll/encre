@@ -51,7 +51,7 @@ test "the bar shows under the mouse or with F10, and its menus run" {
         e.key('z', 0)
         e.key(terminal.KEY_LEFT, 0)
         e.key(terminal.KEY_LEFT, 0)
-        assert rows_of(mut e, 80, 24)[1].contains("Masquer les marques")
+        assert rows_of(mut e, 80, 24)[1].contains("☑ Marques # *")
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
         assert rows_of(mut e, 80, 24)[0].starts_with("/h/a.md ") && body(e) == "un"
@@ -244,21 +244,21 @@ test "the infos go up, down or away, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.read_config()
         assert e.prefs.infos == .Top && rows_of(mut e, 80, 10)[0].ends_with("Ln 1  Col 1  Markdown")
-        // Display is the last menu, one step left of the first; the infos are its third item.
+        // Display is the last menu, one step left of the first; the infos are its fifth item.
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
         e.key(terminal.KEY_LEFT, 0)
-        for _k in 0..2u64 { e.key(terminal.KEY_DOWN, 0) }
-        assert rows_of(mut e, 80, 10)[3].ends_with("▸")
+        for _k in 0..4u64 { e.key(terminal.KEY_DOWN, 0) }
+        assert rows_of(mut e, 80, 10)[5].ends_with("▸")
         e.key(terminal.KEY_RIGHT, 0)
-        let s = rows_of(mut e, 100, 10)
-        assert s[3].ends_with("● En haut") && s[4].ends_with("○ En bas") && s[3].contains("Infos") && s[1].contains("Masquer les marques")
+        let s = rows_of(mut e, 100, 14)
+        assert s[5].ends_with("● En haut") && s[6].ends_with("○ En bas") && s[5].contains("Infos") && s[1].contains("☑ Marques # *")
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
         // It stays open; Escape goes back one menu, then closes.
-        assert rows_of(mut e, 100, 14)[4].ends_with("● En bas")
+        assert rows_of(mut e, 100, 14)[6].ends_with("● En bas")
         e.key(terminal.KEY_ESCAPE, 0)
-        assert !rows_of(mut e, 100, 10)[4].contains("En bas") && rows_of(mut e, 100, 10)[3].contains("Infos")
+        assert !rows_of(mut e, 100, 14)[6].contains("En bas") && rows_of(mut e, 100, 14)[5].contains("Infos")
         e.key(terminal.KEY_ESCAPE, 0)
         assert e.menu is .None
         let r = rows_of(mut e, 80, 10)
@@ -273,7 +273,7 @@ test "the infos go up, down or away, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.read_config()
         assert e.prefs.infos == .Bottom
-        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nnumbers = on\nhint = on\nmarks = on\nglide = on\nupdates = tell\nautre = 1\n"
+        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nnumbers = on\nhint = on\nmarks = on\nglide = on\nsize = 14\nupdates = tell\nautre = 1\n"
         e.prefs.infos = .Hidden
         for l in rows_of(mut e, 80, 10) { assert !l.contains("  Ln 1") && !l.contains("Markdown") }
     }
@@ -287,27 +287,27 @@ test "each info shows or not, and the choice is kept" {
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
         e.key(terminal.KEY_LEFT, 0)
-        for _k in 0..2u64 { e.key(terminal.KEY_DOWN, 0) }
+        for _k in 0..4u64 { e.key(terminal.KEY_DOWN, 0) }
         e.key(terminal.KEY_ENTER, 0)
         for _k in 0..3u64 { e.key(terminal.KEY_DOWN, 0) }
         e.key(terminal.KEY_ENTER, 0)
         // The menu stays open on the same item.
         let r = rows_of(mut e, 100, 14)
         assert r[0].ends_with("  Col 1  Markdown") && !r[0].contains("  Ln 1")
-        assert r[6].ends_with("☐ Ligne") && r[7].ends_with("☑ Colonne")
+        assert r[8].ends_with("☐ Ligne") && r[9].ends_with("☑ Colonne")
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
         assert rows_of(mut e, 100, 14)[0].ends_with("  Markdown") && !rows_of(mut e, 100, 14)[0].contains("  Col 1")
         // The count of lines goes with the line, and only shows once asked for.
         e.key(terminal.KEY_UP, 0)
         e.key(terminal.KEY_ENTER, 0)
-        assert rows_of(mut e, 100, 14)[0].ends_with("  Ln 1  Markdown") && rows_of(mut e, 100, 14)[7].ends_with("☐ Total de lignes")
+        assert rows_of(mut e, 100, 14)[0].ends_with("  Ln 1  Markdown") && rows_of(mut e, 100, 14)[9].ends_with("☐ Total de lignes")
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
         assert rows_of(mut e, 100, 14)[0].ends_with("  Ln 1/2  Markdown")
         e.key(terminal.KEY_UP, 0)
         e.key(terminal.KEY_ENTER, 0)
-        assert !rows_of(mut e, 100, 14)[7].contains("Total")
+        assert !rows_of(mut e, 100, 14)[9].contains("Total")
         e.key(terminal.KEY_LEFT, 0)
         e.key(terminal.KEY_ESCAPE, 0)
         assert e.menu is .None && body(e) == "un\ndeux"
@@ -341,22 +341,22 @@ test "the mouse opens the choices of the infos, and leaves them" {
             e.open_bar(3)
             let _ = rows_of(mut e, cols, 14)
             let x = if cols == 20 { 2u64 } else { 38 }
-            e.mouse(terminal.MOUSE_MOVE, x, 3, 0, 0)
+            e.mouse(terminal.MOUSE_MOVE, x, 5, 0, 0)
             assert e.menu is .Some(m) && m.kind is .Sub { .. }
             let right = if cols == 100 { 65u64 } else { cols - 5 }
             // A tick by a click keeps it open.
-            e.mouse(terminal.MOUSE_MOVE, right, 6, 0, 0)
-            e.mouse(terminal.MOUSE_PRESS, right, 6, 0, 0)
+            e.mouse(terminal.MOUSE_MOVE, right, 8, 0, 0)
+            e.mouse(terminal.MOUSE_PRESS, right, 8, 0, 0)
             assert !e.prefs.line && e.menu is .Some(m) && m.kind is .Sub { .. } && m.pick == 3
             let _ = rows_of(mut e, cols, 14)
             if cols > 20 {
                 // Its own row keeps it, another row of the first menu closes it, a click there runs.
-                e.mouse(terminal.MOUSE_MOVE, x, 3, 0, 0)
+                e.mouse(terminal.MOUSE_MOVE, x, 5, 0, 0)
                 assert e.menu is .Some(m) && m.kind is .Sub { .. }
                 e.mouse(terminal.MOUSE_PRESS, x, 2, 0, 0)
                 assert e.title_full && e.menu is .None
                 e.open_bar(3)
-                e.mouse(terminal.MOUSE_MOVE, x, 3, 0, 0)
+                e.mouse(terminal.MOUSE_MOVE, x, 5, 0, 0)
                 e.mouse(terminal.MOUSE_MOVE, x, 1, 0, 0)
                 assert e.menu is .Some(m) && m.kind is .Bar { .. } && m.pick == 0
             }
@@ -372,13 +372,13 @@ test "the menus change language, all of it, and the choice is kept" {
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
         e.key(terminal.KEY_LEFT, 0)
-        for _k in 0..3u64 { e.key(terminal.KEY_DOWN, 0) }
+        for _k in 0..6u64 { e.key(terminal.KEY_DOWN, 0) }
         e.key(terminal.KEY_RIGHT, 0)
-        assert rows_of(mut e, 100, 24)[4].ends_with("● Français")
+        assert rows_of(mut e, 100, 24)[7].ends_with("● Français")
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
         let r = rows_of(mut e, 100, 24)
-        assert r[0].starts_with("File  Edit  Insert  View  Help") && r[0].ends_with("Ln 1  Col 1  Markdown") && r[5].ends_with("● English")
+        assert r[0].starts_with("File  Edit  Insert  View  Help") && r[0].ends_with("Ln 1  Col 1  Markdown") && r[8].ends_with("● English")
         e.key(terminal.KEY_ESCAPE, 0)
         // No French is left in any menu, list or question.
         let seen = ""
@@ -482,8 +482,8 @@ test "the numbers of the lines hide, and clicks still land right" {
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
         e.key(terminal.KEY_LEFT, 0)
-        for _k in 0..4u64 { e.key(terminal.KEY_DOWN, 0) }
-        assert rows_of(mut e, 80, 14)[5].ends_with("Masquer les numéros de ligne")
+        for _k in 0..2u64 { e.key(terminal.KEY_DOWN, 0) }
+        assert rows_of(mut e, 80, 14)[3].ends_with("☑ Numéros de ligne")
         e.key(terminal.KEY_ENTER, 0)
         let r = rows_of(mut e, 80, 14)
         assert r[1] == "un" && r[2] == "• deux trois" && r[3] == ""
@@ -540,8 +540,8 @@ test "the main keys show at the start, until a key or a click, unless hidden" {
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
         e.key(terminal.KEY_LEFT, 0)
-        for _k in 0..5u64 { e.key(terminal.KEY_DOWN, 0) }
-        assert rows_of(mut e, 80, 14)[6].ends_with("Masquer l'aide au départ")
+        for _k in 0..3u64 { e.key(terminal.KEY_DOWN, 0) }
+        assert rows_of(mut e, 80, 14)[4].ends_with("☑ Aide au départ")
         e.key(terminal.KEY_ENTER, 0)
         let f = open_at("/h/a.md")
         f.config_file = "/h/c/config"
@@ -732,5 +732,58 @@ test "the bottom bar takes a band only to ask or tell something" {
         assert foot_of(mut e) == terminal.Color.Default
         e.note = "dit"
         assert foot_of(mut e) == terminal.palette(236)
+    }
+}
+
+test "in the window, the text grows and shrinks, and the size is kept once it settles" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        let e = open_at("/h/a.md")
+        e.config_file = "/h/c/config"
+        // In a terminal, these keys are the terminal's.
+        e.key('+', CTRL)
+        assert e.prefs.size == 14 && e.note.is_empty()
+        e.open_bar(3)
+        for l in rows_of(mut e, 100, 24) { assert !l.contains("Taille") && !l.contains("Curseur fluide") }
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.in_window = true
+        e.key('+', CTRL)
+        e.key('=', CTRL)
+        assert e.prefs.size == 16 && e.note == "Taille du texte : 16" && body(e) == "un"
+        e.key('-', CTRL)
+        assert e.prefs.size == 15 && (std.sys.Fs.read_text("/h/c/config") catch { _ => "none" }) == "none"
+        e.keep_size()
+        let f = open_at("/h/a.md")
+        f.config_file = "/h/c/config"
+        f.read_config()
+        assert f.prefs.size == 15
+        // It stops at both ends, and goes back at once.
+        e.resize_text(100)
+        assert e.prefs.size == 32
+        e.resize_text(-100)
+        assert e.prefs.size == 8
+        e.key('à', CTRL)
+        assert e.prefs.size == 14
+        // While something is asked too.
+        e.key('f', CTRL)
+        e.key('+', CTRL)
+        assert e.prefs.size == 15 && e.input.is_empty() && e.prompt is .Find
+        e.key(terminal.KEY_ESCAPE, 0)
+        // From the menu, which stays open and shows the size.
+        e.open_bar(3)
+        for _k in 0..5u64 { e.key(terminal.KEY_DOWN, 0) }
+        assert rows_of(mut e, 100, 24)[6].ends_with("15 ▸")
+        e.key(terminal.KEY_RIGHT, 0)
+        e.key(terminal.KEY_ENTER, 0)
+        e.key(terminal.KEY_ENTER, 0)
+        let r = rows_of(mut e, 100, 24)
+        assert e.prefs.size == 17 && r[6].contains("17 ▸") && r[6].contains("Plus grand") && r[8].contains("Normal")
+        // A size that makes no sense in the file is brought back.
+        put("/h/c/config", "size = 900\n")
+        f.read_config()
+        assert f.prefs.size == 32
+        put("/h/c/config", "size = grand\n")
+        f.read_config()
+        assert f.prefs.size == 14
     }
 }

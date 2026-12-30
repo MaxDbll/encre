@@ -1,9 +1,10 @@
-/// The top band of the window on Windows: encre's top row and the window's three buttons, without a
-/// title bar. The host draws the buttons over what encre draws, and asks which parts take the mouse.
+/// The top band of the window: encre's top row, with room around it. On Windows it also has the
+/// window's three buttons, without a title bar: the host draws them over what encre draws, and asks
+/// which parts take the mouse.
 namespace encre_desktop
 
-/// The height of the buttons, and the width of the three, in points. The host sets both.
-priv const BAND: f32 = 32.0
+/// The least height of the band, and the width of the three buttons, in points.
+priv const BAND: f32 = 40.0
 priv const BUTTONS: f32 = 138.0
 /// Where the three round buttons of macOS end, in points. The system draws them over the top row.
 priv const LIGHTS: f32 = 70.0
@@ -21,16 +22,19 @@ priv extern service TitleBar {
     fn set(hwnd: Option<Hwnd>, height: f32, flags: u32, @ptr rects: Option<[f32]>, count: u32) -> u32 = "blood_win_set_titlebar"
 }
 
+/// The height of the band: a large text needs more.
+priv fn band_of(metrics: ui.terminal.CellMetrics) -> f32 { std.num.max(BAND, metrics.cell_h + 12.0) }
+
 /// `metrics` for the text under the band: its row 0 ends with the band, which covers it, so that no
 /// row is under the buttons and a click anywhere in the band is on row 0.
 priv fn below_band(move metrics: ui.terminal.CellMetrics) -> ui.terminal.CellMetrics {
-    metrics.pad_y = std.num.max(BAND - metrics.cell_h, 0.0)
+    metrics.pad_y = band_of(metrics) - metrics.cell_h
     metrics
 }
 
 /// `metrics` for the only row of the band, in its middle.
 priv fn in_band(move metrics: ui.terminal.CellMetrics) -> ui.terminal.CellMetrics {
-    metrics.pad_y = std.num.max((BAND - metrics.cell_h) / 2.0, 0.0)
+    metrics.pad_y = (band_of(metrics) - metrics.cell_h) / 2.0
     metrics
 }
 
@@ -49,8 +53,9 @@ priv fn clickable(row: (u64, u64, u64, u64), open: bool, metrics: ui.terminal.Ce
     let end = std.num.max(width - BUTTONS, 0.0)
     let rects: Vec<f32> = []
     // What is open covers the menus' words, and a press beside it closes it.
+    let tall = band_of(metrics)
     if open {
-        push_part(mut rects, 0.0, end)
+        push_part(mut rects, 0.0, end, tall)
         return rects
     }
     let menus = edge(row.0, metrics, end)
@@ -64,28 +69,28 @@ priv fn clickable(row: (u64, u64, u64, u64), open: bool, metrics: ui.terminal.Ce
     if from - left < GRIP && right - to < GRIP {
         if right - to >= from - left { to = right - GRIP } else { from = left + GRIP }
     }
-    push_part(mut rects, 0.0, left)
-    push_part(mut rects, from, to)
-    push_part(mut rects, right, end)
+    push_part(mut rects, 0.0, left, tall)
+    push_part(mut rects, from, to, tall)
+    push_part(mut rects, right, end, tall)
     rects
 }
 
 /// Where column `col` starts, in points, or `end` when that comes first.
 priv fn edge(col: u64, metrics: ui.terminal.CellMetrics, end: f32) -> f32 { std.num.min(metrics.pad_x + col.to_f32() * metrics.cell_w, end) }
 
-priv fn push_part(mut rects: Vec<f32>, from: f32, to: f32) {
+priv fn push_part(mut rects: Vec<f32>, from: f32, to: f32, tall: f32) {
     if to <= from { return }
-    for side in [from, 0.0, to - from, BAND] { rects.push(side) }
+    for side in [from, 0.0, to - from, tall] { rects.push(side) }
 }
 
 /// Tells the host which parts of the band take the mouse, when they changed.
 priv fn send_parts(mut face: Face, editor: encre.Editor, window: ui.Window) needs { TitleBar } {
-    if std.os.target() != .Windows || !face.banded { return }
+    if std.os.target() != .Windows { return }
     let rects = clickable(editor.top_row(), editor.is_open(), face.pane.metrics, face.width)
     if face.sent is .Some(last) && last == rects { return }
     let hwnd = TitleBar.hwnd_for_host(window.host_handle())
     if hwnd is .None { return }
     let parts: Option<[f32]> = if rects.is_empty() { .None } else { .Some(rects.view_of()) }
     // encre does nothing with F11, so the host keeps it for the full screen.
-    if TitleBar.set(hwnd, BAND, 0, parts, (rects.len() / 4).to_u32()) == 1 { face.sent = .Some(rects) }
+    if TitleBar.set(hwnd, band_of(face.pane.metrics), 0, parts, (rects.len() / 4).to_u32()) == 1 { face.sent = .Some(rects) }
 }

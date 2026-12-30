@@ -181,8 +181,8 @@ fn Editor.screen_row(mut e: Editor) -> Option<u64> {
 
 // --- Drawing ---
 
-/// Rows the title takes: none on a tiny screen.
-fn Editor.head(e: Editor) -> u64 { if e.rows >= 4 { 1 } else { 0 } }
+/// Rows the title takes: none on a tiny screen, but in the window, where it has its own band.
+fn Editor.head(e: Editor) -> u64 { if e.rows >= if e.in_window { 2 } else { 4 } { 1 } else { 0 } }
 
 /// The text for the user, in their language. Both stand side by side, so none is forgotten.
 fn Editor.t(e: Editor, fr: str, en: str) -> str { if e.prefs.english { en.clone() } else { fr.clone() } }
@@ -568,6 +568,15 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
         asked.push(e.input)
         if !e.note.is_empty() { asked.push("   ${e.note}") }
         let _ = terminal.put_str_range(mut g, 0, row, e.cols, asked, 0, asked.len(), told)
+        let end = wide_of(asked)
+        // How many there are, in grey.
+        if e.prompt is .Find | .With && e.note.is_empty() && !e.hits.needle.is_empty() {
+            let count = e.tell_hits()
+            if end + 3 + wide_of(count) <= e.cols {
+                let _ = terminal.put_str(mut g, end + 3, row, count, bar)
+                end += 3 + wide_of(count)
+            }
+        }
         // What else the keys do, on the right, where nothing is in its way.
         let keys: str = match e.prompt {
             .Find => if e.replacing { "" } else { e.t("Tab remplacer ", "Tab replace ") },
@@ -575,7 +584,7 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
             _ => "",
         }
         let w = wide_of(keys)
-        if w > 0 && wide_of(asked) + w + 3 <= e.cols { let _ = terminal.put_str(mut g, e.cols - w, row, keys, bar) }
+        if w > 0 && end + w + 3 <= e.cols { let _ = terminal.put_str(mut g, e.cols - w, row, keys, bar) }
         let typed: str = ask.clone()
         typed.push(e.input)
         terminal.set_cursor(mut g, std.num.min(wide_of(typed), e.cols - 1), row, true)
@@ -628,6 +637,10 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
     e.cols = g.cols
     e.rows = g.rows
     e.follow()
+    if e.prompt is .Find | .With {
+        let needle = if e.prompt is .Find { e.input.clone() } else { e.sought.clone() }
+        e.count_hits(needle)
+    }
     terminal.clear(mut g)
     let sel = e.range()
     let rows = e.text_rows()

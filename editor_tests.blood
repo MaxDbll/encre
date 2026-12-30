@@ -32,12 +32,12 @@ test "replace one, the next, then all" {
         let e = Editor.new("un chat, un Chat\nle chat\nfin", "a.txt", 60, 10)
         e.key('h', c)
         type_all(mut e, "chat")
-        assert screen_row(mut e, 60, 10, 9) == "Remplacer : chat"
+        assert screen_row(mut e, 60, 10, 9) == "Remplacer : chat   3 résultats"
         // The first one shows, and waits.
         e.key(terminal.KEY_ENTER, 0)
         assert e.range() == .Some((Pos { line: 0, col: 3 }, Pos { line: 0, col: 7 }))
         type_all(mut e, "chien")
-        assert screen_row(mut e, 60, 10, 9).starts_with("Remplacer : chat   Par : chien ")
+        assert screen_row(mut e, 60, 10, 9).starts_with("Remplacer : chat   Par : chien   1 sur 3")
         e.key(terminal.KEY_ENTER, 0)
         assert saved_text(e) == "un chien, un Chat\nle chat\nfin" && e.range() is .Some((a, _)) && a == (Pos { line: 0, col: 13 })
         // Back to what is looked for, and again: nothing is lost, nor replaced.
@@ -52,6 +52,44 @@ test "replace one, the next, then all" {
         assert saved_text(e) == "un chien, un Chat\nle chat\nfin"
         e.key('z', c)
         assert saved_text(e) == "un chat, un Chat\nle chat\nfin"
+    }
+}
+
+test "the search tells how many there are, and which one it is on" {
+    provide { std.sys.MemFs } {
+        let c = terminal.MOD_CTRL
+        let e = Editor.new("un chat, un Chat\nle chat\nfin", "a.txt", 80, 10)
+        e.key('f', c)
+        assert !screen_row(mut e, 80, 10, 9).contains("résultat")
+        type_all(mut e, "chat")
+        assert screen_row(mut e, 80, 10, 9).starts_with("Chercher : chat   3 résultats ")
+        for told in ["1 sur 3", "2 sur 3", "3 sur 3", "1 sur 3"] {
+            e.key(terminal.KEY_ENTER, 0)
+            assert screen_row(mut e, 80, 10, 9).starts_with("Chercher : chat   $told ")
+        }
+        // Never over the rest, and out first when there is no room.
+        assert screen_row(mut e, 30, 10, 9) == "Chercher : chat   1 sur 3" && screen_row(mut e, 20, 10, 9) == "Chercher : chat"
+        type_all(mut e, "z")
+        assert screen_row(mut e, 80, 10, 9).starts_with("Chercher : chatz   aucun résultat ")
+        e.key(terminal.KEY_BACKSPACE, 0)
+        e.key(terminal.KEY_ENTER, 0)
+        e.key(terminal.KEY_ESCAPE, 0)
+        // F3 tells it too, and a change in the text counts.
+        e.key(terminal.KEY_F1 + 2, 0)
+        assert e.note == "3 sur 3"
+        e.key('x', 0)
+        assert saved_text(e) == "un chat, un Chat\nle x\nfin"
+        e.key(terminal.KEY_F1 + 2, 0)
+        assert e.note == "1 sur 2"
+        // Past the most that is counted.
+        let many = ""
+        for _i in 0..HITS_MAX + 5 { many.push("a ") }
+        e = Editor.new(many, "a.txt", 80, 10)
+        e.key('f', c)
+        type_all(mut e, "a")
+        assert screen_row(mut e, 80, 10, 9).starts_with("Chercher : a   9999+ résultats ")
+        e.key(terminal.KEY_ENTER, 0)
+        assert screen_row(mut e, 80, 10, 9).starts_with("Chercher : a   1 sur 9999+ ")
     }
 }
 

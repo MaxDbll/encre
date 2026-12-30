@@ -18,12 +18,20 @@ priv fn widest_grip(rects: Vec<f32>, width: f32) -> f32 {
 test "the text starts under the band, and the band is row 0 for the mouse" {
     let metrics = below_band(cells())
     let size = metrics.grid_for(880.0, 600.0)
-    assert metrics.pad_y + metrics.cell_h == 32.0 && size.rows == 28
-    assert metrics.hit_cell(100.0, 0.0, size).1 == 0 && metrics.hit_cell(100.0, 31.9, size).1 == 0
-    assert metrics.hit_cell(100.0, 32.1, size).1 == 1 && metrics.hit_cell(100.0, 52.1, size).1 == 2
+    assert metrics.pad_y + metrics.cell_h == 40.0 && size.rows == 28
+    assert metrics.hit_cell(100.0, 0.0, size).1 == 0 && metrics.hit_cell(100.0, 39.9, size).1 == 0
+    assert metrics.hit_cell(100.0, 40.1, size).1 == 1 && metrics.hit_cell(100.0, 60.1, size).1 == 2
     // Its only row is in the middle, with as many columns.
     let top = in_band(cells())
-    assert top.pad_y == 6.0 && top.grid_for(880.0, 32.0) == vt.GridSize.new(1, size.cols)
+    assert top.pad_y == 10.0 && top.grid_for(880.0, 40.0) == vt.GridSize.new(1, size.cols)
+}
+
+test "the band grows with the text" {
+    let large = ui.terminal.CellMetrics { cell_w: 20.0, cell_h: 44.0, ..ui.terminal.CellMetrics.default_mono() }
+    assert band_of(cells()) == 40.0 && band_of(large) == 56.0
+    assert below_band(large).pad_y == 12.0 && in_band(large).pad_y == 6.0
+    assert below_band(large).hit_cell(100.0, 55.9, vt.GridSize.new(3, 20)).1 == 0
+    assert clickable((3u64, 5u64, 9u64, 12u64), true, large, 880.0) == [0.0f32, 0.0, 742.0, 56.0]
 }
 
 test "columns under the buttons are counted, even in part" {
@@ -35,12 +43,12 @@ test "columns under the buttons are counted, even in part" {
 
 test "the menus, the title and the infos take the mouse, the rest drags" {
     let rects = clickable((30u64, 50u64, 54u64, 70u64), false, cells(), 880.0)
-    assert rects == [0.0f32, 0.0, 250.0, 32.0, 410.0, 0.0, 32.0, 32.0, 570.0, 0.0, 172.0, 32.0]
+    assert rects == [0.0f32, 0.0, 250.0, 40.0, 410.0, 0.0, 32.0, 40.0, 570.0, 0.0, 172.0, 40.0]
     // Without infos there is nothing at the right.
     rects = clickable((30u64, 50u64, 54u64, 91u64), false, cells(), 880.0)
     assert rects.len() == 12 && rects[8] == 738.0
     // An open menu keeps the mouse, up to the buttons.
-    assert clickable((30u64, 50u64, 54u64, 70u64), true, cells(), 880.0) == [0.0f32, 0.0, 742.0, 32.0]
+    assert clickable((30u64, 50u64, 54u64, 70u64), true, cells(), 880.0) == [0.0f32, 0.0, 742.0, 40.0]
 }
 
 test "the window can always be dragged" {

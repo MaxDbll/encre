@@ -116,6 +116,10 @@ priv fn input(mut editor: encre.Editor, mut mouse: Mouse, metrics: ui.terminal.C
     if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
         let steps = (mouse.wheel / 3).abs().to_u64()
         mouse.wheel %= 3
+        if mods & terminal.MOD_CTRL != 0 {
+            editor.zoom(if kind == terminal.MOUSE_SCROLL_UP { steps.to_i64() } else { -steps.to_i64() })
+            return true
+        }
         for _step in 0..steps { editor.mouse(kind, col, row, mods, now) }
     } else {
         editor.mouse(kind, col, row, mods, now)

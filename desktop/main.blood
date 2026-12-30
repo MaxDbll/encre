@@ -2,7 +2,6 @@ namespace encre_desktop
 
 priv const WIDTH: f32 = 880.0
 priv const HEIGHT: f32 = 600.0
-priv const FONT_SIZE: f32 = 14.0
 /// The width of the cursor, as the pane draws it.
 priv const BAR: f32 = 2.0
 
@@ -10,12 +9,15 @@ priv const BAR: f32 = 2.0
 struct Face {
     pane: ui.terminal.PaneState,
     screen: terminal.Screen,
-    /// Whether the window's own buttons are on the top row. `top` then draws that row apart, as it is
-    /// taller than the others.
-    banded: bool,
+    /// The top row, drawn apart as it is taller than the others.
     top: ui.terminal.PaneState,
     line: terminal.Screen,
+    /// Whether the window's own buttons are on it.
+    capped: bool,
     width: f32 = WIDTH,
+    height: f32 = HEIGHT,
+    /// The size of the text, in points.
+    size: u64,
     /// The parts of the band last sent to the host.
     sent: Option<Vec<f32>> = .None,
     glide: Glide = Glide {},
@@ -47,12 +49,12 @@ priv fn colours() -> ui.terminal.Theme {
     theme
 }
 
-priv fn Face.new(metrics: ui.terminal.CellMetrics, bold: u8, banded: bool) -> Face {
-    let size = (if banded { below_band(metrics) } else { metrics }).grid_for(WIDTH, HEIGHT)
+priv fn Face.new(metrics: ui.terminal.CellMetrics, points: u64, bold: u8, capped: bool) -> Face {
+    let size = below_band(metrics).grid_for(WIDTH, HEIGHT)
     let row = vt.GridSize.new(1, size.cols)
     let face = Face {
         pane: ui.terminal.PaneState.new(size.rows, size.cols, .Dark), screen: new_screen(size),
-        banded,
+        capped, size: points,
         top: ui.terminal.PaneState.new(1, size.cols, .Dark), line: new_screen(row),
         cell: (0, 0),
     }
@@ -65,15 +67,23 @@ priv fn Face.new(metrics: ui.terminal.CellMetrics, bold: u8, banded: bool) -> Fa
 }
 
 priv fn Face.set_metrics(mut face: Face, metrics: ui.terminal.CellMetrics) {
-    face.pane.set_metrics(if face.banded { below_band(metrics) } else { metrics }, FONT_SIZE)
-    if face.banded { face.top.set_metrics(in_band(metrics), FONT_SIZE) }
+    face.pane.set_metrics(below_band(metrics), face.size.to_f32())
+    face.top.set_metrics(in_band(metrics), face.size.to_f32())
 }
 
-priv fn measure(window: ui.Window, headless: bool) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+/// Fits the rows and columns to the window and to the size of the text.
+priv fn Face.fit(mut face: Face, window: ui.Window, now: u64, mut actions: Vec<ui.terminal.PaneAction>) needs { ui.WindowHost } {
+    face.set_metrics(measure(window, false, face.size))
+    face.pane.handle_input(.Resize { width_pt: face.width, height_pt: face.height }, now, mut actions)
+    face.top.handle_input(.Resize { width_pt: face.width, height_pt: band_of(face.pane.metrics) }, now, mut actions)
+}
+
+priv fn measure(window: ui.Window, headless: bool, points: u64) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
     let metrics = ui.terminal.CellMetrics.default_mono()
-    let width = window.measure_text("MMMMMMMMMM", FONT_SIZE, ui.FACE_MONO, "") / 10.0
+    let size = points.to_f32()
+    let width = window.measure_text("MMMMMMMMMM", size, ui.FACE_MONO, "") / 10.0
     if width >= 2.0 { metrics.cell_w = width }
-    if window.font_metrics(FONT_SIZE, ui.FACE_MONO) is .Some(font) && font.valid() {
+    if window.font_metrics(size, ui.FACE_MONO) is .Some(font) && font.valid() {
         metrics.cell_h = std.num.max(font.line_h() * 1.12, 8.0)
         metrics.ascent = font.ascent
         metrics.descent = font.descent
@@ -94,9 +104,8 @@ priv fn draw(face: Face, mut view: ui.View<u8>) {
                 })
             }
         }
-        if !face.banded { return }
         // It has the background of the pane, whose row 0 is blank under it.
-        view.col("band", ui.Box { h: .Fixed { pt: BAND } }) { mut view =>
+        view.col("band", ui.Box { h: .Fixed { pt: band_of(face.pane.metrics) } }) { mut view =>
             ui.terminal.view_pane(face.top, mut view)
         }
     }
@@ -108,20 +117,18 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     let size = face.pane.term.size()
     face.screen.fit(size.cols.to_u16(), size.rows.to_u16())
     let metrics = face.pane.metrics
-    editor.buttons = if face.banded { covered(metrics, face.width, size.cols) } else { 0u64 }
+    editor.buttons = if face.capped { covered(metrics, face.width, size.cols) } else { 0u64 }
     if std.os.macos() { editor.lights = lit(metrics) }
     editor.cell_w = std.num.max(1, (metrics.cell_w * metrics.scale_factor + 0.5).to_u64())
     editor.cell_h = std.num.max(1, (metrics.cell_h * metrics.scale_factor + 0.5).to_u64())
     editor.look_for_picture()
     editor.draw(mut face.screen.grid)
-    if face.banded {
-        terminal.clear_rect(mut face.screen.grid, ui.tokens.Area { x: 0, y: 0, w: size.cols.to_u16(), h: 1 }, terminal.default_style())
-        face.line.fit(size.cols.to_u16(), 1)
-        terminal.clear(mut face.line.grid)
-        editor.draw_head(mut face.line.grid)
-        terminal.hide_cursor(mut face.line.grid)
-        show(mut face.top, mut face.line, now, mut actions)
-    }
+    terminal.clear_rect(mut face.screen.grid, ui.tokens.Area { x: 0, y: 0, w: size.cols.to_u16(), h: 1 }, terminal.default_style())
+    face.line.fit(size.cols.to_u16(), 1)
+    terminal.clear(mut face.line.grid)
+    editor.draw_head(mut face.line.grid)
+    terminal.hide_cursor(mut face.line.grid)
+    show(mut face.top, mut face.line, now, mut actions)
     let cell = (face.screen.grid.cursor_col, face.screen.grid.cursor_row)
     if cell != face.cell {
         // One that moves must not blink out on its way.
@@ -151,7 +158,7 @@ priv fn show(mut pane: ui.terminal.PaneState, mut screen: terminal.Screen, now: 
 priv fn render(mut face: Face, editor: encre.Editor, mut scene: ui.Scene<u8>, mut window: ui.Window, offscreen: bool) needs { ui.WindowHost, TitleBar } {
     if !offscreen { send_parts(mut face, editor, window) }
     face.pane.flush_snapshot()
-    if face.banded { face.top.flush_snapshot() }
+    face.top.flush_snapshot()
     if face.pane.has_pending_media_sync() { face.pane.sync_gpu_media(mut window) }
     scene.invalidate()
     let kind = scene.step_host_with(face, mut window, draw)
@@ -159,18 +166,18 @@ priv fn render(mut face: Face, editor: encre.Editor, mut scene: ui.Scene<u8>, mu
         if offscreen { let _ = window.present_offscreen(mut scene, kind, false) }
         else { let _ = window.present(mut scene, kind, scene.wants_frame()) }
         face.pane.mark_presented()
-        if face.banded { face.top.mark_presented() }
+        face.top.mark_presented()
     }
 }
 
 priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.WindowHost, TitleBar, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let headless = screenshot.is_some()
     // Elsewhere the desktop decides what a title bar looks like.
-    let banded = !headless && std.os.target() == .Windows
+    let capped = !headless && std.os.target() == .Windows
     let mode: ui.SurfaceMode = if headless {
         .Headless { scale: .Retina2x }
     } else {
-        .Standard { unified_toolbar: banded, min_w_pt: 240.0, min_h_pt: 140.0 }
+        .Standard { unified_toolbar: capped, min_w_pt: 240.0, min_h_pt: 140.0 }
     }
     let window = ui.Window.open(WIDTH, HEIGHT, "encre", .Dark, mode)
     if !window.is_open() {
@@ -178,14 +185,14 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
         return 1
     }
     let bold = bold_of(mut window)
-    let face = Face.new(measure(window, headless), bold, banded)
+    let face = Face.new(measure(window, headless, editor.prefs.size), editor.prefs.size, bold, capped)
     let size = face.pane.term.size()
     let scene = ui.Scene.open<u8>(64, WIDTH, HEIGHT)
     let actions: Vec<ui.terminal.PaneAction> = []
     let now = std.sys.Clock.now()
     // The editor owns scrolling, and the pane only presents the current screen.
     face.pane.feed_deferred("\x1b[?1049h\x1b[5 q", now, mut actions)
-    if banded { face.top.feed_deferred("\x1b[?1049h", now, mut actions) }
+    face.top.feed_deferred("\x1b[?1049h", now, mut actions)
     editor.cols = size.cols
     editor.rows = size.rows
     editor.hint = true
@@ -211,6 +218,7 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
         editor.remember()
         encre.Courier.leave(std.mem.replace(mut courier, edit(mut editor, mut face, mut window, mut scene)))
         editor.keep_place()
+        editor.keep_size()
     }
     face.pane.release_gpu_media(mut window)
     scene.close()
@@ -245,9 +253,8 @@ priv fn edit(mut editor: encre.Editor, mut face: Face, mut window: ui.Window, mu
                 let width = event.a.to_f32() / 16.0
                 let height = event.b.to_f32() / 16.0
                 face.width = width
-                face.set_metrics(measure(window, false))
-                face.pane.handle_input(.Resize { width_pt: width, height_pt: height }, now, mut actions)
-                if face.banded { face.top.handle_input(.Resize { width_pt: width, height_pt: BAND }, now, mut actions) }
+                face.height = height
+                face.fit(window, now, mut actions)
                 scene.input_with(mut face, .Resize { width, height }, draw, on)
                 redraw = true
             } else if event.kind == ui.engine.EV_FOCUS || event.kind == ui.engine.EV_BLUR {
@@ -261,9 +268,15 @@ priv fn edit(mut editor: encre.Editor, mut face: Face, mut window: ui.Window, mu
             if editor.done { break }
         }
         if editor.done { break }
+        if count == 0 { editor.keep_size() }
         let old_size = face.pane.term.size()
+        if editor.prefs.size != face.size {
+            face.size = editor.prefs.size
+            face.fit(window, now, mut actions)
+            redraw = true
+        }
         face.pane.tick(now, mut actions)
-        if face.banded { face.top.tick(now, mut actions) }
+        face.top.tick(now, mut actions)
         if old_size != face.pane.term.size() { redraw = true }
         if editor.wants_picture() {
             if editor.load_picture() is .Some(data) { face.pane.feed_deferred(data.view_of(), now, mut actions) }

@@ -23,6 +23,8 @@ pub struct Doc {
     priv saved: Option<u64>,
     /// Whether the next typed character may join the last edit.
     priv merge: bool,
+    /// How many times the text has changed.
+    pub changes: u64 = 0,
 }
 
 /// Splits on `\n`; "a\n" gives "a" and "".
@@ -114,6 +116,7 @@ pub fn Doc.text_range(d: Doc, a: Pos, b: Pos) -> str {
 
 /// Replaces the text between `a` and `b`, without history. Returns the end of the new text.
 priv fn Doc.splice(mut d: Doc, a: Pos, b: Pos, text: str) -> Pos {
+    d.changes += 1
     let joined: str = d.lines[a.line][0..a.col].clone()
     joined.push(text)
     let tail_len = d.lines[b.line].len() - b.col
@@ -232,6 +235,22 @@ pub fn Doc.find_back(d: Doc, needle: str, from: Pos) -> Option<Pos> {
         if found.is_some() { return found }
     }
     .None
+}
+
+/// Every match from the start, `most` at most, and whether there are more. Ignores case.
+pub fn Doc.find_all(d: Doc, needle: str, most: u64) -> (Vec<Pos>, bool) {
+    let out: Vec<Pos> = []
+    if needle.is_empty() { return (out, false) }
+    for line in 0..d.lines.len() {
+        let at: u64 = 0
+        loop {
+            let hit = match try d.lines[line].find_fold_from(needle, at) { .Ok(col) => col, .Err(_) => break }
+            if out.len() == most { return (out, true) }
+            out.push(Pos { line, col: hit })
+            at = std.num.min(hit + needle.len(), d.lines[line].len())
+        }
+    }
+    (out, false)
 }
 
 /// The next match after `from`, going round the end of the text. Ignores case.
