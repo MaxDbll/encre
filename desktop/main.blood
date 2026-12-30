@@ -4,6 +4,41 @@ priv const WIDTH: f32 = 880.0
 priv const HEIGHT: f32 = 600.0
 priv const FONT_SIZE: f32 = 14.0
 
+/// What the window shows: the screen of the editor and the pane that draws it.
+struct Face {
+    pane: ui.terminal.PaneState,
+    screen: terminal.Screen,
+    /// Whether the window's own buttons are on the top row. `top` then draws that row apart, as it is
+    /// taller than the others.
+    banded: bool,
+    top: ui.terminal.PaneState,
+    line: terminal.Screen,
+    width: f32 = WIDTH,
+    /// The parts of the band last sent to the host.
+    sent: Option<Vec<f32>> = .None,
+}
+
+priv fn new_screen(size: vt.GridSize) -> terminal.Screen {
+    terminal.Screen.from_caps(terminal.caps_for("xterm-kitty", "truecolor", .None, .None), .Dark, size.cols.to_u16(), size.rows.to_u16())
+}
+
+priv fn Face.new(metrics: ui.terminal.CellMetrics, banded: bool) -> Face {
+    let size = (if banded { below_band(metrics) } else { metrics }).grid_for(WIDTH, HEIGHT)
+    let row = vt.GridSize.new(1, size.cols)
+    let face = Face {
+        pane: ui.terminal.PaneState.new(size.rows, size.cols, .Dark), screen: new_screen(size),
+        banded,
+        top: ui.terminal.PaneState.new(1, size.cols, .Dark), line: new_screen(row),
+    }
+    face.set_metrics(metrics)
+    face
+}
+
+priv fn Face.set_metrics(mut face: Face, metrics: ui.terminal.CellMetrics) {
+    face.pane.set_metrics(if face.banded { below_band(metrics) } else { metrics }, FONT_SIZE)
+    if face.banded { face.top.set_metrics(in_band(metrics), FONT_SIZE) }
+}
+
 priv fn measure(window: ui.Window, headless: bool) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
     let metrics = ui.terminal.CellMetrics.default_mono()
     let width = window.measure_text("MMMMMMMMMM", FONT_SIZE, ui.FACE_MONO, "") / 10.0
@@ -18,101 +53,128 @@ priv fn measure(window: ui.Window, headless: bool) -> ui.terminal.CellMetrics ne
     metrics
 }
 
-priv fn draw(pane: ui.terminal.PaneState, mut view: ui.View<u8>) {
-    ui.terminal.view_pane(pane, mut view)
+priv fn draw(face: Face, mut view: ui.View<u8>) {
+    if !face.banded {
+        ui.terminal.view_pane(face.pane, mut view)
+        return
+    }
+    view.stack("window", ui.Box.fill()) { mut view =>
+        ui.terminal.view_pane(face.pane, mut view)
+        // It has the background of the pane, whose row 0 is blank under it.
+        view.col("band", ui.Box { h: .Fixed { pt: BAND } }) { mut view =>
+            ui.terminal.view_pane(face.top, mut view)
+        }
+    }
 }
 
-priv fn on(mut _pane: ui.terminal.PaneState, move _msg: u8, move cmds: ui.Cmds<u8>) -> ui.Cmds<u8> { cmds }
+priv fn on(mut _face: Face, move _msg: u8, move cmds: ui.Cmds<u8>) -> ui.Cmds<u8> { cmds }
 
-priv fn draw_editor(mut editor: encre.Editor, mut screen: terminal.Screen, mut pane: ui.terminal.PaneState, now: u64, mut actions: Vec<ui.terminal.PaneAction>) needs { std.sys.Fs } {
-    let size = pane.term.size()
-    screen.fit(size.cols.to_u16(), size.rows.to_u16())
-    let metrics = pane.metrics
+priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut actions: Vec<ui.terminal.PaneAction>) needs { std.sys.Fs } {
+    let size = face.pane.term.size()
+    face.screen.fit(size.cols.to_u16(), size.rows.to_u16())
+    let metrics = face.pane.metrics
+    editor.buttons = if face.banded { covered(metrics, face.width, size.cols) } else { 0u64 }
     editor.cell_w = std.num.max(1, (metrics.cell_w * metrics.scale_factor + 0.5).to_u64())
     editor.cell_h = std.num.max(1, (metrics.cell_h * metrics.scale_factor + 0.5).to_u64())
     editor.look_for_picture()
-    editor.draw(mut screen.grid)
+    editor.draw(mut face.screen.grid)
+    if face.banded {
+        terminal.clear_rect(mut face.screen.grid, ui.tokens.Area { x: 0, y: 0, w: size.cols.to_u16(), h: 1 }, terminal.default_style())
+        face.line.fit(size.cols.to_u16(), 1)
+        terminal.clear(mut face.line.grid)
+        editor.draw_head(mut face.line.grid)
+        terminal.hide_cursor(mut face.line.grid)
+        show(mut face.top, mut face.line, now, mut actions)
+    }
     let places = std.mem.take(mut editor.out)
     places.push(editor.place_pictures())
-    pane.feed_deferred(places, now, mut actions)
+    face.pane.feed_deferred(places, now, mut actions)
+    show(mut face.pane, mut face.screen, now, mut actions)
+}
+
+/// Sends a drawn screen to its pane.
+priv fn show(mut pane: ui.terminal.PaneState, mut screen: terminal.Screen, now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
     // Each editor draw is a new revision, even if several events fall in the same clock tick.
     let revision = if screen.drawn is .Some(frame) { frame.rev + 1 } else { 1u64 }
     if screen.present(revision) != 0 { pane.feed_deferred(screen.out.view_of(), now, mut actions) }
 }
 
-priv fn render(mut pane: ui.terminal.PaneState, mut scene: ui.Scene<u8>, mut window: ui.Window, offscreen: bool) needs { ui.WindowHost } {
-    pane.flush_snapshot()
-    if pane.has_pending_media_sync() { pane.sync_gpu_media(mut window) }
+priv fn render(mut face: Face, editor: encre.Editor, mut scene: ui.Scene<u8>, mut window: ui.Window, offscreen: bool) needs { ui.WindowHost, TitleBar } {
+    if !offscreen { send_parts(mut face, editor, window) }
+    face.pane.flush_snapshot()
+    if face.banded { face.top.flush_snapshot() }
+    if face.pane.has_pending_media_sync() { face.pane.sync_gpu_media(mut window) }
     scene.invalidate()
-    let kind = scene.step_host_with(pane, mut window, draw)
+    let kind = scene.step_host_with(face, mut window, draw)
     if !(kind is .Idle) {
         if offscreen { let _ = window.present_offscreen(mut scene, kind, false) }
         else { let _ = window.present(mut scene, kind, scene.wants_frame()) }
-        pane.mark_presented()
+        face.pane.mark_presented()
+        if face.banded { face.top.mark_presented() }
     }
 }
 
-priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.WindowHost, TitleBar, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let headless = screenshot.is_some()
+    // Elsewhere the desktop decides what a title bar looks like.
+    let banded = !headless && std.os.target() == .Windows
     let mode: ui.SurfaceMode = if headless {
         .Headless { scale: .Retina2x }
     } else {
-        .Standard { min_w_pt: 240.0, min_h_pt: 140.0 }
+        .Standard { unified_toolbar: banded, min_w_pt: 240.0, min_h_pt: 140.0 }
     }
     let window = ui.Window.open(WIDTH, HEIGHT, "encre", .Dark, mode)
     if !window.is_open() {
         std.sys.Stdio.eprintln("encre-desktop: cannot open window")
         return 1
     }
-    let metrics = measure(window, headless)
-    let size = metrics.grid_for(WIDTH, HEIGHT)
-    let pane = ui.terminal.PaneState.new(size.rows, size.cols, .Dark)
-    pane.set_metrics(metrics, FONT_SIZE)
+    let face = Face.new(measure(window, headless), banded)
+    let size = face.pane.term.size()
     let scene = ui.Scene.open<u8>(64, WIDTH, HEIGHT)
-    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm-kitty", "truecolor", .None, .None), .Dark, size.cols.to_u16(), size.rows.to_u16())
     let actions: Vec<ui.terminal.PaneAction> = []
     let now = std.sys.Clock.now()
     // The editor owns scrolling, and the pane only presents the current screen.
-    pane.feed_deferred("\x1b[?1049h\x1b[5 q", now, mut actions)
+    face.pane.feed_deferred("\x1b[?1049h\x1b[5 q", now, mut actions)
+    if banded { face.top.feed_deferred("\x1b[?1049h", now, mut actions) }
     editor.cols = size.cols
     editor.rows = size.rows
     editor.hint = true
     if !headless { editor.find_place() }
-    draw_editor(mut editor, mut screen, mut pane, now, mut actions)
+    draw_editor(mut editor, mut face, now, mut actions)
 
     let status: u8 = 0
     if screenshot is .Some(path) {
         // Loading changes the row layout, so draw again until the visible pictures have settled.
         while editor.wants_picture() {
-            if editor.load_picture() is .Some(data) { pane.feed_deferred(data.view_of(), now, mut actions) }
-            draw_editor(mut editor, mut screen, mut pane, now, mut actions)
+            if editor.load_picture() is .Some(data) { face.pane.feed_deferred(data.view_of(), now, mut actions) }
+            draw_editor(mut editor, mut face, now, mut actions)
             actions.clear()
         }
-        render(mut pane, mut scene, mut window, true)
+        render(mut face, editor, mut scene, mut window, true)
         if !window.screenshot(path) {
             std.sys.Stdio.eprintln("encre-desktop: cannot write screenshot $path")
             status = 1
         }
     } else {
-        render(mut pane, mut scene, mut window, false)
+        render(mut face, editor, mut scene, mut window, false)
         editor.remember()
-        edit(mut editor, mut screen, mut pane, mut window, mut scene)
+        edit(mut editor, mut face, mut window, mut scene)
         editor.keep_place()
     }
-    pane.release_gpu_media(mut window)
+    face.pane.release_gpu_media(mut window)
     scene.close()
     window.close()
     status
 }
 
-priv fn edit(mut editor: encre.Editor, mut screen: terminal.Screen, mut pane: ui.terminal.PaneState, mut window: ui.Window, mut scene: ui.Scene<u8>) needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn edit(mut editor: encre.Editor, mut face: Face, mut window: ui.Window, mut scene: ui.Scene<u8>) needs { ui.WindowHost, TitleBar, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let events = Vec.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let actions: Vec<ui.terminal.PaneAction> = []
     let mouse = Mouse {}
     let coming: Option<encre.Fetch> = .None
     while !editor.done {
         let now = std.sys.Clock.now()
-        let deadline = pane.next_tick_deadline_ns(now) ?? (now + 250_000_000)
+        let deadline = face.pane.next_tick_deadline_ns(now) ?? (now + 250_000_000)
         let wait = if editor.wants_picture() { 0u64 } else {
             std.num.min(if coming.is_some() { 20u64 } else { 250u64 }, (deadline.saturating_sub(now) + 999_999) / 1_000_000)
         }
@@ -124,35 +186,38 @@ priv fn edit(mut editor: encre.Editor, mut screen: terminal.Screen, mut pane: ui
             if event.kind == ui.engine.EV_RESIZE {
                 let width = event.a.to_f32() / 16.0
                 let height = event.b.to_f32() / 16.0
-                pane.set_metrics(measure(window, false), FONT_SIZE)
-                pane.handle_input(.Resize { width_pt: width, height_pt: height }, now, mut actions)
-                scene.input_with(mut pane, .Resize { width, height }, draw, on)
+                face.width = width
+                face.set_metrics(measure(window, false))
+                face.pane.handle_input(.Resize { width_pt: width, height_pt: height }, now, mut actions)
+                if face.banded { face.top.handle_input(.Resize { width_pt: width, height_pt: BAND }, now, mut actions) }
+                scene.input_with(mut face, .Resize { width, height }, draw, on)
                 redraw = true
             } else if event.kind == ui.engine.EV_FOCUS || event.kind == ui.engine.EV_BLUR {
                 if event.kind == ui.engine.EV_BLUR { mouse.held = false }
-                pane.handle_input(.Focus(event.kind == ui.engine.EV_FOCUS), now, mut actions)
-            } else if input(mut editor, mut mouse, pane.metrics, window, event, now) {
+                face.pane.handle_input(.Focus(event.kind == ui.engine.EV_FOCUS), now, mut actions)
+            } else if input(mut editor, mut mouse, face.pane.metrics, window, event, now) {
                 respond(mut editor, window)
                 redraw = true
             }
             if editor.done { break }
         }
         if editor.done { break }
-        let old_size = pane.term.size()
-        pane.tick(now, mut actions)
-        if old_size != pane.term.size() { redraw = true }
+        let old_size = face.pane.term.size()
+        face.pane.tick(now, mut actions)
+        if face.banded { face.top.tick(now, mut actions) }
+        if old_size != face.pane.term.size() { redraw = true }
         if editor.wants_picture() {
-            if editor.load_picture() is .Some(data) { pane.feed_deferred(data.view_of(), now, mut actions) }
+            if editor.load_picture() is .Some(data) { face.pane.feed_deferred(data.view_of(), now, mut actions) }
             redraw = true
         }
         let (data, changed) = encre.pump_pictures(mut editor, mut coming)
-        if data is .Some(bytes) { pane.feed_deferred(bytes.view_of(), now, mut actions) }
+        if data is .Some(bytes) { face.pane.feed_deferred(bytes.view_of(), now, mut actions) }
         if redraw || changed {
-            draw_editor(mut editor, mut screen, mut pane, now, mut actions)
+            draw_editor(mut editor, mut face, now, mut actions)
             editor.remember()
         }
-        if redraw || changed || pane.dirty || pane.has_pending_media_sync() {
-            render(mut pane, mut scene, mut window, false)
+        if redraw || changed || face.pane.dirty || face.pane.has_pending_media_sync() {
+            render(mut face, editor, mut scene, mut window, false)
         }
         actions.clear()
     }
@@ -160,7 +225,7 @@ priv fn edit(mut editor: encre.Editor, mut screen: terminal.Screen, mut pane: ui
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, encre.Win } {
+    provide { std.sys.Host, ui.WindowHost, encre.Win, TitleBar } {
         let args = std.os.args()
         let shot = args.len() > 0 && args[0] == "--screenshot"
         if (shot && (args.len() < 2 || args.len() > 3)) || (!shot && args.len() > 1) {

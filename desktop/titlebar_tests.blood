@@ -1,0 +1,83 @@
+namespace encre_desktop
+
+priv fn cells() -> ui.terminal.CellMetrics {
+    ui.terminal.CellMetrics { cell_w: 8.0, cell_h: 20.0, ..ui.terminal.CellMetrics.default_mono() }
+}
+
+/// The widest part of the band left of the buttons that drags the window.
+priv fn widest_grip(rects: Vec<f32>, width: f32) -> f32 {
+    let best: f32 = 0.0
+    let at: f32 = 0.0
+    for i in 0..rects.len() / 4 {
+        best = std.num.max(best, rects[i * 4] - at)
+        at = rects[i * 4] + rects[i * 4 + 2]
+    }
+    std.num.max(best, width - 138.0 - at)
+}
+
+test "the text starts under the band, and the band is row 0 for the mouse" {
+    let metrics = below_band(cells())
+    let size = metrics.grid_for(880.0, 600.0)
+    assert metrics.pad_y + metrics.cell_h == 32.0 && size.rows == 28
+    assert metrics.hit_cell(100.0, 0.0, size).1 == 0 && metrics.hit_cell(100.0, 31.9, size).1 == 0
+    assert metrics.hit_cell(100.0, 32.1, size).1 == 1 && metrics.hit_cell(100.0, 52.1, size).1 == 2
+    // Its only row is in the middle, with as many columns.
+    let top = in_band(cells())
+    assert top.pad_y == 6.0 && top.grid_for(880.0, 32.0) == vt.GridSize.new(1, size.cols)
+}
+
+test "columns under the buttons are counted, even in part" {
+    // The buttons start at 742 points, inside column 91.
+    assert covered(cells(), 880.0, 107) == 16
+    assert covered(cells(), 876.0, 107) == 16 && covered(cells(), 875.0, 107) == 17
+    assert covered(cells(), 100.0, 10) == 10
+}
+
+test "the menus, the title and the infos take the mouse, the rest drags" {
+    let rects = clickable((30u64, 50u64, 54u64, 70u64), false, cells(), 880.0)
+    assert rects == [0.0f32, 0.0, 250.0, 32.0, 410.0, 0.0, 32.0, 32.0, 570.0, 0.0, 172.0, 32.0]
+    // Without infos there is nothing at the right.
+    rects = clickable((30u64, 50u64, 54u64, 91u64), false, cells(), 880.0)
+    assert rects.len() == 12 && rects[8] == 738.0
+    // An open menu keeps the mouse, up to the buttons.
+    assert clickable((30u64, 50u64, 54u64, 70u64), true, cells(), 880.0) == [0.0f32, 0.0, 742.0, 32.0]
+}
+
+test "the window can always be dragged" {
+    for width in [240.0f32, 300.0, 420.0, 560.0, 880.0, 1600.0] {
+        let cols = cells().grid_for(width, 600.0).cols
+        let end = cols - covered(cells(), width, cols)
+        for menus in [0u64, 20, 41] {
+            for title in 0..=end {
+                for wide in [0u64, 4, 30, 200] {
+                    for infos in [0u64, 16, 28] {
+                        let row = (std.num.min(menus, end), title, std.num.min(title + wide, end), end - std.num.min(infos, end))
+                        let rects = clickable(row, false, cells(), width)
+                        assert widest_grip(rects, width) >= 40.0
+                        // The parts follow each other, and stop before the buttons.
+                        let at: f32 = 0.0
+                        for i in 0..rects.len() / 4 {
+                            assert rects[i * 4] >= at && rects[i * 4 + 2] > 0.0
+                            at = rects[i * 4] + rects[i * 4 + 2]
+                        }
+                        assert at <= width - 138.0
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "the top row of a real text fits the band" {
+    let editor = encre.Editor.new("let x = 1\n", "a.rs", 107, 28)
+    editor.buttons = covered(cells(), 880.0, 107)
+    let grid = terminal.new_grid(107, 28)
+    editor.draw(mut grid)
+    let line = terminal.new_grid(107, 1)
+    editor.draw_head(mut line)
+    for col in 0..107u64 { assert terminal.cell_text(line, col, 0) == terminal.cell_text(grid, col, 0) }
+    for col in 91..107u64 { assert terminal.cell_text(line, col, 0).trim().is_empty() }
+    // The menus, the title, then the infos up to the buttons.
+    let rects = clickable(editor.top_row(), editor.is_open(), cells(), 880.0)
+    assert rects.len() == 12 && rects[0] == 0.0 && rects[8] + rects[10] == 742.0
+}
