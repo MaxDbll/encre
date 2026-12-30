@@ -1,0 +1,38 @@
+# Changelog
+
+What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
+
+## 0.5.0 (2026-12-30)
+
+- **Unsaved text comes back** after a crash or a power cut: open the same file again.
+- **Five colour themes** in the window: Encre dark, Encre light, Catppuccin, Tokyo Night and Nord (View → Colours).
+- **All the commands** with Ctrl+Shift+P, then a few letters.
+- **Text size** in the window: Ctrl and `+`, `-` or `0`, or Ctrl and the wheel.
+- **Counts**: the words of the text and of the selection, and the results of a search.
+
+## 0.4.0 (2026-12-30)
+
+- **A window**: `encreui` is the same editor without a terminal, with pictures everywhere and a cursor that glides.
+- **Windows**: encre runs there, in the terminal and in its window.
+- **An installer** for Linux, macOS and Windows, in one line.
+- **Updates**: encre tells you when there is a new version, and Help → Install puts it in place.
+- **A Help menu**: shortcuts, guide, a problem to report, updates and About.
+
+## 0.3.0 (2026-12-30)
+
+- **Replace**: Ctrl+H, or Tab while finding; one at a time or all at once.
+- **Links**: Ctrl+click or Alt+Enter opens a website, a file or another note, at the heading the link names.
+- **Headings**: Ctrl+P lists them.
+
+## 0.2.0 (2026-12-30)
+
+- **A program ready to run** on Linux, without Blood.
+- **Tables**: add, move and remove rows and columns, and format them.
+- **Pictures**: pick one from your folders with Ctrl+Space.
+- **Save as** shows the folders, and pasting works in the lists.
+- **Markdown marks** show in grey; Ctrl+E hides them.
+- **macOS**: copy and paste with other applications.
+
+## 0.1.0 (2026-12-29)
+
+- The first version: a Markdown editor for the terminal, with menus, recent files, and French and English.

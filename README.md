@@ -6,7 +6,7 @@
 
 **A Markdown editor for the terminal, ready in 2 milliseconds. In its own window too.**
 
-[![Version](https://img.shields.io/github/v/tag/MaxDbll/encre?label=version&color=e8324c&labelColor=151212)](https://github.com/MaxDbll/encre/tags)
+[![Version](https://img.shields.io/github/v/tag/MaxDbll/encre?label=version&color=e8324c&labelColor=151212)](CHANGELOG.md)
 [![License](https://img.shields.io/github/license/MaxDbll/encre?label=license&color=e8324c&labelColor=151212)](LICENSE)
 [![Written in Blood](https://img.shields.io/badge/written%20in-Blood-e8324c?labelColor=151212)](https://github.com/anomalyco/blood)
 ![Platform: Linux, macOS and Windows](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-e8324c?labelColor=151212)
@@ -127,7 +127,7 @@ Once a day, encre asks GitHub for the number of its last version, after your tex
 
 **View → Updates** changes that: *Tell me* (as above), *Install them* by itself, or *Do nothing*. `encre --update` does it from the terminal, and so does the line that installed encre.
 
-Only a copy put in place by the installer looks for updates by itself. The one you build does not.
+The [changelog](CHANGELOG.md) tells what each version brings. Only a copy put in place by the installer looks for updates by itself. The one you build does not.
 
 ### Remove it
 
@@ -165,7 +165,7 @@ In a terminal, pictures need Kitty or Ghostty; the window shows them everywhere.
 
 Move the mouse to the top row, or press F2 (F10 works too, where the terminal does not keep it). The bar goes away by itself. Ctrl+Shift+P finds any command of the menus by its name, and **View → Colours** changes those of the window: Encre dark or light, Catppuccin, Tokyo Night or Nord.
 
-![The File menu](docs/menus.png)
+![The View menu over Encre light, then Catppuccin, Tokyo Night and Nord](docs/themes.png)
 
 ## Shortcuts
 
@@ -254,13 +254,13 @@ updates = tell
 
 The last 10 files, with the place of the cursor, are kept in `~/.local/state/encre/recents` (on Windows, `%LOCALAPPDATA%\encre\recents`). "Clear this list" in the recent files (Ctrl+R) empties it.
 
+The colours of `encre-window` are in `window/kitty.conf`, after blood-lang.org. In any other terminal, encre uses the colours of that terminal.
+
 ### Unsaved text
 
 encre copies the text you have not saved two seconds after your last key, and every ten seconds while you keep typing (less often for a text of tens of megabytes). After a crash or a power cut, open the same file again: the text is back, and Ctrl+Z returns to the file as it was. A text without a name comes back when you open encre without a file.
 
 The copies are in `~/.local/state/encre/unsaved` (on Windows, `%LOCALAPPDATA%\encre\unsaved`), readable by you alone on Linux and macOS. A copy goes away when you save, or when you choose not to.
-
-The colours of `encre-window` are in `window/kitty.conf`, after blood-lang.org. In any other terminal, encre uses the colours of that terminal.
 
 ## Development
 
@@ -274,7 +274,10 @@ bench/window.py dist/encre/encre-desktop        # against other windows, on Linu
 
 GitHub builds and tries the three systems at each push. The trials install encre, then update it from inside.
 
-To release a version, change its number in `package.blood`, `desktop/package.blood` and `VERSION` (`editor.blood`), then tag the commit and push the tag: `git tag -a vX.Y.Z -m "encre X.Y.Z"`. New features raise the middle number, fixes alone the last one. GitHub then prepares a draft release with the three archives, and nobody is told about it until you publish it. `./release.sh` (Linux and macOS) and `release.ps1` (Windows) build the archive of one system; on Linux, the first time needs Podman or apt.
+To release a version, change its number in `package.blood`, `desktop/package.blood` and `VERSION` (`editor.blood`), add its lines to `CHANGELOG.md`, then tag the commit and push the tag: `git tag -a vX.Y.Z -m "encre X.Y.Z"`. New features raise the middle number, fixes alone the last one. GitHub then prepares a draft release with the three archives, and nobody is told about it until you publish it. `./release.sh` (Linux and macOS) and `release.ps1` (Windows) build the archive of one system; on Linux, the first time needs Podman or apt.
+
+<details>
+<summary>What each file has</summary>
 
 | File | Content |
 |---|---|
@@ -295,6 +298,8 @@ To release a version, change its number in `package.blood`, `desktop/package.blo
 | `main.blood` | the terminal loop |
 | `desktop/` | the window; its colours are in `themes.blood` |
 | `install.sh`, `install.ps1` | the installers |
+
+</details>
 
 ## License
 

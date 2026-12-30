@@ -191,4 +191,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           for system in linux macos windows; do gh run download "$GITHUB_RUN_ID" -n "release-$system" -D files; done
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "" files/*
+          gh api -H "Accept: application/vnd.github.raw" "repos/$GH_REPO/contents/CHANGELOG.md?ref=$GITHUB_REF_NAME" > all.md
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## /{on=($2==v); next} on' all.md > notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "encre ${GITHUB_REF_NAME#v}" --notes-file notes.md files/*
