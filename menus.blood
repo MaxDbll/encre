@@ -96,6 +96,11 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
             e.prefs.hint = !e.prefs.hint
             e.write_config()
         },
+        .Report => {
+            // A new issue that already tells the version. Nothing is sent before its writer does.
+            e.open_out = .Some("$SITE/issues/new?body=%0A%0Aencre%20$VERSION,%20${if e.in_window { "window" } else { "terminal" }},%20${system_name()}")
+            e.note = e.t("Ouverture de la page des problèmes", "Opening the page of problems")
+        },
         .About => e.panel = .About,
         .Place { to } => {
             e.prefs.infos = to
@@ -225,6 +230,7 @@ fn Editor.bar_words(e: Editor) -> Vec<str> {
     let l: Vec<str> = [e.t("Fichier", "File"), e.t("Édition", "Edit")]
     if is_markdown(e.ext) { l.push(e.t("Insertion", "Insert")) }
     l.push(e.t("Affichage", "View"))
+    l.push(e.t("Aide", "Help"))
     l
 }
 
@@ -282,9 +288,9 @@ priv fn Editor.open_bar_on(mut e: Editor, at: u64, pick: u64) {
         ]
         if is_markdown(e.ext) { l.push(key_item(e.t("Aller à un titre…", "Go to heading…"), "^P", 'p', c)) }
         l
-    } else if at + 1 < e.bar_words().len() {
+    } else if at + 2 < e.bar_words().len() {
         e.all_items()
-    } else {
+    } else if at + 2 == e.bar_words().len() {
         let l: Vec<Item> = []
         if is_markdown(e.ext) { l.push(key_item(if e.prefs.marks { e.t("Masquer les marques # *", "Hide the marks # *") } else { e.t("Montrer les marques # *", "Show the marks # *") }, "^E", 'e', c)) }
         l.push(Item { name: if e.title_full { e.t("Nom du fichier seul", "File name only") } else { e.t("Chemin complet", "Full path") }, hint: "", words: "", act: .FullPath })
@@ -293,14 +299,19 @@ priv fn Editor.open_bar_on(mut e: Editor, at: u64, pick: u64) {
         l.push(Item { name: if e.prefs.numbers { e.t("Masquer les numéros de ligne", "Hide line numbers") } else { e.t("Montrer les numéros de ligne", "Show line numbers") }, hint: "", words: "", act: .LineNumbers })
         l.push(Item { name: if e.prefs.hint { e.t("Masquer l'aide au départ", "Hide the hint at start") } else { e.t("Montrer l'aide au départ", "Show the hint at start") }, hint: "", words: "", act: .Hint })
         l.push(key_item(e.t("Langage…", "File type…"), e.t("^Maj L", "^Shift L"), 'l', s))
-        l.push(key_item(e.t("Raccourcis", "Shortcuts"), "F1", terminal.KEY_F1, 0))
-        l.push(Item { name: e.t("À propos d'encre", "About encre"), hint: "", words: "", act: .About })
         l
+    } else {
+        [
+            key_item(e.t("Raccourcis", "Shortcuts"), "F1", terminal.KEY_F1, 0),
+            Item { name: e.t("Guide en ligne", "Online guide"), hint: "", words: "", act: .Follow, path: "$SITE#readme" },
+            Item { name: e.t("Signaler un problème", "Report a problem"), hint: "", words: "", act: .Report },
+            Item { name: e.t("À propos d'encre", "About encre"), hint: "", words: "", act: .About },
+        ]
     }
     e.open_menu(.Bar { at }, move list, pick)
 }
 
-/// Opens the choices of the infos, beside their row in the last menu: one place, then what shows.
+/// Opens the choices of the infos, beside their row in the view menu: one place, then what shows.
 priv fn Editor.open_infos(mut e: Editor, pick: Act) {
     let l: Vec<Item> = []
     for (name, to) in [(e.t("En haut", "At the top"), Infos.Top), (e.t("En bas", "At the bottom"), Infos.Bottom), (e.t("Cachées", "Hidden"), Infos.Hidden)] {
@@ -330,9 +341,9 @@ priv fn row_of(list: Vec<Item>, act: Act) -> u64 {
     0
 }
 
-/// Opens a list beside the row `parent` of the last menu, on the row that does `pick`.
+/// Opens a list beside the row `parent` of the view menu, on the row that does `pick`.
 priv fn Editor.open_sub(mut e: Editor, parent: Act, move list: Vec<Item>, pick: Act) {
-    let at = e.bar_words().len() - 1
+    let at = e.bar_words().len() - 2
     e.open_bar(at)
     let from = if e.menu is .Some(m) { row_of(m.list, parent) } else { 0 }
     let on = row_of(list, pick)
@@ -539,10 +550,11 @@ fn Editor.draw_help(e: Editor, mut g: terminal.Grid) {
     e.draw_panel(mut g, e.t(" RACCOURCIS ", " SHORTCUTS "), lines)
 }
 
+priv fn system_name() -> str { match std.os.target() { .Windows => "Windows", .Linux => "Linux", _ => "macOS" } }
+
 fn Editor.draw_about(e: Editor, mut g: terminal.Grid) {
-    let system = match std.os.target() { .Windows => "Windows", .Linux => "Linux", _ => "macOS" }
     let lines: Vec<(str, str)> = [
-        ("Version", "$VERSION, ${if e.in_window { e.t("dans sa fenêtre", "in its window") } else { e.t("dans le terminal", "in the terminal") }}, $system"),
+        ("Version", "$VERSION, ${if e.in_window { e.t("dans sa fenêtre", "in its window") } else { e.t("dans le terminal", "in the terminal") }}, ${system_name()}"),
         (e.t("Auteur", "Author"), "Maxence Duboille"),
         (e.t("Licence", "License"), "MIT"),
         (e.t("Langage", "Written in"), "Blood"),

@@ -35,7 +35,7 @@ test "the bar shows under the mouse or with F10, and its menus run" {
         assert !rows_of(mut e, 80, 24)[0].contains("Fichier")
         e.mouse(terminal.MOUSE_MOVE, 40, 0, 0, 0)
         let top = rows_of(mut e, 80, 24)[0]
-        assert top.starts_with("Fichier  Édition  Insertion  Affichage") && top.contains("  a.md  ")
+        assert top.starts_with("Fichier  Édition  Insertion  Affichage  Aide") && top.contains("  a.md  ")
         e.mouse(terminal.MOUSE_MOVE, 40, 5, 0, 0)
         assert !rows_of(mut e, 80, 24)[0].contains("Fichier")
         // A click on a word opens it; passing over another changes menu; a click runs an item.
@@ -49,6 +49,7 @@ test "the bar shows under the mouse or with F10, and its menus run" {
         // By keys: letters do nothing there, arrows go round.
         e.key(F10, 0)
         e.key('z', 0)
+        e.key(terminal.KEY_LEFT, 0)
         e.key(terminal.KEY_LEFT, 0)
         assert rows_of(mut e, 80, 24)[1].contains("Masquer les marques")
         e.key(terminal.KEY_DOWN, 0)
@@ -246,6 +247,7 @@ test "the infos go up, down or away, and the choice is kept" {
         // Display is the last menu, one step left of the first; the infos are its third item.
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
+        e.key(terminal.KEY_LEFT, 0)
         for _k in 0..2u64 { e.key(terminal.KEY_DOWN, 0) }
         assert rows_of(mut e, 80, 10)[3].ends_with("▸")
         e.key(terminal.KEY_RIGHT, 0)
@@ -283,6 +285,7 @@ test "each info shows or not, and the choice is kept" {
         let e = open_at("/h/a.md")
         e.config_file = "/h/c/config"
         e.key(F10, 0)
+        e.key(terminal.KEY_LEFT, 0)
         e.key(terminal.KEY_LEFT, 0)
         for _k in 0..2u64 { e.key(terminal.KEY_DOWN, 0) }
         e.key(terminal.KEY_ENTER, 0)
@@ -368,13 +371,14 @@ test "the menus change language, all of it, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
+        e.key(terminal.KEY_LEFT, 0)
         for _k in 0..3u64 { e.key(terminal.KEY_DOWN, 0) }
         e.key(terminal.KEY_RIGHT, 0)
         assert rows_of(mut e, 100, 24)[4].ends_with("● Français")
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
         let r = rows_of(mut e, 100, 24)
-        assert r[0].starts_with("File  Edit  Insert  View") && r[0].ends_with("Ln 1  Col 1  Markdown") && r[5].ends_with("● English")
+        assert r[0].starts_with("File  Edit  Insert  View  Help") && r[0].ends_with("Ln 1  Col 1  Markdown") && r[5].ends_with("● English")
         e.key(terminal.KEY_ESCAPE, 0)
         // No French is left in any menu, list or question.
         let seen = ""
@@ -477,6 +481,7 @@ test "the numbers of the lines hide, and clicks still land right" {
         assert rows_of(mut e, 80, 14)[1].starts_with("1")
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
+        e.key(terminal.KEY_LEFT, 0)
         for _k in 0..4u64 { e.key(terminal.KEY_DOWN, 0) }
         assert rows_of(mut e, 80, 14)[5].ends_with("Masquer les numéros de ligne")
         e.key(terminal.KEY_ENTER, 0)
@@ -533,6 +538,7 @@ test "the main keys show at the start, until a key or a click, unless hidden" {
         e = open_at("/h/a.md")
         e.config_file = "/h/c/config"
         e.key(F10, 0)
+        e.key(terminal.KEY_LEFT, 0)
         e.key(terminal.KEY_LEFT, 0)
         for _k in 0..5u64 { e.key(terminal.KEY_DOWN, 0) }
         assert rows_of(mut e, 80, 14)[6].ends_with("Masquer l'aide au départ")
@@ -668,6 +674,23 @@ priv fn open_about(mut e: Editor) needs { std.sys.Fs } {
     e.key(terminal.KEY_LEFT, 0)
     e.key(terminal.KEY_UP, 0)
     e.key(terminal.KEY_ENTER, 0)
+}
+
+test "Help leads to the guide and to a report that tells the version" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("a", "a.md", 80, 24)
+        for (up, says, leads) in [(3u64, "Guide en ligne", "$SITE#readme"), (2u64, "Signaler un problème", "$SITE/issues/new?body=%0A%0Aencre%20$VERSION,%20terminal,%20")] {
+            e.key(F10, 0)
+            e.key(terminal.KEY_LEFT, 0)
+            let all = ""
+            for l in rows_of(mut e, 80, 24) { all.push("$l\n") }
+            assert all.contains(says)
+            for _k in 0..up { e.key(terminal.KEY_UP, 0) }
+            e.key(terminal.KEY_ENTER, 0)
+            assert std.mem.take(mut e.open_out) is .Some(to) && to.starts_with(leads) && !to.contains(" ")
+            assert body(e) == "a"
+        }
+    }
 }
 
 test "About tells the version and opens the site" {
