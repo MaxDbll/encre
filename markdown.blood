@@ -593,9 +593,13 @@ fn markdown_label(text: str) -> str {
     text.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
 }
 
+/// The text of a link made from its address, without `https://` nor what follows a `?`.
 priv fn address_label(address: str) -> str {
     let query = address.find("?") ?? address.len()
     let text = address[0..if query == 0 { address.len() } else { query }]
+    for scheme in ["https://", "http://"] {
+        if text.len() > scheme.len() && text.lower().starts_with(scheme) { text = text[scheme.len()..text.len()] }
+    }
     let end: u64 = 0
     for _i in 0..49u64 { end = next_cluster(text, end) }
     if next_cluster(text, end) < text.len() { return "${text[0..end]}…" }

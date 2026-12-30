@@ -188,7 +188,7 @@ test "a pasted link keeps the query and selects its escaped label" {
         e.paste_clip(.Some(address.clone()))
         assert e.input == address && !e.clip_wanted && body(e) == "See here"
         e.key(terminal.KEY_ENTER, 0)
-        let label = "https://ex.test/\\[a\\] (b)\\\\x%20"
+        let label = "ex.test/\\[a\\] (b)\\\\x%20"
         let to = "https://ex.test/[a]%20%28b%29%5Cx%20?q=1?other=2"
         assert e.prompt is .None && body(e) == "See [$label]($to)here"
         assert e.range() is .Some((a, b)) && e.doc.text_range(a, b) == label
@@ -222,7 +222,7 @@ test "link labels keep a query-only address and shorten whole characters at fift
         prefix.push("é")
         let exact = "${prefix}界"
         let long = "${exact}字"
-        for (address, label) in [("?a=1", "?a=1"), (exact.clone(), exact), (long, "$prefix…")] {
+        for (address, label) in [("?a=1", "?a=1"), ("HTTP://www.ex.test/a?b", "www.ex.test/a"), ("https://", "https://"), ("mailto:a@ex.test", "mailto:a@ex.test"), (exact.clone(), exact), (long, "$prefix…")] {
             let e = md("")
             choose(mut e, "lien")
             e.paste(address)
