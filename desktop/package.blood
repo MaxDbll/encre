@@ -18,6 +18,10 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
+            "GetDC", "ReleaseDC", "EnumFontFamiliesExW", "encre_font_found", "memcpy",
+            "CreateFontIndirectW", "SelectObject", "DeleteObject", "GetFontData",
+            "NSFontManager", "NSFont", "sharedFontManager", "availableFontNamesWithTraits:",
+            "availableMembersOfFontFamily:", "fontWithName:size:", "familyName", "integerValue",
             "blood_win_hwnd_for_host", "blood_win_set_titlebar",
             "objc_autoreleasePoolPush", "blood_objc_try", "blood_objc_try_pool_pop", "blood_objc_try_release",
             "encre_read_picture",
@@ -30,6 +34,6 @@ Package {
             "NSMutableArray", "NSBundle", "array", "count", "objectAtIndex:", "addObjectsFromArray:", "removeAllObjects",
             "isFileURL", "path", "dataUsingEncoding:", "appendData:", "increaseLengthBy:", "mainBundle", "executablePath",
         ]
-        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        windows: Link { libs: ["gdi32", "user32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }

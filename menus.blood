@@ -22,15 +22,21 @@ pub enum MenuKind {
     Bar { at: u64 },
     /// Beside row `from` of the menu under word `at`.
     Sub { at: u64, from: u64 },
+    /// The searchable list beside the Font row.
+    Fonts { at: u64, from: u64 },
 }
 
 /// The word of the top bar a menu belongs to.
 priv fn bar_of(kind: MenuKind) -> Option<u64> {
-    match kind { .Bar { at } => .Some(at), .Sub { at, .. } => .Some(at), _ => .None }
+    match kind { .Bar { at } => .Some(at), .Sub { at, .. } | .Fonts { at, .. } => .Some(at), _ => .None }
+}
+
+priv fn beside(kind: MenuKind) -> Option<(u64, u64)> {
+    match kind { .Sub { at, from } | .Fonts { at, from } => .Some((at, from)), _ => .None }
 }
 
 /// An open menu: its items, what was typed to narrow them, and the picked row.
-pub struct Menu { pub kind: MenuKind, pub list: Vec<Item>, pub typed: str, pub pick: u64 }
+pub struct Menu { pub kind: MenuKind, pub list: Vec<Item>, pub typed: str, pub pick: u64, pub first: u64 = 0 }
 
 const MENU_WIDTH: u64 = 30
 const FILES_WIDTH: u64 = 64
@@ -47,7 +53,8 @@ pub fn Menu.items(m: Menu) -> Vec<Item> {
     for it in move m.list.clone() {
         // Dot files show once a dot is typed.
         if hidden && it.name.starts_with(".") && !it.name.starts_with("..") { continue }
-        match try "${it.name} ${it.words}".find_fold_from(m.typed, 0) {
+        let name = if it.act is .UseFont { it.name[4..it.name.len()].clone() } else { it.name.clone() }
+        match try "$name ${it.words}".find_fold_from(m.typed, 0) {
             // Headings stay in the order of the text.
             .Ok(at) => if at == 0 || m.kind == .Outline { first.push(it) } else { rest.push(it) },
             .Err(_) => {},
@@ -176,6 +183,11 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
             e.news.wish = .Check
             e.note = e.t("Recherche d'une mise à jour…", "Looking for an update…")
         },
+        .Fonts => e.open_fonts(),
+        .UseFont => if e.in_window {
+            e.prefs.font = it.path.clone()
+            e.write_config()
+        },
         .Sizes => e.open_sizes(.Larger),
         .Larger | .Smaller | .Usual => {
             e.resize_text(if it.act is .Larger { 1 } else if it.act is .Smaller { -1 } else { 0 })
@@ -231,7 +243,7 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
     let .Some(m) = std.mem.take(mut e.menu) else { return false }
     let items = m.items()
     let n = items.len()
-    if m.kind is .Sub { at, from } && (code == terminal.KEY_ESCAPE || code == terminal.KEY_LEFT) {
+    if beside(m.kind) is .Some((at, from)) && (code == terminal.KEY_ESCAPE || code == terminal.KEY_LEFT) {
         e.open_bar_on(at, from)
         return true
     }
@@ -252,10 +264,10 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
     if bar_of(m.kind) is .Some(at) {
         let count = e.bar_words().len()
         if code == terminal.KEY_LEFT { e.open_bar(if at > 0 { at - 1 } else { count - 1 }); return true }
-        if code == terminal.KEY_RIGHT && m.kind is .Bar { .. } && m.pick < n && items[m.pick].act is .Infos | .Sizes | .Widths | .Spacings | .Looks | .Tongues | .Updates { e.choose(items[m.pick]); return true }
+        if code == terminal.KEY_RIGHT && m.kind is .Bar { .. } && m.pick < n && items[m.pick].act is .Infos | .Fonts | .Sizes | .Widths | .Spacings | .Looks | .Tongues | .Updates { e.choose(items[m.pick]); return true }
         if code == terminal.KEY_RIGHT { e.open_bar(if at + 1 < count { at + 1 } else { 0 }); return true }
         // Nothing to narrow here, and a letter must not end up in the text.
-        if code != terminal.KEY_UP && code != terminal.KEY_DOWN {
+        if !(m.kind is .Fonts { .. }) && code != terminal.KEY_UP && code != terminal.KEY_DOWN {
             let shortcut = mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0
             if !shortcut { e.menu = .Some(m) }
             return !shortcut
@@ -269,6 +281,7 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
         if m.typed.is_empty() { return true }
         m.typed = shorter(m.typed)
         m.pick = 0
+        m.first = 0
     } else if code == 'v' && mods & terminal.MOD_CTRL != 0 {
         e.clip_wanted = true
     } else if code == '>' && m.kind == .Outline && m.typed.is_empty() {
@@ -279,6 +292,7 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
         let slash = code == '/' || (on_windows() && code == '\\')
         m.typed.push_scalar(if slash { '/' } else { code })
         m.pick = 0
+        m.first = 0
         // The end of a folder's name goes into it, as `~/` or `/`.
         if slash && m.kind is .Files | .Pictures {
             let folder = e.from_folder(m.typed)
@@ -295,9 +309,10 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
 /// has nothing to narrow, then closes.
 fn Editor.paste_in_list(mut e: Editor, text: str) -> bool needs { std.sys.Fs } {
     let .Some(m) = std.mem.take(mut e.menu) else { return false }
-    if bar_of(m.kind).is_some() { return false }
+    if bar_of(m.kind).is_some() && !(m.kind is .Fonts { .. }) { return false }
     m.typed.push(slashed(text.trim().replace("\n", " ")))
     m.pick = 0
+    m.first = 0
     if m.kind is .Files | .Pictures && m.typed.contains("/") {
         // A whole path leads to its folder, then narrows it to the file.
         let path = e.from_folder(m.typed)
@@ -430,6 +445,7 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
         if e.in_window { l.push(Item { name: boxed(e.prefs.glide, e.t("Curseur fluide", "Smooth cursor")), hint: "", words: "", act: .Glide }) }
         l.push(Item { name: boxed(e.prefs.hint, e.t("Aide au départ", "Hint at start")), hint: "", words: "", act: .Hint })
         if e.in_window { l.push(Item { name: under(e.t("Taille du texte", "Text size")), hint: "${e.prefs.size} ▸", words: "", act: .Sizes }) }
+        if e.in_window { l.push(Item { name: under(e.t("Police", "Font")), hint: "▸", words: "", act: .Fonts }) }
         if e.in_window {
             l.push(Item { name: under(e.t("Largeur du texte", "Text width")), hint: "${if e.prefs.width == 0 { "" } else { "${e.prefs.width} " }}▸", words: "", act: .Widths })
             l.push(Item { name: under(e.t("Interligne", "Line spacing")), hint: "▸", words: "", act: .Spacings })
@@ -481,6 +497,34 @@ priv fn Editor.info_items(e: Editor) -> Vec<Item> {
         }
     }
     l
+}
+
+/// Opens the fixed-width choices beside their row in the view menu.
+priv fn Editor.open_fonts(mut e: Editor) {
+    if !e.in_window { return }
+    let at = e.bar_words().len() - 2
+    let from = row_of(e.bar_items(at), .Fonts)
+    e.open_menu(.Fonts { at, from }, [], 0)
+}
+
+/// The window supplies the families only when this list opens.
+pub fn Editor.wants_fonts(e: Editor) -> bool {
+    e.menu is .Some(m) && m.kind is .Fonts { .. } && m.list.is_empty()
+}
+
+pub fn Editor.show_fonts(mut e: Editor, families: Vec<str>) {
+    if !e.wants_fonts() { return }
+    let .Some(m) = std.mem.take(mut e.menu) else { return }
+    m.list.push(font_item(e.t("Celle du système", "The system's"), "", !families.contains(e.prefs.font)))
+    for name in families {
+        if e.prefs.font == name { m.pick = m.list.len() }
+        m.list.push(font_item(name, name, e.prefs.font == name))
+    }
+    e.menu = .Some(m)
+}
+
+priv fn font_item(name: str, family: str, on: bool) -> Item {
+    Item { name: "${if on { "●" } else { "○" }} $name", hint: "", words: "", act: .UseFont, path: family.clone() }
 }
 
 /// Opens the size of the text, which shows beside its row in the view menu.
@@ -580,7 +624,7 @@ fn Editor.hover(mut e: Editor, col: u64, row: u64) {
     }
     e.menu = .Some(m)
     let on = e.menu_row(col, row)
-    if on is .None && kind is .Sub { at, from } {
+    if on is .None && beside(kind) is .Some((at, from)) {
         // Back over the first menu: another row there closes this one.
         let sub = std.mem.take(mut e.menu)
         e.open_bar_on(at, from)
@@ -589,17 +633,23 @@ fn Editor.hover(mut e: Editor, col: u64, row: u64) {
     }
     let .Some(i) = on else { return }
     let .Some(m) = std.mem.take(mut e.menu) else { return }
+    if m.kind is .Fonts { .. } {
+        m.first = e.menu_box(m, m.items().len()).first
+        m.pick = i
+        e.menu = .Some(m)
+        return
+    }
     m.pick = i
     let act: Act = if i < m.list.len() { m.list[i].act } else { .SaveHere }
     e.menu = .Some(m)
     // A row that leads to a list opens it at once.
-    if act is .Infos { e.open_infos(.Place { to: .Top }) } else if act is .Sizes { e.open_sizes(.Larger) } else if act is .Looks { e.open_looks() } else if act is .Widths { e.open_widths() } else if act is .Spacings { e.open_spacings() } else if act is .Tongues { e.open_tongues() } else if act is .Updates { e.open_updates() }
+    if act is .Infos { e.open_infos(.Place { to: .Top }) } else if act is .Sizes { e.open_sizes(.Larger) } else if act is .Fonts { e.open_fonts() } else if act is .Looks { e.open_looks() } else if act is .Widths { e.open_widths() } else if act is .Spacings { e.open_spacings() } else if act is .Tongues { e.open_tongues() } else if act is .Updates { e.open_updates() }
 }
 
 /// A press while a menu is open: picks, goes to another word of the bar, or closes.
 fn Editor.menu_press(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
     let picked = e.menu_row(col, row)
-    if picked is .None && row > 0 && e.menu is .Some(m) && m.kind is .Sub { at, from } {
+    if picked is .None && row > 0 && e.menu is .Some(m) && beside(m.kind) is .Some((at, from)) {
         e.open_bar_on(at, from)
         picked = e.menu_row(col, row)
     }
@@ -685,10 +735,15 @@ priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
             b.shown = std.num.min(count, room)
             b.left = std.num.min(e.word_at(at), most)
         },
-        .Sub { at, from } => {
-            b.ask = 0
-            b.shown = std.num.min(count, room)
-            b.top = std.num.min(head + from, bottom - b.shown)
+        .Sub { at, from } | .Fonts { at, from } => {
+            if m.kind is .Sub { .. } {
+                b.ask = 0
+                b.shown = std.num.min(count, room)
+            } else {
+                b.first = std.num.min(m.first, count.saturating_sub(b.shown))
+                b.ask = std.num.min(b.ask, room)
+            }
+            b.top = std.num.min(head + from, bottom - b.shown - b.ask)
             // Beside the first menu, or over its right side when the window is narrow.
             b.left = std.num.min(std.num.min(e.word_at(at), most) + wide + gap, most)
         },
@@ -710,7 +765,8 @@ priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
             b.left = std.num.min(e.gutter() + x, most)
         },
     }
-    if m.pick >= b.shown { b.first = m.pick + 1 - std.num.max(b.shown, 1) }
+    if m.pick < b.first { b.first = m.pick }
+    if m.pick >= b.first + b.shown { b.first = m.pick + 1 - std.num.max(b.shown, 1) }
     b
 }
 
@@ -765,7 +821,7 @@ pub fn Editor.sheets(mut e: Editor) -> Vec<Sheet> {
 
 priv fn Editor.add_menu(mut e: Editor, mut out: Vec<Sheet>) {
     let .Some(m) = std.mem.take(mut e.menu) else { return }
-    if m.kind is .Sub { at, from } {
+    if beside(m.kind) is .Some((at, from)) {
         e.open_bar_on(at, from)
         e.add_menu(mut out)
     }
@@ -780,6 +836,7 @@ priv fn Editor.add_menu(mut e: Editor, mut out: Vec<Sheet>) {
             .SaveTo => e.t("Enregistrer dans ${e.short(e.folder)} : ", "Save in ${e.short(e.folder)}: "),
             .Recents => e.t("Récents : ", "Recent: "),
             .Commands => e.t("Commande : ", "Command: "),
+            .Fonts { .. } => e.t("Police : ", "Font: "),
             .Outline => e.t("Aller au titre : ", "Go to heading: "),
             .Table => e.t("Tableau : ", "Table: "),
             _ => e.t("Insérer : ", "Insert: "),

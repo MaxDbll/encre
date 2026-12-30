@@ -1,0 +1,177 @@
+namespace encre_desktop
+
+extern service WinFonts {
+    @target(os: "windows")
+    priv fn screen(window: u64) -> u64 = "GetDC"
+    @target(os: "windows")
+    priv fn release_screen(window: u64, dc: u64) -> i32 = "ReleaseDC"
+    @target(os: "windows")
+    priv fn enumerate(dc: u64, @ptr mut query: [u8], visit: std.ffi.CFn<fn(u64, u64, u32, u64) -> i32>, state: u64, flags: u32) -> i32 = "EnumFontFamiliesExW"
+    @target(os: "windows")
+    @c_symbol("encre_font_found")
+    priv fn visitor() -> std.ffi.CFn<fn(u64, u64, u32, u64) -> i32>
+    @target(os: "windows")
+    priv fn copy(@ptr mut to: [u8], from: u64, size: u64) -> u64 = "memcpy"
+    @target(os: "windows")
+    priv fn make_font(@ptr logfont: [u8]) -> u64 = "CreateFontIndirectW"
+    @target(os: "windows")
+    priv fn select(dc: u64, font: u64) -> u64 = "SelectObject"
+    @target(os: "windows")
+    priv fn delete(font: u64) -> i32 = "DeleteObject"
+    @target(os: "windows")
+    priv fn table(dc: u64, table: u32, offset: u32, @ptr mut to: Option<[u8]>, size: u32) -> u32 = "GetFontData"
+}
+
+// The size and fields of LOGFONTW, and tmPitchAndFamily in TEXTMETRICW.
+priv const LOGFONT_BYTES: u64 = 92
+priv const CHARSET_AT: u64 = 23
+priv const FACE_AT: u64 = 28
+priv const PITCH_AT: u64 = 55
+priv const NAME_TABLE: u32 = 0x656d616e
+
+priv struct FoundFonts {
+    family: str,
+    names: Vec<str> = [],
+    regular: bool = false,
+    italic: (i64, Vec<u8>),
+    bold_italic: (i64, Vec<u8>),
+}
+
+fn win_fonts() -> Vec<str> needs { WinFonts } {
+    if std.os.target() == .Windows {
+        let dc = WinFonts.screen(0)
+        if dc == 0 { return [] }
+        defer { let _ = WinFonts.release_screen(0, dc) }
+        if win_enumerate(dc, "") is .Some(found) { return found.names.clone() }
+    }
+    []
+}
+
+fn win_styles(family: str) -> Option<FontStyles> needs { WinFonts } {
+    if std.os.target() == .Windows {
+        let dc = WinFonts.screen(0)
+        if dc == 0 { return .None }
+        defer { let _ = WinFonts.release_screen(0, dc) }
+        let found = win_enumerate(dc, family)?
+        if !found.regular { return .None }
+        return .Some(FontStyles {
+            regular: family.clone(),
+            italic: win_postscript(dc, found.italic.1) ?? "",
+            bold_italic: win_postscript(dc, found.bold_italic.1) ?? "",
+        })
+    }
+    .None
+}
+
+priv fn win_enumerate(dc: u64, family: str) -> Option<FoundFonts> needs { WinFonts } {
+    if std.os.target() == .Windows {
+        let wide = std.utf16.utf8_to_utf16(family)
+        if wide.len() >= 32 { return .None }
+        let query = Vec.filled<u8>(LOGFONT_BYTES, 0)
+        // DEFAULT_CHARSET asks for every character set.
+        query[CHARSET_AT] = 1
+        for i in 0..wide.len() {
+            query[FACE_AT + i * 2] = (wide[i] & 255).to_u8()
+            query[FACE_AT + i * 2 + 1] = (wide[i] >> 8).to_u8()
+        }
+        let box = std.hot.try_box_new(FoundFonts { family: std.text.lower(family), italic: (1000, []), bold_italic: (1000, []) }).ok()?
+        let _ = WinFonts.enumerate(dc, mut query.view_of_mut(), WinFonts.visitor(), box, 0)
+        return std.hot.try_box_into_inner<FoundFonts>(box)
+    }
+    .None
+}
+
+@target(os: "windows")
+@c_fn("encre_font_found")
+pub fn font_found(logfont: u64, metrics: u64, kind: u32, box: u64) -> i32 needs { WinFonts } {
+    if std.os.target() == .Windows {
+        // DirectWrite uses outline fonts. GDI sets TMPF_FIXED_PITCH for variable pitch.
+        if kind & 4 == 0 || logfont == 0 || metrics == 0 { return 1 }
+        let pitch: Vec<u8> = [0]
+        let _ = WinFonts.copy(mut pitch.view_of_mut(), metrics + PITCH_AT, 1)
+        if pitch[0] & 1 != 0 { return 1 }
+        let face = Vec.filled<u8>(LOGFONT_BYTES, 0)
+        let _ = WinFonts.copy(mut face.view_of_mut(), logfont, LOGFONT_BYTES)
+        let name = win_family(face.view_of())
+        if !encre.font_name(name) || name.starts_with("@") { return 1 }
+        let _ = std.hot.try_with_box_mut<FoundFonts, ()>(box) { mut found =>
+            if found.family.is_empty() {
+                found.names.push(name.clone())
+            } else if found.family == std.text.lower(name) {
+                if face[20] == 0 { found.regular = true }
+                else {
+                    let weight = std.bytes.load_u32_le(face.view_of(), 16).to_i64()
+                    if weight < 600 && (weight - 400).abs() < found.italic.0 {
+                        found.italic = ((weight - 400).abs(), face.clone())
+                    }
+                    if weight >= 600 && (weight - 700).abs() < found.bold_italic.0 {
+                        found.bold_italic = ((weight - 700).abs(), face.clone())
+                    }
+                }
+            }
+        }
+    }
+    1
+}
+
+priv fn win_family(face: [u8]) -> str {
+    let name: Vec<u16> = []
+    for at in 0..32u64 {
+        let c = std.bytes.load_u16_le(face, FACE_AT + at * 2)
+        if c == 0 { break }
+        name.push(c)
+    }
+    std.utf16.utf16_to_utf8_lossy(name.view_of())
+}
+
+priv fn win_postscript(dc: u64, logfont: Vec<u8>) -> Option<str> needs { WinFonts } {
+    if std.os.target() == .Windows && !logfont.is_empty() {
+        let font = WinFonts.make_font(logfont.view_of())
+        if font == 0 { return .None }
+        defer { let _ = WinFonts.delete(font) }
+        let old = WinFonts.select(dc, font)
+        if old == 0 || old == std.u64.MAX { return .None }
+        defer { let _ = WinFonts.select(dc, old) }
+        let none: Option<[u8]> = .None
+        let size = WinFonts.table(dc, NAME_TABLE, 0, mut none, 0)
+        if size < 6 || size > 1_048_576 { return .None }
+        let data = Vec.filled<u8>(size.to_u64(), 0)
+        let to: Option<[u8]> = .Some(data.view_of_mut())
+        if WinFonts.table(dc, NAME_TABLE, 0, mut to, size) != size { return .None }
+        return postscript_in(data.view_of())
+    }
+    .None
+}
+
+priv fn big_word(bytes: [u8], at: u64) -> u64 { (bytes[at].to_u64() << 8) | bytes[at + 1].to_u64() }
+
+/// OpenType 'name' record 6, from either Unicode or Windows.
+priv fn postscript_in(bytes: [u8]) -> Option<str> {
+    if bytes.len < 6 { return .None }
+    let count = big_word(bytes, 2)
+    let storage = big_word(bytes, 4)
+    if 6 + count * 12 > storage || storage > bytes.len { return .None }
+    for i in 0..count {
+        let rec = 6 + i * 12
+        let platform = big_word(bytes, rec)
+        if (platform != 0 && platform != 3) || big_word(bytes, rec + 6) != 6 { continue }
+        let length = big_word(bytes, rec + 8)
+        let from = storage + big_word(bytes, rec + 10)
+        if length == 0 || length % 2 != 0 || from + length > bytes.len { continue }
+        let name: Vec<u16> = []
+        for j in 0..length / 2 { name.push(big_word(bytes, from + j * 2).to_u16()) }
+        let decoded = std.utf16.utf16_to_utf8_strict(name.view_of()) catch { _ => continue }
+        if encre.font_name(decoded) { return .Some(move decoded) }
+    }
+    .None
+}
+
+test "GDI font records use Unicode names" {
+    let face = Vec.filled<u8>(LOGFONT_BYTES, 0)
+    face[FACE_AT] = 0xc9
+    face[FACE_AT + 2] = 0x31
+    assert win_family(face.view_of()) == "É1"
+    let record = b"\x00\x00\x00\x01\x00\x12\x00\x03\x00\x01\x04\x09\x00\x06\x00\x06\x00\x00\x00M\x00o\x00I"
+    assert postscript_in(record) == .Some("MoI")
+    assert postscript_in(record[0..22]).is_none()
+}

@@ -188,7 +188,7 @@ priv fn Editor.become(mut e: Editor, move n: Editor) {
     n.sought = e.sought.clone()
     n.home = e.home.clone()
     n.pictures_from = e.pictures_from.clone()
-    n.prefs = e.prefs
+    n.prefs = e.prefs.clone()
     n.config_file = e.config_file.clone()
     n.in_window = e.in_window
     n.floating = e.floating

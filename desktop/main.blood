@@ -18,6 +18,8 @@ struct Face {
     height: f32 = HEIGHT,
     /// The size of the text, in points.
     size: u64,
+    font: str = "",
+    system_bold: u8,
     /// The room between its lines.
     spacing: encre.Spacing = .Airy,
     /// The parts of the band last sent to the host.
@@ -54,17 +56,75 @@ priv fn bold_of(mut window: ui.Window) -> u8 needs { ui.WindowHost } {
     ui.FACE_MONO
 }
 
-priv fn Face.new(metrics: ui.terminal.CellMetrics, points: u64, bold: u8, capped: bool) -> Face {
+@derive(Copy)
+priv struct Faces { mono: u8 = ui.FACE_MONO, bold: u8, italic: u8 = ui.FACE_MONO, bold_italic: u8 = ui.FACE_MONO }
+
+/// The installed names of the faces that need an exact match.
+struct FontStyles { regular: str, italic: str = "", bold_italic: str = "" }
+
+priv fn sorted_fonts(names: Vec<str>) -> Vec<str> {
+    let seen = Set.new<str>()
+    let list: Vec<str> = []
+    for name in names {
+        if encre.font_name(name) && seen.insert(std.text.lower(name)) { list.push(name.clone()) }
+    }
+    list.sort()
+    list
+}
+
+priv fn fill_fonts(mut editor: encre.Editor) needs { Mac, WinFonts, std.sys.Process } {
+    let names = if std.os.target() == .Linux {
+        linux_fonts() ?? {
+            editor.note = if editor.prefs.english { "Font list unavailable (fc-list)" } else { "Liste des polices indisponible (fc-list)" }
+            []
+        }
+    } else if std.os.macos() { mac_fonts() } else { win_fonts() }
+    editor.show_fonts(sorted_fonts(names))
+}
+
+priv fn window_faces(mut window: ui.Window, family: str, system_bold: u8) -> Faces needs { ui.WindowHost, Mac, WinFonts, std.sys.Process } {
+    let system = Faces { bold: system_bold }
+    if family.is_empty() { return system }
+    let styles = if std.os.target() == .Linux { linux_styles(family) }
+        else if std.os.macos() { mac_styles(family) }
+        else { win_styles(family) }
+    let .Some(styles) = styles else { return system }
+    let mono = ui.FACE_USER + 1
+    if !window.font(mono, styles.regular, 0) { return system }
+    let narrow = window.measure_text("iiiiiiiiii", 14.0, mono, "")
+    let wide = window.measure_text("WWWWWWWWWW", 14.0, mono, "")
+    if narrow <= 0.0 || (wide - narrow).abs() > 0.1 { return system }
+    let bold = font_slot(mut window, mono + 1, family, 3, mono)
+    let italic = font_slot(mut window, mono + 2, styles.italic, 0, mono)
+    let bold_italic = font_slot(mut window, mono + 3, styles.bold_italic, 0, if italic != mono { italic } else { bold })
+    Faces { mono, bold, italic, bold_italic }
+}
+
+priv fn font_slot(mut window: ui.Window, slot: u8, name: str, weight: u8, other: u8) -> u8 needs { ui.WindowHost } {
+    if !name.is_empty() && window.font(slot, name, weight) { slot } else { other }
+}
+
+priv fn Face.set_faces(mut face: Face, fonts: Faces) {
+    face.pane.mono_face = fonts.mono
+    face.pane.bold_face = fonts.bold
+    face.pane.italic_face = fonts.italic
+    face.pane.bold_italic_face = fonts.bold_italic
+    face.top.mono_face = fonts.mono
+    face.top.bold_face = fonts.bold
+    face.top.italic_face = fonts.italic
+    face.top.bold_italic_face = fonts.bold_italic
+}
+
+priv fn Face.new(metrics: ui.terminal.CellMetrics, points: u64, system_bold: u8, fonts: Faces, capped: bool) -> Face {
     let size = below_band(metrics).grid_for(WIDTH, HEIGHT)
     let row = vt.GridSize.new(1, size.cols)
     let face = Face {
         pane: ui.terminal.PaneState.new(size.rows, size.cols, .Dark), screen: new_screen(size),
-        capped, size: points,
+        capped, size: points, system_bold,
         top: ui.terminal.PaneState.new(1, size.cols, .Dark), line: new_screen(row),
         cell: (0, 0),
     }
-    face.pane.bold_face = bold
-    face.top.bold_face = bold
+    face.set_faces(fonts)
     face.set_metrics(metrics)
     face
 }
@@ -92,17 +152,17 @@ priv fn Face.set_metrics(mut face: Face, metrics: ui.terminal.CellMetrics) {
 
 /// Fits the rows and columns to the window and to the size of the text.
 priv fn Face.fit(mut face: Face, window: ui.Window, now: u64, mut actions: Vec<ui.terminal.PaneAction>) needs { ui.WindowHost } {
-    face.set_metrics(measure(window, false, face.size, face.spacing))
+    face.set_metrics(measure(window, false, face.size, face.spacing, face.pane.mono_face))
     face.pane.handle_input(.Resize { width_pt: face.width, height_pt: face.height }, now, mut actions)
     face.top.handle_input(.Resize { width_pt: face.width, height_pt: band_of(face.pane.metrics) }, now, mut actions)
 }
 
-priv fn measure(window: ui.Window, headless: bool, points: u64, spacing: encre.Spacing) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+priv fn measure(window: ui.Window, headless: bool, points: u64, spacing: encre.Spacing, mono: u8) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
     let metrics = ui.terminal.CellMetrics.default_mono()
     let size = points.to_f32()
-    let width = window.measure_text("MMMMMMMMMM", size, ui.FACE_MONO, "") / 10.0
+    let width = window.measure_text("MMMMMMMMMM", size, mono, "") / 10.0
     if width >= 2.0 { metrics.cell_w = width }
-    if window.font_metrics(size, ui.FACE_MONO) is .Some(font) && font.valid() {
+    if window.font_metrics(size, mono) is .Some(font) && font.valid() {
         metrics.cell_h = std.num.max(font.line_h() * (match spacing { .Tight => 1.12, .Airy => 1.26, .Wide => 1.38 }), 8.0)
         metrics.ascent = font.ascent
         metrics.descent = font.descent
@@ -226,7 +286,7 @@ priv fn render(mut face: Face, editor: encre.Editor, mut scene: ui.Scene<u8>, mu
     }
 }
 
-priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.WindowHost, encre.Win, TitleBar, Mac, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.WindowHost, encre.Win, TitleBar, Mac, WinFonts, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let headless = screenshot.is_some()
     // Elsewhere the desktop decides what a title bar looks like.
     let capped = !headless && std.os.target() == .Windows
@@ -245,8 +305,10 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
         Daylight.leave(move daylight)
         return 1
     }
-    let bold = bold_of(mut window)
-    let face = Face.new(measure(window, headless, editor.prefs.size, editor.prefs.spacing), editor.prefs.size, bold, capped)
+    let system_bold = bold_of(mut window)
+    let fonts = window_faces(mut window, editor.prefs.font, system_bold)
+    let face = Face.new(measure(window, headless, editor.prefs.size, editor.prefs.spacing, fonts.mono), editor.prefs.size, system_bold, fonts, capped)
+    face.font = editor.prefs.font.clone()
     face.wear(mut editor, look)
     face.spacing = editor.prefs.spacing
     let size = face.pane.term.size()
@@ -309,7 +371,7 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     status
 }
 
-priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: Daylight, mut face: Face, mut window: ui.Window, mut scene: ui.Scene<u8>, move events: Vec<ui.engine.HostEvent>, early: u64) -> encre.Courier needs { ui.WindowHost, encre.Win, TitleBar, Mac, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: Daylight, mut face: Face, mut window: ui.Window, mut scene: ui.Scene<u8>, move events: Vec<ui.engine.HostEvent>, early: u64) -> encre.Courier needs { ui.WindowHost, encre.Win, TitleBar, Mac, WinFonts, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     // What came before the first draw.
     let waiting = early
     let actions: Vec<ui.terminal.PaneAction> = []
@@ -348,6 +410,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                 face.pane.handle_input(.Focus(face.focused), now, mut actions)
             } else if input(mut editor, mut mouse, face.pane.metrics, window, event, now) {
                 respond(mut editor, mut keeper, window)
+                if editor.wants_fonts() { fill_fonts(mut editor) }
                 redraw = true
             }
             if editor.done { break }
@@ -359,7 +422,12 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         }
         if count == 0 { editor.keep_size() }
         let old_size = face.pane.term.size()
-        if editor.prefs.size != face.size || editor.prefs.spacing != face.spacing {
+        let font_changed = editor.prefs.font != face.font
+        if font_changed {
+            face.font = editor.prefs.font.clone()
+            face.set_faces(window_faces(mut window, face.font, face.system_bold))
+        }
+        if font_changed || editor.prefs.size != face.size || editor.prefs.spacing != face.spacing {
             face.size = editor.prefs.size
             face.spacing = editor.prefs.spacing
             face.fit(window, now, mut actions)
@@ -423,7 +491,7 @@ priv fn open_paths(mut editor: encre.Editor, paths: Vec<str>) needs { Mac, std.s
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, encre.Win, TitleBar, Mac } {
+    provide { std.sys.Host, ui.WindowHost, encre.Win, TitleBar, Mac, WinFonts } {
         let args = std.os.args()
         let shot = args.len() > 0 && args[0] == "--screenshot"
         if (shot && (args.len() < 2 || args.len() > 3)) || (!shot && args.len() > 1) {

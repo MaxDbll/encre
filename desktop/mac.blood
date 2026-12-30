@@ -63,8 +63,50 @@ struct MacList { priv raw: u64 }
 @repr(transparent)
 struct MacAddress { priv raw: u64 }
 
+@derive(Copy)
+@repr(transparent)
+struct MacFontManager { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+struct MacFont { priv raw: u64 }
+
 /// Every object it gives belongs to the pool, except what was thrown, which is ours to release.
 extern service Mac {
+    @target(os: "macos")
+    @objc_class("NSFontManager")
+    priv fn font_managers() -> MacClass
+    @target(os: "macos")
+    @objc_class("NSFont")
+    priv fn fonts() -> MacClass
+    @target(os: "macos")
+    @objc("sharedFontManager")
+    priv fn font_manager(class: MacClass) -> Option<MacFontManager>
+    @target(os: "macos")
+    @objc("availableFontNamesWithTraits:")
+    priv fn fixed_fonts(manager: MacFontManager, traits: u64) -> Option<MacList>
+    @target(os: "macos")
+    @objc("availableMembersOfFontFamily:")
+    priv fn font_members(manager: MacFontManager, family: MacText) -> Option<MacList>
+    @target(os: "macos")
+    @objc("fontWithName:size:")
+    priv fn named_font(class: MacClass, name: MacText, size: f64) -> Option<MacFont>
+    @target(os: "macos")
+    @objc("familyName")
+    priv fn family_name(font: MacFont) -> Option<MacText>
+    @target(os: "macos")
+    @objc("objectAtIndex:")
+    priv fn font_name(list: MacList, index: u64) -> Option<MacText>
+    @target(os: "macos")
+    @objc("objectAtIndex:")
+    priv fn font_member(list: MacList, index: u64) -> Option<MacList>
+    @target(os: "macos")
+    @objc("objectAtIndex:")
+    priv fn font_number(list: MacList, index: u64) -> Option<MacObject>
+    @target(os: "macos")
+    @objc("integerValue")
+    priv fn integer(number: MacObject) -> i64
+
     @target(os: "macos")
     priv fn open_pool() -> Option<MacPool> = "objc_autoreleasePoolPush"
     @target(os: "macos")
@@ -351,6 +393,76 @@ fn mac_program() -> Option<str> needs { Mac } {
         defer Mac.close_pool(pool)
         let path = Mac.program(Mac.bundle(Mac.bundles())?)?
         return .Some(std.text.from_utf8_lossy(bytes_of(Mac.bytes(path, AS_UTF8)?).view_of()))
+    }
+    .None
+}
+
+/// NSFontTraitMask values reported by AppKit.
+priv const FIXED_FONT: i64 = 1 << 10
+priv const ITALIC_FONT: i64 = 1
+priv const BOLD_FONT: i64 = 2
+
+fn mac_fonts() -> Vec<str> needs { Mac } {
+    if std.os.target() == .MacOs {
+        let .Some(pool) = Mac.open_pool() else { return [] }
+        defer Mac.close_pool(pool)
+        let .Some(manager) = Mac.font_manager(Mac.font_managers()) else { return [] }
+        let .Some(fonts) = Mac.fixed_fonts(manager, FIXED_FONT.to_u64()) else { return [] }
+        let names: Vec<str> = []
+        let class = Mac.fonts()
+        for i in 0..Mac.count(fonts) {
+            if Mac.font_name(fonts, i) is .Some(name) && Mac.named_font(class, name, 12.0) is .Some(font) &&
+                Mac.family_name(font) is .Some(family) && Mac.bytes(family, AS_UTF8) is .Some(bytes) {
+                names.push(std.text.from_utf8_lossy(bytes_of(bytes).view_of()))
+            }
+        }
+        return names
+    }
+    []
+}
+
+fn mac_styles(family: str) -> Option<FontStyles> needs { Mac } {
+    if std.os.target() == .MacOs {
+        let pool = Mac.open_pool()?
+        defer Mac.close_pool(pool)
+        let manager = Mac.font_manager(Mac.font_managers())?
+        provide { std.mem.Arena } {
+            let from = std.ffi.CStr.from_str(family) catch { _ => return .None }
+            let name = Mac.text(Mac.texts(), from)?
+            return mac_members(Mac.font_members(manager, name)?)
+        }
+    }
+    .None
+}
+
+priv fn mac_members(members: MacList) -> Option<FontStyles> needs { Mac } {
+    if std.os.target() == .MacOs {
+        let regular: (i64, str) = (100, "")
+        let italic: (i64, str) = (100, "")
+        let bold_italic: (i64, str) = (100, "")
+        for i in 0..Mac.count(members) {
+            let .Some(member) = Mac.font_member(members, i) else { continue }
+            // AppKit gives the PostScript name, style, weight and traits in that order.
+            if Mac.count(member) < 4 { continue }
+            let .Some(mask) = Mac.font_number(member, 3) else { continue }
+            let traits = Mac.integer(mask)
+            if traits & FIXED_FONT == 0 { continue }
+            let .Some(number) = Mac.font_number(member, 2) else { continue }
+            let weight = Mac.integer(number)
+            let .Some(name) = Mac.font_name(member, 0) else { continue }
+            let .Some(bytes) = Mac.bytes(name, AS_UTF8) else { continue }
+            let face = std.text.from_utf8_lossy(bytes_of(bytes).view_of())
+            if !encre.font_name(face) { continue }
+            let plain = (weight - 5).abs()
+            let bold = (weight - 9).abs()
+            if traits & ITALIC_FONT == 0 {
+                if plain < regular.0 { regular = (plain, move face) }
+            } else if traits & BOLD_FONT == 0 {
+                if plain < italic.0 { italic = (plain, move face) }
+            } else if bold < bold_italic.0 { bold_italic = (bold, move face) }
+        }
+        if regular.1.is_empty() { return .None }
+        return .Some(FontStyles { regular: regular.1.clone(), italic: italic.1.clone(), bold_italic: bold_italic.1.clone() })
     }
     .None
 }

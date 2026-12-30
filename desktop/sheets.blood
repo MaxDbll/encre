@@ -75,7 +75,7 @@ priv fn write(face: Face, mut view: ui.View<u8>, s: str, x: f32, y: f32, tall: f
     let metrics = face.pane.metrics
     let size = face.size.to_f32()
     let line = metrics.ascent + metrics.descent
-    let which = if bold { face.pane.bold_face } else { ui.FACE_MONO }
+    let which = if bold { face.pane.bold_face } else { face.pane.mono_face }
     for (col, text) in pieces(s) {
         let _ = view.paint_text(text, ui.PaintText {
             at: ui.Rect.new(x + col.to_f32() * metrics.cell_w, y + (tall - line) / 2.0, (text.len() + 2).to_f32() * metrics.cell_w * 2.0, line),

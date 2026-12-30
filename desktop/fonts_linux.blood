@@ -1,0 +1,66 @@
+namespace encre_desktop
+
+priv fn fontconfig(move args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("fc-list")
+    cmd.args = move args
+    cmd.stderr = .Null
+    cmd.timeout_ns = 1_000_000_000
+    let out = std.sys.Process.run(cmd) catch { _ => return .None }
+    if out.timed_out { .None } else { .Some(out.stdout.clone()) }
+}
+
+fn linux_fonts() -> Option<Vec<str>> needs { std.sys.Process } {
+    let out = fontconfig([":scalable=true:charset=20-7e", "-f", "%{spacing}\t%{family[0]}\n"])?
+    .Some(linux_families(out))
+}
+
+priv fn linux_families(out: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for line in out.lines() {
+        let fields = line.split("\t")
+        if fields.len() == 2 && fixed_spacing(fields[0]) { names.push(fields[1].clone()) }
+    }
+    names
+}
+
+priv fn fixed_spacing(spacing: str) -> bool { spacing == "100" || spacing == "110" }
+
+/// Look up just the chosen family. The list of families is only needed by the menu.
+fn linux_styles(family: str) -> Option<FontStyles> needs { std.sys.Process } {
+    let out = fontconfig([":family=$family:scalable=true:charset=20-7e", "-f", "%{family[0]}\t%{spacing}\t%{slant}\t%{weight}\t%{postscriptname}\n"])?
+    linux_members(family, out)
+}
+
+priv fn linux_members(family: str, out: str) -> Option<FontStyles> {
+    let wanted = std.text.lower(family)
+    let regular = false
+    let italic: (i64, str) = (1000, "")
+    let bold_italic: (i64, str) = (1000, "")
+    for line in out.lines() {
+        let fields = line.split("\t")
+        if fields.len() != 5 || std.text.lower(fields[0]) != wanted || !fixed_spacing(fields[1]) { continue }
+        if fields[2] == "0" { regular = true; continue }
+        if !encre.font_name(fields[4]) { continue }
+        let weight = std.num.parse_i64(fields[3]) catch { _ => continue }
+        if weight < 180 && weight >= 0 && (weight - 80).abs() < italic.0 {
+            italic = ((weight - 80).abs(), fields[4].clone())
+        }
+        if weight >= 180 && weight <= 215 && (weight - 200).abs() < bold_italic.0 {
+            bold_italic = ((weight - 200).abs(), fields[4].clone())
+        }
+    }
+    if regular { .Some(FontStyles { regular: family.clone(), italic: italic.1.clone(), bold_italic: bold_italic.1.clone() }) } else { .None }
+}
+
+test "Fontconfig lists families with fixed spacing only" {
+    let names = sorted_fonts(linux_families("100\tMaple Mono\n90\tDual\n110\tTerminal\n100\tMaple Mono\n100\tmaple mono\n\tProportional\n100\t/tmp/font\n"))
+    let expected: Vec<str> = ["Maple Mono", "Terminal"]
+    assert names == expected
+}
+
+test "Fontconfig styles stay in the chosen family" {
+    let out = "Mono\t100\t0\t80\tMono-Regular\nOther\t100\t100\t80\tOther-Italic\nMono\t100\t100\t80\tMono-Italic\nMono\t100\t100\t200\tMono-BoldItalic\n"
+    let .Some(styles) = linux_members("Mono", out) else { assert false; return }
+    assert styles.regular == "Mono" && styles.italic == "Mono-Italic" && styles.bold_italic == "Mono-BoldItalic"
+    assert linux_members("Missing", out).is_none()
+}

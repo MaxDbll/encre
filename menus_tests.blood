@@ -973,3 +973,77 @@ test "in the window, the drop keeps its shape whatever the room between the line
         assert e.drop_place() is .None
     }
 }
+
+test "the window font list opens lazily, filters, and saves the family" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("a", "n.md", 100, 24)
+        e.config_file = "/h/c/config"
+        e.prefs.english = true
+        e.list_commands()
+        assert e.menu is .Some(m) && !m.list.any(|it| it.act is .Fonts)
+        e.in_window = true
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.list_commands()
+        write_keys(mut e, "font")
+        assert e.menu is .Some(m) && m.items().len() == 1
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.wants_fonts()
+        e.show_fonts(["Liberation Mono", "Nimbus Mono PS"])
+        assert e.menu is .Some(m) && m.list[0].name == "● The system's" && m.pick == 0
+        write_keys(mut e, "nim")
+        assert e.menu is .Some(m) && m.items().len() == 1
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.prefs.font == "Nimbus Mono PS"
+        let saved = std.sys.Fs.read_text(e.config_file)?
+        assert saved.contains("font = Nimbus Mono PS\n")
+
+        let f = Editor.new("", "n.md", 100, 24)
+        f.config_file = e.config_file.clone()
+        f.read_config()
+        assert f.prefs.font == ""
+        f.write_config()
+        f.in_window = true
+        f.read_config()
+        assert f.prefs.font == "Nimbus Mono PS"
+        f.list_commands()
+        write_keys(mut f, "police\n")
+        f.show_fonts(["Nimbus Mono PS"])
+        assert f.menu is .Some(m) && m.pick == 1
+        f.key(terminal.KEY_UP, 0)
+        f.key(terminal.KEY_ENTER, 0)
+        assert f.prefs.font == ""
+        assert !std.sys.Fs.read_text(f.config_file)?.contains("font =")
+    }
+}
+
+test "font settings accept family names and reject paths and pattern syntax" {
+    assert font_name("Écriture Mono")
+    for name in ["", "/tmp/font.ttf", "C:\\font.ttf", "Mono:slant=italic", "Mono,Serif", "Mono\x00", "Mono\nsize = 32"] {
+        assert !font_name(name)
+    }
+}
+
+test "the font submenu can scroll beyond the first screen and pick with the mouse" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("a", "n.md", 100, 24)
+        e.in_window = true
+        e.floating = true
+        e.prefs.english = true
+        e.prefs.font = "Unavailable"
+        let list: Vec<str> = []
+        for i in 0..32u64 { list.push("Family $i") }
+        e.list_commands()
+        write_keys(mut e, "font\n")
+        e.show_fonts(list)
+        assert e.menu is .Some(m) && m.list[0].name == "● The system's"
+        for _i in 0..24u64 { e.mouse(terminal.MOUSE_SCROLL_DOWN, 0, 0, 0, 0) }
+        let sheets = e.sheets()
+        let font = sheets[sheets.len() - 1].clone()
+        let row = font.lines.len() - 1
+        assert font.lines[row].bits[0].text.contains("Family 23")
+        let to = font.top + font.ask + row - 2
+        e.mouse(terminal.MOUSE_MOVE, font.left + 2, to, 0, 0)
+        e.mouse(terminal.MOUSE_PRESS, font.left + 2, to, 0, 0)
+        assert e.prefs.font == "Family 22"
+    }
+}

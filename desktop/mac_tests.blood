@@ -26,3 +26,16 @@ test "the paths from the Finder end with a zero" {
 test "nothing comes from the Finder without asking" {
     provide { Mac } { assert mac_paths().is_empty() }
 }
+
+test "AppKit finds Menlo as a fixed-width family" {
+    if std.os.macos() {
+        provide { Mac } {
+            assert mac_fonts().contains("Menlo")
+            let .Some(styles) = mac_styles("Menlo") else { assert false; return }
+            assert styles.regular == "Menlo-Regular"
+            assert styles.italic == "Menlo-Italic"
+            assert styles.bold_italic == "Menlo-BoldItalic"
+            assert mac_styles("No installed Encre trial font").is_none()
+        }
+    }
+}

@@ -231,7 +231,9 @@ Click, drag, double-click for a word, triple-click for a line, Shift+click, whee
 
 ## Settings
 
-Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, the hint at the start, the Markdown marks, the smooth cursor, the text size, the text width, the line spacing and the colours of the window, the language of the interface (English or French), and what to do about updates. encre follows the language of your system until you choose.
+Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, the hint at the start, the Markdown marks, the smooth cursor, the text size, the font, the text width, the line spacing and the colours of the window, the language of the interface (English or French), and what to do about updates. encre follows the language of your system until you choose.
+
+**View → Font** lists the fixed-width fonts installed on your computer. Type a few letters to narrow the list. The window uses the new font as soon as you choose it. *The system's* is the first choice and the default.
 
 The choices are kept in `~/.config/encre/config` (on Windows, `%APPDATA%\encre\config`), which you can also edit:
 
@@ -259,6 +261,7 @@ updates = tell
 - `words`: `on` shows how many words the text has, and the selection of it; not for code, nor past 20 MB
 - `colours`: the colours of the window: `system` for light or dark as your system goes, `dark`, `light`, `catppuccin`, `tokyo-night` or `nord`; a terminal keeps its own
 - `size`: the size of the text in the window, from 8 to 32
+- `font`: an installed fixed-width family for the window, for example `font = Liberation Mono`. Omit this line to use the system font. If the saved family is unavailable, the window uses the system font until that family is available again.
 - `width`: how many characters a line of Markdown has at most in the window, from 40 to 400, or `full`; the text is in the middle, and code keeps all the width
 - `spacing`: the room between the lines in the window: `tight`, `airy` or `wide`
 - `language`: `en` or `fr`

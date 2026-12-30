@@ -962,6 +962,10 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
     if e.menu.is_some() {
         // A menu keeps the mouse to itself.
         if press { e.menu_press(col, row) }
+        else if e.menu is .Some(m) && m.kind is .Fonts { .. } {
+            if kind == terminal.MOUSE_SCROLL_UP { let _ = e.menu_key(terminal.KEY_UP, 0) }
+            else if kind == terminal.MOUSE_SCROLL_DOWN { let _ = e.menu_key(terminal.KEY_DOWN, 0) }
+        }
         return
     }
     if kind == terminal.MOUSE_SCROLL_UP { e.scroll(false) }
