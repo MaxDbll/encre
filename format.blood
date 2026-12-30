@@ -335,11 +335,15 @@ priv fn Editor.tidy_text(e: Editor) -> (str, u64) {
     let out: Vec<str> = []
     let here: u64 = 0
     let line: u64 = 0
-    // The settings at the top, between two lines of dashes.
-    let top = e.doc.lines[0].trim()
+    // The settings at the top, between two lines of dashes without a margin.
+    let top = std.text.trim_end_view(e.doc.lines[0])
     if top == "---" || top == "+++" {
         let end: u64 = 1
-        while end < count && e.doc.lines[end].trim() != top && !(top == "---" && e.doc.lines[end].trim() == "...") { end += 1 }
+        while end < count {
+            let mark = std.text.trim_end_view(e.doc.lines[end])
+            if mark == top || (top == "---" && mark == "...") { break }
+            end += 1
+        }
         if end < count {
             for i in 0..=end { out.push(e.doc.lines[i].clone()) }
             here = std.num.min(cur, end)

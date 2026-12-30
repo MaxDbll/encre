@@ -65,9 +65,11 @@ test "what a blank says stays" {
 
 test "code, HTML and the settings at the top stay as they are" {
     provide { std.sys.MemFs } {
-        let kept: [str; 20] = [
+        let kept: [str; 21] = [
             "```\n# non  \n\n\n| x | y |\n|---|---|\n| long |  \n```\n",
             "---\ntitle: a  \n# non\n\n\nb: 1\n---\n",
+            // Code at the top is no settings.
+            "      ---\n<pre>\n\t---\n\n\nb\n",
             "+++\ntitle = 1  \n\n\n+++\n",
             "a\n\n    code \n      \n\n    code\n",
             "a\n\n\n\tcode  \n\n| a |\n",

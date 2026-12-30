@@ -6,7 +6,7 @@ What each version brings. The programs are on the [releases page](https://github
 
 - **Format a whole Markdown text** with Alt+Shift+F or Edit → Format: tables lined up, one empty line around titles, no stray blanks. Code, HTML and what the text means stay as they are, and one Ctrl+Z gives it all back.
 - **Copy a picture next to the file**: Ctrl+Space or a right click on a picture from another folder copies it beside the text under a free name, and corrects the link.
-- **Alt with a letter** no longer writes that letter in the window on Linux.
+- **Alt with a letter** no longer writes that letter in the window.
 
 ## 0.6.2 (2026-12-31)
 
