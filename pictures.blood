@@ -65,12 +65,9 @@ fn is_picture(path: str) -> bool {
 
 /// The file an address leads to, from the folder of the text at `full`.
 priv fn picture_path(full: str, src: str) -> str {
-    let file: str = ""
     let s: view str = src
     if s.starts_with("file://") { s = s[7..s.len()] }
-    std.enc.push_percent_decode_lossy(mut file, s)
-    if file.starts_with("/") { return file }
-    std.path.join(std.path.parent(full) catch { _ => "" }, file)
+    joined(above(full) catch { _ => "" }, path_of_address(s))
 }
 
 pub fn is_online(src: str) -> bool { src.starts_with("https://") || src.starts_with("http://") }
@@ -456,8 +453,8 @@ fn Editor.insert_picture(mut e: Editor, path: str) {
     let name = std.path.file_name(path) catch { _ => path.clone() }
     let dot = name.len()
     for i in 0..name.len() { if name.byte(i) == '.' { dot = i } }
-    let folder = std.path.parent(e.full) catch { _ => "" }
-    let link = if e.path.is_empty() || !folder.starts_with("/") { path.clone() } else { std.path.relative(folder, path) }
+    let folder = above(e.full) catch { _ => "" }
+    let link = if e.path.is_empty() || !is_rooted(folder) { path.clone() } else { between(folder, path) }
     // A blank or a parenthesis would end the address.
     let src = link.replace(" ", "%20").replace("(", "%28").replace(")", "%29")
     let text = "![${name[0..dot]}]($src)"
@@ -470,8 +467,9 @@ pub fn Editor.paste_any(mut e: Editor, text: str) needs { std.sys.Fs } {
     let t: view str = text.trim()
     let n = t.len()
     if n > 1 && ((t.starts_with("'") && t.ends_with("'")) || (t.starts_with("\"") && t.ends_with("\""))) { t = t[1..n - 1] }
-    if e.takes_picture() && (t.starts_with("/") || t.starts_with("file:///")) && !t.contains("\n") && is_picture(t) {
-        let path: str = if t.starts_with("/") { t.to_owned() } else { picture_path("", t) }
+    let p = slashed(t.to_owned())
+    if e.takes_picture() && (is_rooted(p) || t.starts_with("file:///")) && !t.contains("\n") && is_picture(t) {
+        let path: str = if is_rooted(p) { p } else { picture_path("", t) }
         let there = std.sys.Fs.exists(path) catch { _ => false }
         if there { e.insert_picture(path); return }
     }
@@ -485,15 +483,15 @@ pub fn Editor.paste_png(mut e: Editor, bytes: [u8]) needs { std.sys.Fs } {
         e.note = e.t("Enregistre d'abord le texte : l'image se range à côté", "Save the text first: the picture goes beside it")
         return
     }
-    let folder = std.path.parent(e.full) catch { _ => "" }
+    let folder = above(e.full) catch { _ => "" }
     let stem = std.path.file_name(e.full) catch { _ => "image" }
     if stem.ends_with(".${e.ext}") { stem = stem[0..stem.len() - e.ext.len() - 1].clone() }
     let k: u64 = 1
-    let path = std.path.join(folder, "$stem-image-$k.png")
+    let path = joined(folder, "$stem-image-$k.png")
     try {
         while std.sys.Fs.exists(path)? {
             k += 1
-            path = std.path.join(folder, "$stem-image-$k.png")
+            path = joined(folder, "$stem-image-$k.png")
         }
         write_file(path, bytes, 0o644)?
         e.insert_picture(path)

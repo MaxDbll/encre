@@ -1,0 +1,105 @@
+/// What encre asks Windows itself: the clipboard, and the language of the system. Memory and windows
+/// are only handles here, which Windows reads and writes: encre never follows them.
+namespace encre
+
+extern service Win {
+    @target(os: "windows")
+    priv fn open_clipboard(window: u64) -> i32 = "OpenClipboard"
+    @target(os: "windows")
+    priv fn close_clipboard() -> i32 = "CloseClipboard"
+    @target(os: "windows")
+    priv fn empty_clipboard() -> i32 = "EmptyClipboard"
+    @target(os: "windows")
+    priv fn get_clipboard(format: u32) -> u64 = "GetClipboardData"
+    @target(os: "windows")
+    priv fn set_clipboard(format: u32, memory: u64) -> u64 = "SetClipboardData"
+    @target(os: "windows")
+    priv fn alloc(flags: u32, size: u64) -> u64 = "GlobalAlloc"
+    @target(os: "windows")
+    priv fn free(memory: u64) -> u64 = "GlobalFree"
+    @target(os: "windows")
+    priv fn lock(memory: u64) -> u64 = "GlobalLock"
+    @target(os: "windows")
+    priv fn unlock(memory: u64) -> i32 = "GlobalUnlock"
+    @target(os: "windows")
+    priv fn to_wide(page: u32, flags: u32, @ptr from: [u8], len: i32, to: u64, room: i32) -> i32 = "MultiByteToWideChar"
+    @target(os: "windows")
+    priv fn from_wide(page: u32, flags: u32, from: u64, len: i32, @ptr mut to: [u8], room: i32, other: u64, used: u64) -> i32 = "WideCharToMultiByte"
+    @target(os: "windows")
+    priv fn sleep(ms: u32) = "Sleep"
+    @target(os: "windows")
+    priv fn language() -> u16 = "GetUserDefaultUILanguage"
+}
+
+const UTF8: u32 = 65001
+/// Text in UTF-16, ended by a zero.
+const UNICODE_TEXT: u32 = 13
+/// The most text taken from the clipboard or given to it, in bytes.
+const MOST_CLIP: u64 = 256 * 1024 * 1024
+
+/// Another program may hold the clipboard for a moment.
+priv fn hold_clipboard() -> bool needs { Win } {
+    if std.os.target() == .Windows {
+        for _k in 0..20u64 {
+            if Win.open_clipboard(0) != 0 { return true }
+            Win.sleep(5)
+        }
+    }
+    false
+}
+
+/// Gives `text` to the clipboard of Windows.
+fn win_clip_put(text: str) -> bool needs { Win } {
+    if std.os.target() == .Windows {
+        let bytes = std.bytes.of_str(text.replace("\r\n", "\n").replace("\n", "\r\n"))
+        if bytes.is_empty() || bytes.len() > MOST_CLIP || !hold_clipboard() { return false }
+        let len = bytes.len().to_i32()
+        let wide = Win.to_wide(UTF8, 0, bytes.view_of(), len, 0, 0)
+        // Movable and full of zeros, so that the text ends by itself.
+        let memory = if wide > 0 { Win.alloc(0x42, (wide.to_u64() + 1) * 2) } else { 0 }
+        let given = false
+        if memory != 0 {
+            let to = Win.lock(memory)
+            if to != 0 {
+                let done = Win.to_wide(UTF8, 0, bytes.view_of(), len, to, wide)
+                let _ = Win.unlock(memory)
+                given = done == wide && Win.empty_clipboard() != 0 && Win.set_clipboard(UNICODE_TEXT, memory) != 0
+            }
+            // Once given, it belongs to Windows.
+            if !given { let _ = Win.free(memory) }
+        }
+        let _ = Win.close_clipboard()
+        return given
+    }
+    false
+}
+
+/// The text of the clipboard of Windows, when it holds some.
+fn win_clip_get() -> Option<str> needs { Win } {
+    if std.os.target() == .Windows {
+        if !hold_clipboard() { return .None }
+        let out: Vec<u8> = []
+        let memory = Win.get_clipboard(UNICODE_TEXT)
+        let from = if memory != 0 { Win.lock(memory) } else { 0 }
+        if from != 0 {
+            let none: Vec<u8> = [0]
+            // With its last zero.
+            let n = Win.from_wide(UTF8, 0, from, -1, mut none.view_of_mut(), 0, 0, 0)
+            if n > 1 && n.to_u64() <= MOST_CLIP {
+                out = Vec.filled<u8>(n.to_u64(), 0)
+                if Win.from_wide(UTF8, 0, from, -1, mut out.view_of_mut(), n, 0, 0) == n { out.truncate(n.to_u64() - 1) } else { out.clear() }
+            }
+            let _ = Win.unlock(memory)
+        }
+        let _ = Win.close_clipboard()
+        if out.is_empty() { return .None }
+        return .Some(std.text.from_utf8_lossy(out.view_of()).replace("\r\n", "\n"))
+    }
+    .None
+}
+
+/// Whether Windows itself is in French.
+fn win_in_french() -> bool needs { Win } {
+    if std.os.target() == .Windows { return Win.language() & 0x3FF == 0x0C }
+    false
+}

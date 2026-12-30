@@ -1,0 +1,23 @@
+namespace encre
+
+test "paths of Windows keep their drive" {
+    assert slashed_in(true, "C:\\Users\\Zoé\\a.md") == "C:/Users/Zoé/a.md"
+    assert slashed_in(true, "\\\\?\\C:\\a") == "C:/a" && slashed_in(true, "\\\\?\\UNC\\s\\p\\a") == "//s/p/a"
+    assert tidy_in(true, "C:/a/./b/../c/") == "C:/a/c" && tidy_in(true, "C:/..") == "C:/" && tidy_in(true, "C:") == "C:/"
+    assert tidy_in(true, "//s/p/a/..") == "//s/p/"
+    assert (above_in(true, "C:/a/b.md") catch { _ => "" }) == "C:/a" && (above_in(true, "C:/b.md") catch { _ => "" }) == "C:/"
+    assert (above_in(true, "C:/") catch { _ => "none" }) == "none"
+    assert top_in(true, "D:/a/b") == "D:/" && top_in(true, "//s/p/a") == "//s/p/"
+    assert joined_in(true, "C:/a", "b") == "C:/a/b" && joined_in(true, "C:/", "b") == "C:/b"
+    assert joined_in(true, "C:/a", "D:/b") == "D:/b" && joined_in(true, "C:/a", "/b") == "C:/b"
+    assert is_rooted_in(true, "C:/a") && is_rooted_in(true, "/a") && !is_rooted_in(true, "a/b") && !is_rooted_in(true, "C:a")
+    assert file_address_in(true, "/C:/un%20chat.png") == "C:/un chat.png"
+    assert between_in(true, "C:/n", "c:/n/img/a.png") == "img/a.png" && between_in(true, "C:/n", "D:/a.png") == "D:/a.png"
+}
+
+test "elsewhere a drive or a backslash is only part of a name" {
+    assert slashed_in(false, "a\\b") == "a\\b" && !is_rooted_in(false, "C:/a") && top_in(false, "/a/b") == "/"
+    assert tidy_in(false, "/a/../b/") == "/b" && (above_in(false, "/b") catch { _ => "" }) == "/"
+    assert joined_in(false, "/a", "/b") == "/b" && file_address_in(false, "/un%20chat.png") == "/un chat.png"
+    assert between_in(false, "/n", "/n/img/a.png") == "img/a.png"
+}

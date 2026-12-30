@@ -121,9 +121,8 @@ fn Editor.follow_link(mut e: Editor, to: str) needs { std.sys.Fs } {
     }
     let cut = local.find("#") catch { _ => local.len() }
     let heading = if cut < local.len() { local[cut + 1..local.len()].clone() } else { "" }
-    let file: str = ""
-    std.enc.push_percent_decode_lossy(mut file, local[0..cut])
-    let path = if file.is_empty() { e.full.clone() } else { std.path.normalize(std.path.join(e.here(), file)) }
+    let file = path_of_address(local[0..cut])
+    let path = if file.is_empty() { e.full.clone() } else { tidy(joined(e.here(), file)) }
     if file.is_empty() || path == e.full {
         if !heading.is_empty() { e.go_heading(heading) }
         return

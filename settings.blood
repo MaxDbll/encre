@@ -80,7 +80,7 @@ fn Editor.write_config(mut e: Editor) needs { std.sys.Fs } {
     if p.tongue_set { text.push("language = ${if p.english { "en" } else { "fr" }}\n") }
     for l in old.split("\n") { if !l.is_empty() && setting_in(l).0.is_empty() { text.push("$l\n") } }
     try {
-        std.sys.Fs.make_dir_all(std.path.parent(e.config_file) catch { _ => return })?
+        std.sys.Fs.make_dir_all(above(e.config_file) catch { _ => return })?
         write_file(e.config_file, text, 0o644)?
     } catch { _ => e.note = e.t("Choix non enregistré : ${e.short(e.config_file)}", "Choice not saved: ${e.short(e.config_file)}") }
 }

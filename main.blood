@@ -9,10 +9,10 @@ priv fn mac_clip(tool: str) -> std.sys.Command {
     cmd
 }
 
-/// Gives `text` to the system clipboard: `wl-copy` on Wayland, `pbcopy` on macOS, else through the
-/// terminal.
-priv fn clip_put(mut h: terminal.Host, wayland: bool, text: str) needs { std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
-    let sent = false
+/// Gives `text` to the system clipboard: Windows itself, `wl-copy` on Wayland, `pbcopy` on macOS,
+/// else through the terminal.
+priv fn clip_put(mut h: terminal.Host, wayland: bool, text: str) needs { Win, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    let sent = win_clip_put(text)
     if wayland || std.os.macos() {
         let cmd = if wayland { std.sys.command("wl-copy") } else { mac_clip("pbcopy") }
         // It stays behind to serve the text: it must not hold our pipes.
@@ -28,7 +28,8 @@ priv fn clip_put(mut h: terminal.Host, wayland: bool, text: str) needs { std.sys
 }
 
 /// The system clipboard's text, when it can be read.
-priv fn clip_get(wayland: bool) -> Option<str> needs { std.sys.Process } {
+priv fn clip_get(wayland: bool) -> Option<str> needs { Win, std.sys.Process } {
+    if on_windows() { return win_clip_get() }
     if !wayland && !std.os.macos() { return .None }
     let cmd = if wayland { std.sys.command("wl-paste") } else { mac_clip("pbpaste") }
     if wayland { cmd.args = ["--no-newline", "--type", "text"] }
@@ -53,6 +54,15 @@ priv fn clip_png(wayland: bool) -> Option<Vec<u8>> needs { std.sys.Process } {
 
 /// Has the system open an address or a file. It goes on by itself after encre is closed.
 priv fn open_with_system(what: str) -> bool needs { std.sys.Process } {
+    if on_windows() {
+        // It opens an address or a file with the program chosen for it, and no shell reads the words.
+        let cmd = std.sys.command("rundll32.exe")
+        cmd.args = ["url.dll,FileProtocolHandler", if is_rooted(what) { what.replace("/", "\\") } else { what.clone() }]
+        cmd.stdout = .Null
+        cmd.stderr = .Null
+        cmd.timeout_ns = 5_000_000_000
+        return try { std.sys.Process.run(cmd)?; true } catch { _ => false }
+    }
     let cmd = std.sys.command("sh")
     let how = if std.os.macos() { "open \"$$1\"" } else {
         "command -v xdg-open || exit 1; if command -v setsid; then setsid xdg-open \"$$1\" & else nohup xdg-open \"$$1\" & fi"
@@ -109,7 +119,7 @@ priv fn shows_pictures(c: terminal.Caps) -> bool {
     c.resolve_image_protocol() == .Kitty && c.kind is .Kitty | .Ghostty | .Libghostty
 }
 
-priv fn edit(mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+priv fn edit(mut e: Editor) -> bool needs { Win, std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
     let h = terminal.Host.open()
     if !h.is_tty() {
         let _ = terminal.Host.close(move h)
@@ -209,7 +219,15 @@ priv fn edit(mut e: Editor) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Pro
 }
 
 /// Finds the user's folders, language and choices.
-priv fn set_up(mut e: Editor) needs { std.sys.Env, std.sys.Fs } {
+priv fn set_up(mut e: Editor) needs { Win, std.sys.Env, std.sys.Fs } {
+    if on_windows() {
+        e.home = slashed(std.sys.home_dir() ?? "")
+        if std.sys.state_dir() is .Some(folder) { e.recents_file = "${slashed(folder)}/encre/recents" }
+        if std.sys.config_dir() is .Some(folder) { e.config_file = "${slashed(folder)}/encre/config" }
+        e.prefs.english = !win_in_french()
+        e.read_config()
+        return
+    }
     e.home = std.sys.Env.var("HOME") ?? ""
     let state = std.sys.Env.var("XDG_STATE_HOME") ?? ""
     if state.is_empty() && !e.home.is_empty() { state = "${e.home}/.local/state" }
@@ -226,9 +244,9 @@ priv fn set_up(mut e: Editor) needs { std.sys.Env, std.sys.Fs } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    provide { std.sys.Host, Win, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
         let args = std.os.args()
-        let path = if args.is_empty() { "" } else { args[0].clone() }
+        let path = if args.is_empty() { "" } else { slashed(args[0]) }
         // A file of that name still opens as `./--version`.
         if path == "--version" || path == "-V" {
             std.sys.Stdio.write_out("encre $VERSION\n") catch { _ => return 1 }

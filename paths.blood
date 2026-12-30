@@ -1,0 +1,90 @@
+/// Paths. encre writes them with `/` everywhere, on Windows too, where the drive comes first:
+/// `C:/notes/a.md`, or `//server/share/a.md`. Windows takes them as they are. What comes from
+/// outside goes through `slashed`.
+namespace encre
+
+fn on_windows() -> bool { std.os.target() == .Windows }
+
+/// The length of the drive a path from the root starts with: `C:` or `//server/share`. 0 without one.
+priv fn drive_in(windows: bool, p: str) -> u64 {
+    let n = p.len()
+    if !windows || n < 2 { return 0 }
+    let c = p.byte(0)
+    if p.byte(1) == ':' && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+        return if n == 2 || p.byte(2) == '/' { 2 } else { 0 }
+    }
+    if !p.starts_with("//") { return 0 }
+    let share = p.find_from("/", 2) catch { _ => return n }
+    p.find_from("/", share + 1) catch { _ => n }
+}
+
+fn slashed_in(windows: bool, p: str) -> str {
+    if !windows { return p.clone() }
+    let s = p.replace("\\", "/")
+    // The long form, as `\\?\C:\notes`.
+    if s.starts_with("//?/UNC/") { return "//${s[8..s.len()]}" }
+    if s.starts_with("//?/") { return s[4..s.len()].clone() }
+    s
+}
+
+fn tidy_in(windows: bool, p: str) -> str {
+    let d = drive_in(windows, p)
+    if d == 0 { return std.path.normalize(p) }
+    let rest = if d == p.len() { "/" } else { p[d..p.len()].clone() }
+    "${p[0..d]}${std.path.normalize(rest)}"
+}
+
+fn is_rooted_in(windows: bool, p: str) -> bool { p.starts_with("/") || drive_in(windows, p) > 0 }
+
+fn top_in(windows: bool, p: str) -> str { "${p[0..drive_in(windows, p)]}/" }
+
+fn above_in(windows: bool, p: str) -> str fails { NotFound } {
+    let d = drive_in(windows, p)
+    "${p[0..d]}${std.path.parent(p[d..p.len()])?}"
+}
+
+fn joined_in(windows: bool, folder: str, p: str) -> str {
+    if drive_in(windows, p) > 0 { return p.clone() }
+    if p.starts_with("/") { return "${folder[0..drive_in(windows, folder)]}$p" }
+    std.path.join(folder, p)
+}
+
+fn file_address_in(windows: bool, s: str) -> str {
+    let out: str = ""
+    std.enc.push_percent_decode_lossy(mut out, s)
+    let p = slashed_in(windows, out)
+    if p.starts_with("/") && drive_in(windows, p[1..p.len()]) == 2 { p[1..p.len()].clone() } else { p }
+}
+
+fn between_in(windows: bool, folder: str, p: str) -> str {
+    let d = drive_in(windows, p)
+    let from = drive_in(windows, folder)
+    // Nothing leads from one drive to another.
+    if std.text.lower(p[0..d]) != std.text.lower(folder[0..from]) { return p.clone() }
+    std.path.relative(folder[from..folder.len()].clone(), p[d..p.len()].clone())
+}
+
+/// A path from outside encre, with `/`.
+fn slashed(p: str) -> str { slashed_in(on_windows(), p) }
+
+/// `p` without its `.`, its `..` and its last `/`.
+fn tidy(p: str) -> str { tidy_in(on_windows(), p) }
+
+/// Whether `p` starts from the root of the disk.
+fn is_rooted(p: str) -> bool { is_rooted_in(on_windows(), p) }
+
+/// The root of the disk `p` is on.
+fn top_of(p: str) -> str { top_in(on_windows(), p) }
+
+/// The folder that holds `p`. A root has none.
+fn above(p: str) -> str fails { NotFound } { above_in(on_windows(), p)? }
+
+/// `p`, from `folder` unless it starts from a root.
+fn joined(folder: str, p: str) -> str { joined_in(on_windows(), folder, p) }
+
+/// The path in the address of a file, after its `file://`: `%20` is a blank, and Windows writes
+/// `/C:/notes`.
+fn path_of_address(s: str) -> str { file_address_in(on_windows(), s) }
+
+/// How to write `p` from `folder`.
+fn between(folder: str, p: str) -> str { between_in(on_windows(), folder, p) }
