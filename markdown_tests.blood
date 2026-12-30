@@ -112,6 +112,19 @@ test "the menu makes blocks" {
         // The first title is selected, ready to be typed over.
         write_keys(mut e, "Nom")
         assert e.doc.lines[2].starts_with("| Nom | Colonne 2")
+        // At the end, there is a place to write under it, apart from the table; one undo takes it all back.
+        assert body(e).ends_with("|\n\n") && e.doc.lines.len() == 7
+        for before in ["", "texte\n"] {
+            e = md(before)
+            choose(mut e, "tabl")
+            assert body(e).ends_with("  |\n\n") && !body(e).ends_with("\n\n\n")
+            e.key('z', CTRL)
+            assert body(e) == before
+        }
+        // Elsewhere, what follows is only kept apart.
+        e = md("avant\napres")
+        choose(mut e, "tabl")
+        assert body(e).ends_with("  |\n\napres")
         e = md("")
         choose(mut e, "code")
         write_keys(mut e, "x")
@@ -222,7 +235,7 @@ test "tab goes through a table and lines it up" {
         write_keys(mut e, "日本")
         e.key(terminal.KEY_TAB, 0)
         let want = "| Nom           | Âge | Colonne 3 |\n|---------------|-----|-----------|\n| Zoé-Élisabeth |     |           |\n| 日本          |     |           |"
-        assert body(e) == want
+        assert body(e) == "$want\n\n"
         e.key(terminal.KEY_TAB, SHIFT)
         write_keys(mut e, "x")
         assert e.doc.lines[3].starts_with("| x ")

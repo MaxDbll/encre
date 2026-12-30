@@ -13,6 +13,10 @@ In the window:
 - **A cursor you can see** on the red of a title.
 - **Colours as your system goes**, light or dark (View → Colours).
 
+Everywhere:
+
+- **Room under a new table** at the end of a text, to go on writing.
+
 ## 0.5.0 (2026-12-30)
 
 - **Unsaved text comes back** after a crash or a power cut: open the same file again.

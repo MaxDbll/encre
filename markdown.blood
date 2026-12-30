@@ -549,10 +549,15 @@ fn Editor.make(mut e: Editor, act: Act) {
         .Numbers => e.start_lines("", true),
         .Boxes => e.start_lines("- [ ] ", false),
         .Quote => e.quote_lines(),
-        .Table => e.insert_block(
-            e.t("| Colonne 1 | Colonne 2 | Colonne 3 |\n|-----------|-----------|-----------|\n|           |           |           |",
-                "| Column 1  | Column 2  | Column 3  |\n|-----------|-----------|-----------|\n|           |           |           |"),
-            Pos { line: 0, col: 2 }, 9),
+        .Table => {
+            // At the end of the text, room to go on under it: right against the table, it would be one more row.
+            let after = e.doc.lines.len() - 1 - e.cur.line
+            let last = after == 0 || (after == 1 && e.doc.lines[e.cur.line + 1].trim().is_empty())
+            let room = if !last { "" } else if after == 0 { "\n\n" } else { "\n" }
+            let table = e.t("| Colonne 1 | Colonne 2 | Colonne 3 |\n|-----------|-----------|-----------|\n|           |           |           |",
+                "| Column 1  | Column 2  | Column 3  |\n|-----------|-----------|-----------|\n|           |           |           |")
+            e.insert_block("$table$room", Pos { line: 0, col: 2 }, 9)
+        },
         .Fence => e.fence(),
         .Rule => {
             e.insert_block("---", Pos { line: 0, col: 3 }, 0)
