@@ -273,7 +273,7 @@ test "the infos go up, down or away, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.read_config()
         assert e.prefs.infos == .Bottom
-        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nnumbers = on\nhint = on\nmarks = on\nupdates = tell\nautre = 1\n"
+        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nnumbers = on\nhint = on\nmarks = on\nglide = on\nupdates = tell\nautre = 1\n"
         e.prefs.infos = .Hidden
         for l in rows_of(mut e, 80, 10) { assert !l.contains("  Ln 1") && !l.contains("Markdown") }
     }

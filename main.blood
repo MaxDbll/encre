@@ -156,9 +156,10 @@ priv fn edit(mut e: Editor) -> bool needs { Win, std.sys.Fs, std.sys.Clock, std.
         }
     }
     stop_fetch(move coming)
-    Courier.leave(move courier)
     let _ = h.write(e.drop_pictures())
     let _ = terminal.Host.close(move h)
+    // On Windows, this may wait for the installer: the terminal is given back by then.
+    Courier.leave(move courier)
     e.keep_place()
     true
 }

@@ -451,7 +451,7 @@ priv enum Side { Left, Middle, Right }
 pub enum TableOp { RowAbove, RowBelow, RowDrop, RowUp, RowDown, ColLeft, ColRight, ColDrop, ColBack, ColOn, AlignLeft, AlignMiddle, AlignRight, Tidy }
 
 @derive(Copy, Eq)
-pub enum Act { EditTable, Grid { op: TableOp }, Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Pictures, Lang { at: u64 }, Key { code: u32, mods: u8 }, FullPath, LineNumbers, Hint, Report, Update, About, Updates, Updating { how: Updates }, Place { to: Infos }, Show { what: Info }, Infos, Tongues, Tongue { english: bool }, Folder, File, PictureFolder, Picture, Follow, Heading { line: u64 }, Forget, SaveHere }
+pub enum Act { EditTable, Grid { op: TableOp }, Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Pictures, Lang { at: u64 }, Key { code: u32, mods: u8 }, FullPath, LineNumbers, Glide, Hint, Report, Update, About, Updates, Updating { how: Updates }, Place { to: Infos }, Show { what: Info }, Infos, Tongues, Tongue { english: bool }, Folder, File, PictureFolder, Picture, Follow, Heading { line: u64 }, Forget, SaveHere }
 
 pub struct Item {
     pub name: str,

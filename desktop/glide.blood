@@ -1,0 +1,62 @@
+/// The cursor's way to its new place in the window, a short glide rather than a jump. The pane draws
+/// the cursor at rest. While it moves, the pane hides it and the window draws it over the text.
+namespace encre_desktop
+
+/// How long a glide takes: long enough for the eye to follow, short enough to keep up with typing.
+priv const GLIDE_NS: u64 = 80_000_000
+/// The time between two frames of it, in milliseconds.
+priv const GLIDE_FRAME: u64 = 8
+
+/// How long the cursor stays lit after it moved, before it blinks again.
+priv const LIT_NS: u64 = 500_000_000
+
+/// A place in the pane, in points.
+@derive(Copy)
+struct Place { x: f32 = 0.0, y: f32 = 0.0 }
+
+fn Place.is(a: Place, b: Place) -> bool { a.x == b.x && a.y == b.y }
+
+struct Glide {
+    /// Where the cursor goes or rests, and the view of the text it is in.
+    to: Option<Place> = .None,
+    view: encre.View = encre.View {},
+    from: Place = Place {},
+    /// When it left, 0 at rest.
+    since: u64 = 0,
+}
+
+/// Where a cursor in motion is, `None` at rest.
+fn Glide.at(g: Glide, now: u64) -> Option<Place> {
+    let .Some(to) = g.to else { return .None }
+    let gone = now.saturating_sub(g.since)
+    if g.since == 0 || gone >= GLIDE_NS { return .None }
+    // Fast at first, then it slows down.
+    let left = 1.0 - gone.to_f32() / GLIDE_NS.to_f32()
+    let k = 1.0 - left * left * left
+    .Some(Place { x: g.from.x + (to.x - g.from.x) * k, y: g.from.y + (to.y - g.from.y) * k })
+}
+
+/// Sends the cursor to `to`. It jumps there when it cannot glide: the text itself has moved, or a
+/// menu took the cursor.
+fn Glide.send(mut g: Glide, to: Place, view: Option<encre.View>, now: u64) {
+    let .Some(seen) = view else {
+        g.to = .None
+        g.since = 0
+        return
+    }
+    let was = g.to
+    if was is .Some(old) && old.is(to) && g.view == seen { return }
+    // From where it is, when it was still on its way.
+    let start = g.at(now) ?? (was ?? to)
+    g.since = if was.is_some() && g.view == seen && !start.is(to) { std.num.max(now, 1) } else { 0u64 }
+    g.from = start
+    g.to = .Some(to)
+    g.view = seen
+}
+
+/// Whether the glide has just ended, once.
+fn Glide.lands(mut g: Glide, now: u64) -> bool {
+    if g.since == 0 || g.at(now).is_some() { return false }
+    g.since = 0
+    true
+}

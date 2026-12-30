@@ -92,6 +92,10 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
             e.prefs.numbers = !e.prefs.numbers
             e.write_config()
         },
+        .Glide => {
+            e.prefs.glide = !e.prefs.glide
+            e.write_config()
+        },
         .Hint => {
             e.prefs.hint = !e.prefs.hint
             e.write_config()
@@ -309,6 +313,8 @@ priv fn Editor.open_bar_on(mut e: Editor, at: u64, pick: u64) {
         l.push(Item { name: e.t("Infos", "Info"), hint: "▸", words: "", act: .Infos })
         l.push(Item { name: e.t("Langue de l'interface", "Interface language"), hint: "▸", words: "", act: .Tongues })
         l.push(Item { name: if e.prefs.numbers { e.t("Masquer les numéros de ligne", "Hide line numbers") } else { e.t("Montrer les numéros de ligne", "Show line numbers") }, hint: "", words: "", act: .LineNumbers })
+        // In a terminal, the cursor is the terminal's.
+        if e.in_window { l.push(Item { name: "${if e.prefs.glide { "☑" } else { "☐" }} ${e.t("Curseur fluide", "Smooth cursor")}", hint: "", words: "", act: .Glide }) }
         l.push(Item { name: if e.prefs.hint { e.t("Masquer l'aide au départ", "Hide the hint at start") } else { e.t("Montrer l'aide au départ", "Show the hint at start") }, hint: "", words: "", act: .Hint })
         l.push(key_item(e.t("Langage…", "File type…"), e.t("^Maj L", "^Shift L"), 'l', s))
         l.push(Item { name: e.t("Mises à jour", "Updates"), hint: "▸", words: "", act: .Updates })

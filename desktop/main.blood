@@ -3,6 +3,8 @@ namespace encre_desktop
 priv const WIDTH: f32 = 880.0
 priv const HEIGHT: f32 = 600.0
 priv const FONT_SIZE: f32 = 14.0
+/// The width of the cursor, as the pane draws it.
+priv const BAR: f32 = 2.0
 
 /// What the window shows: the screen of the editor and the pane that draws it.
 struct Face {
@@ -16,6 +18,13 @@ struct Face {
     width: f32 = WIDTH,
     /// The parts of the band last sent to the host.
     sent: Option<Vec<f32>> = .None,
+    glide: Glide = Glide {},
+    /// Where the cursor is drawn on its way, `None` at rest.
+    moving: Option<Place> = .None,
+    /// The cell of the cursor, and until when it stays lit, 0 once it blinks.
+    cell: (u64, u64),
+    lit: u64 = 0,
+    focused: bool = true,
 }
 
 priv fn new_screen(size: vt.GridSize) -> terminal.Screen {
@@ -45,6 +54,7 @@ priv fn Face.new(metrics: ui.terminal.CellMetrics, bold: u8, banded: bool) -> Fa
         pane: ui.terminal.PaneState.new(size.rows, size.cols, .Dark), screen: new_screen(size),
         banded,
         top: ui.terminal.PaneState.new(1, size.cols, .Dark), line: new_screen(row),
+        cell: (0, 0),
     }
     face.pane.bold_face = bold
     face.top.bold_face = bold
@@ -74,12 +84,17 @@ priv fn measure(window: ui.Window, headless: bool) -> ui.terminal.CellMetrics ne
 }
 
 priv fn draw(face: Face, mut view: ui.View<u8>) {
-    if !face.banded {
-        ui.terminal.view_pane(face.pane, mut view)
-        return
-    }
     view.stack("window", ui.Box.fill()) { mut view =>
         ui.terminal.view_pane(face.pane, mut view)
+        if face.moving is .Some(at) {
+            view.col("cursor", ui.Box.fill()) { mut view =>
+                let _ = view.paint_rect(ui.PaintRect {
+                    at: ui.Rect.new(at.x, at.y, BAR, face.pane.metrics.cell_h),
+                    fill: ui.terminal.srgb_to_ui(colours().cursor, 1.0),
+                })
+            }
+        }
+        if !face.banded { return }
         // It has the background of the pane, whose row 0 is blank under it.
         view.col("band", ui.Box { h: .Fixed { pt: BAND } }) { mut view =>
             ui.terminal.view_pane(face.top, mut view)
@@ -107,6 +122,19 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
         terminal.hide_cursor(mut face.line.grid)
         show(mut face.top, mut face.line, now, mut actions)
     }
+    let cell = (face.screen.grid.cursor_col, face.screen.grid.cursor_row)
+    if cell != face.cell {
+        // One that moves must not blink out on its way.
+        if face.lit == 0 { face.pane.feed_deferred("\x1b[6 q", now, mut actions) }
+        face.lit = now + LIT_NS
+        face.cell = cell
+    }
+    if editor.prefs.glide && face.focused {
+        let to = Place { x: metrics.pad_x + cell.0.to_f32() * metrics.cell_w, y: metrics.pad_y + cell.1.to_f32() * metrics.cell_h }
+        face.glide.send(to, editor.view(), now)
+    } else { face.glide = Glide {} }
+    face.moving = face.glide.at(now)
+    if face.moving.is_some() { terminal.hide_cursor(mut face.screen.grid) }
     let places = std.mem.take(mut editor.out)
     places.push(editor.place_pictures())
     face.pane.feed_deferred(places, now, mut actions)
@@ -165,6 +193,7 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     draw_editor(mut editor, mut face, now, mut actions)
 
     let status: u8 = 0
+    let courier = encre.Courier {}
     if screenshot is .Some(path) {
         // Loading changes the row layout, so draw again until the visible pictures have settled.
         while editor.wants_picture() {
@@ -180,16 +209,18 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     } else {
         render(mut face, editor, mut scene, mut window, false)
         editor.remember()
-        edit(mut editor, mut face, mut window, mut scene)
+        encre.Courier.leave(std.mem.replace(mut courier, edit(mut editor, mut face, mut window, mut scene)))
         editor.keep_place()
     }
     face.pane.release_gpu_media(mut window)
     scene.close()
     window.close()
+    // On Windows, this may wait for the installer: the window is gone by then.
+    encre.Courier.leave(move courier)
     status
 }
 
-priv fn edit(mut editor: encre.Editor, mut face: Face, mut window: ui.Window, mut scene: ui.Scene<u8>) needs { ui.WindowHost, TitleBar, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+priv fn edit(mut editor: encre.Editor, mut face: Face, mut window: ui.Window, mut scene: ui.Scene<u8>) -> encre.Courier needs { ui.WindowHost, TitleBar, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let events = Vec.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let actions: Vec<ui.terminal.PaneAction> = []
     let mouse = Mouse {}
@@ -203,6 +234,8 @@ priv fn edit(mut editor: encre.Editor, mut face: Face, mut window: ui.Window, mu
         let wait = if editor.wants_picture() { 0u64 } else {
             std.num.min(if coming.is_some() { 20u64 } else { 250u64 }, (deadline.saturating_sub(now) + 999_999) / 1_000_000)
         }
+        if face.lit != 0 { wait = std.num.min(wait, (face.lit.saturating_sub(now) + 999_999) / 1_000_000) }
+        if face.moving.is_some() { wait = std.num.min(wait, GLIDE_FRAME) }
         let count = window.poll(wait, mut events.view_of_mut())
         now = std.sys.Clock.now()
         let redraw = false
@@ -219,7 +252,8 @@ priv fn edit(mut editor: encre.Editor, mut face: Face, mut window: ui.Window, mu
                 redraw = true
             } else if event.kind == ui.engine.EV_FOCUS || event.kind == ui.engine.EV_BLUR {
                 if event.kind == ui.engine.EV_BLUR { mouse.held = false }
-                face.pane.handle_input(.Focus(event.kind == ui.engine.EV_FOCUS), now, mut actions)
+                face.focused = event.kind == ui.engine.EV_FOCUS
+                face.pane.handle_input(.Focus(face.focused), now, mut actions)
             } else if input(mut editor, mut mouse, face.pane.metrics, window, event, now) {
                 respond(mut editor, window)
                 redraw = true
@@ -240,17 +274,25 @@ priv fn edit(mut editor: encre.Editor, mut face: Face, mut window: ui.Window, mu
         let (told, next) = editor.pump_news(mut courier, now)
         back = next
         if told { changed = true }
+        if face.lit != 0 && now >= face.lit {
+            face.lit = 0
+            face.pane.feed_deferred("\x1b[5 q", now, mut actions)
+            changed = true
+        }
+        // The pane shows the cursor again where it lands.
+        if face.glide.lands(now) { changed = true }
+        let glides = face.moving.is_some()
         if redraw || changed {
             draw_editor(mut editor, mut face, now, mut actions)
             editor.remember()
-        }
-        if redraw || changed || face.pane.dirty || face.pane.has_pending_media_sync() {
+        } else if glides { face.moving = face.glide.at(now) }
+        if redraw || changed || glides || face.pane.dirty || face.pane.has_pending_media_sync() {
             render(mut face, editor, mut scene, mut window, false)
         }
         actions.clear()
     }
     encre.stop_fetch(move coming)
-    encre.Courier.leave(move courier)
+    courier
 }
 
 pub fn main() -> u8 {

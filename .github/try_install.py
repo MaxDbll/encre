@@ -194,6 +194,45 @@ time.sleep(2)
 check("asks GitHub only once a day", len([a for a in asked if a[1] == "/latest"]) == questions)
 pty.write("\x11")
 time.sleep(0.5)
+
+# With `updates = install`, encre does it alone: in its window on Windows, else in the terminal.
+code, out = run(piped)
+check(f"goes back to {first}", code == 0 and told() == first, out)
+config = pathlib.Path(env["APPDATA"]) / "encre/config" if WINDOWS else root / ".config/encre/config"
+config.parent.mkdir(parents=True, exist_ok=True)
+config.write_text("updates = install\n", encoding="utf-8")
+(state / "updates").unlink(missing_ok=True)
+if WINDOWS:
+    before, flashed = consoles(), set()
+    window = subprocess.Popen([str(home / "encreui.exe")], env=env)
+else:
+    pty = opens()
+end = time.time() + 60
+looked = time.time() + 1
+done = False
+while time.time() < end and not done:
+    if WINDOWS:
+        flashed |= consoles() - before
+    if time.time() > looked:
+        try:
+            done = told() == f"encre {version}"
+        except OSError:
+            pass
+        looked = time.time() + 0.5
+    time.sleep(0.002)
+check("installs by itself when told to", done)
+if WINDOWS:
+    end = time.time() + 2
+    while time.time() < end:
+        flashed |= consoles() - before
+        time.sleep(0.002)
+    window.kill()
+    window.wait()
+    check("without a console on the screen", not flashed)
+else:
+    pty.write("\x11")
+config.unlink()
+time.sleep(1)
 left = [p.name for p in home.parent.iterdir() if p.name.startswith(".encre")] + [p.name for p in home.rglob("*.before-*")]
 check("leaves nothing behind", not left, str(left))
 if MAC:

@@ -1,0 +1,42 @@
+namespace encre_desktop
+
+test "the cursor glides within a text, and slows down as it comes" {
+    let g = Glide {}
+    let view: Option<encre.View> = .Some(encre.View {})
+    g.send(Place { x: 10.0, y: 20.0 }, view, 1_000)
+    // The first place is no move.
+    assert g.at(1_000) is .None && !g.lands(1_000)
+    g.send(Place { x: 110.0, y: 20.0 }, view, 5_000)
+    let .Some(a) = g.at(5_000) else { assert false; return }
+    let .Some(b) = g.at(5_000 + GLIDE_NS / 2) else { assert false; return }
+    assert a.x == 10.0 && b.x > 60.0 && b.x < 110.0 && b.y == 20.0
+    assert !g.lands(5_000 + GLIDE_NS / 2)
+    // The same place again changes nothing.
+    g.send(Place { x: 110.0, y: 20.0 }, view, 6_000)
+    assert g.at(5_000 + GLIDE_NS) is .None
+    assert g.lands(5_000 + GLIDE_NS) && !g.lands(5_000 + GLIDE_NS)
+}
+
+test "a cursor sent elsewhere on its way turns from where it is" {
+    let g = Glide {}
+    let view: Option<encre.View> = .Some(encre.View {})
+    g.send(Place { x: 0.0, y: 0.0 }, view, 1)
+    g.send(Place { x: 100.0, y: 0.0 }, view, 1_000)
+    let half = 1_000 + GLIDE_NS / 2
+    let .Some(a) = g.at(half) else { assert false; return }
+    g.send(Place { x: 100.0, y: 40.0 }, view, half)
+    let .Some(b) = g.at(half) else { assert false; return }
+    assert a.is(b)
+}
+
+test "the cursor jumps when the text scrolls, another file opens or a menu takes it" {
+    let g = Glide {}
+    g.send(Place { x: 0.0, y: 0.0 }, .Some(encre.View {}), 1)
+    g.send(Place { x: 0.0, y: 40.0 }, .Some(encre.View { top: 3 }), 1_000)
+    assert g.at(1_000) is .None
+    g.send(Place { x: 8.0, y: 0.0 }, .Some(encre.View { era: 1 }), 2_000)
+    assert g.at(2_000) is .None
+    g.send(Place { x: 80.0, y: 0.0 }, .None, 3_000)
+    g.send(Place { x: 0.0, y: 0.0 }, .Some(encre.View { era: 1 }), 4_000)
+    assert g.at(4_000) is .None
+}

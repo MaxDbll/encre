@@ -293,6 +293,16 @@ fn Editor.state_at(mut e: Editor, line: u64) -> Colours {
     e.states[line]
 }
 
+/// What part of what text shows. As long as it stays the same, only the cursor can have moved.
+@derive(Copy, Eq)
+pub struct View { pub era: u64 = 0, pub top: u64 = 0, pub skip: u64 = 0, pub left: u64 = 0, pub cols: u64 = 0, pub rows: u64 = 0 }
+
+/// The view last drawn, `None` when something else than the text has the cursor.
+pub fn Editor.view(e: Editor) -> Option<View> {
+    if !(e.menu is .None) || !(e.prompt is .None) || e.panel != .None { return .None }
+    .Some(View { era: e.era, top: e.top, skip: e.skip, left: e.left, cols: e.cols, rows: e.rows })
+}
+
 /// Scrolls as little as possible to show the cursor.
 priv fn Editor.follow(mut e: Editor) {
     let rows = e.text_rows()

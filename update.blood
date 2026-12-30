@@ -124,6 +124,15 @@ priv fn installer(home: str, version: str) -> std.sys.Command {
     cmd
 }
 
+/// Whether the program of `home` is now `version`.
+priv fn is_in_place(home: str, version: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("$home/${if on_windows() { "encre.exe" } else { "encre" }}")
+    cmd.args = ["--version"]
+    cmd.timeout_ns = 5_000_000_000
+    let out = std.sys.Process.run(cmd) catch { _ => return false }
+    out.stdout.trim() == "encre $version"
+}
+
 /// What runs beside encre: the question to GitHub, or the installer.
 priv struct Errand { child: std.sys.IoChild, got: std.bytes.Bytes, version: str, aloud: bool }
 
@@ -134,8 +143,9 @@ priv fn start_errand(cmd: std.sys.Command, version: str, aloud: bool) -> Option<
     let how = std.sys.SpawnOptions.piped()
     how.stdin = .Null
     how.stderr = .Null
-    // The installer goes on when encre is closed.
-    if !version.is_empty() { how.stdout = .Null; how.detached = true }
+    // The installer goes on when encre is closed. On Windows, PowerShell does nothing at all when it
+    // is detached: encre waits for it instead, in `let_go`.
+    if !version.is_empty() { how.stdout = .Null; how.detached = !on_windows() }
     let child = std.sys.spawn_io(cmd, how) catch { _ => return .None }
     .Some(Errand { child, got: std.bytes.Bytes.new(), version: version.clone(), aloud })
 }
@@ -150,6 +160,7 @@ priv fn let_go(move errand: Option<Errand>) needs { std.sys.Process } {
     if move errand is .Some(work) {
         let Errand { child, version, .. } = move work
         if version.is_empty() { std.sys.IoChild.abort(move child); return }
+        if on_windows() { let _ = std.sys.IoChild.wait(move child) catch { _ => return }; return }
         if move std.sys.IoChild.detach(move child) is .Err(err) {
             let std.sys.IoDetachError { child, .. } = move err
             std.sys.IoChild.abort(move child)
@@ -206,7 +217,7 @@ pub fn Editor.pump_news(mut e: Editor, mut c: Courier, now: u64) -> (bool, u64) 
         let Errand { got, version, aloud, child } = move work
         std.sys.IoChild.abort(move child)
         if version.is_empty() { e.answered(mut c, std.text.from_utf8_lossy(got.view_of()), aloud, day) }
-        else { e.installed(version, end == .Code(0), aloud) }
+        else { e.installed(version, end == .Code(0) && is_in_place(e.news.home, version), aloud) }
         changed = true
     }
     let wish = std.mem.replace(mut e.news.wish, Wish.None)
@@ -304,6 +315,10 @@ pub fn update_now(e: Editor) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Proc
         std.sys.Stdio.eprintln(e.t("encre: encre $last ne s'est pas installé", "encre: encre $last was not installed"))
         return 1
     } }
+    if !is_in_place(home, last) {
+        std.sys.Stdio.eprintln(e.t("encre: encre $last ne s'est pas installé", "encre: encre $last was not installed"))
+        return 1
+    }
     say(e.t("encre $last est installé", "encre $last is installed"))
     0
 }
