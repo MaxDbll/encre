@@ -127,9 +127,12 @@ priv fn input(mut editor: encre.Editor, mut mouse: Mouse, metrics: ui.terminal.C
     true
 }
 
-priv fn respond(mut editor: encre.Editor, window: ui.Window) needs { std.sys.Fs, std.sys.Process, ui.WindowHost } {
+priv fn respond(mut editor: encre.Editor, window: ui.Window) needs { std.sys.Fs, std.sys.Env, std.sys.Process, ui.WindowHost } {
     if std.mem.take(mut editor.clip_out) is .Some(text) { let _ = window.clipboard_write(text) }
-    if editor.clip_wanted { editor.paste_clip(window.clipboard_read()) }
+    if editor.clip_wanted {
+        if editor.takes_picture() && encre.copied_picture() is .Some(png) { editor.paste_png(png) }
+        else { editor.paste_clip(window.clipboard_read()) }
+    }
     if std.mem.take(mut editor.open_out) is .Some(target) && !encre.open_in_desktop(target) {
         editor.note = if editor.prefs.english { "Nothing to open $target with" } else { "Rien pour ouvrir $target" }
     }

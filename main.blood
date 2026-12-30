@@ -39,7 +39,7 @@ priv fn clip_get(wayland: bool) -> Option<str> needs { Win, std.sys.Process } {
 }
 
 /// The system clipboard's picture, when it holds one and no text.
-priv fn clip_png(wayland: bool) -> Option<Vec<u8>> needs { std.sys.Process } {
+fn clip_png(wayland: bool) -> Option<Vec<u8>> needs { std.sys.Process } {
     if !wayland { return .None }
     let cmd = std.sys.command("wl-paste")
     cmd.args = ["--list-types"]

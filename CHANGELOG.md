@@ -12,6 +12,7 @@ In the window:
 - **A scroll bar** that shows while the text moves.
 - **A cursor you can see** on the red of a title.
 - **Colours as your system goes**, light or dark (View → Colours).
+- **Ctrl+V inserts a copied picture**, as in the terminal (Linux with Wayland, needs `wl-clipboard`).
 
 Everywhere:
 
