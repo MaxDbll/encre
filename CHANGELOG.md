@@ -2,7 +2,7 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
-## Next
+## 0.6.0 (2026-12-30)
 
 In the window:
 
@@ -17,9 +17,10 @@ In the window:
 
 Everywhere:
 
-- **Insert a link** with Ctrl+Space, then type or paste its address. Encre uses the selection or fills in the link text from the address. Tab selects the address, then moves after the link or picture. Shift+Tab from the address selects the text.
-- **Rename a local picture** with Ctrl+Space on its line. Encre updates its links and saves the open file.
-- **Room under a new table** at the end of a text, to go on writing.
+- **Links** ask for their address first (Ctrl+Space, then Link), and take their text from it or from the selection.
+- **Tab in a link** or a picture goes to its address, then out of it. Shift+Tab goes back to the text.
+- **Rename a picture** with Ctrl+Space on its line: its file changes name, its links follow and the text is saved.
+- **A line under a new table** at the end of a text, to go on writing.
 
 ## 0.5.0 (2026-12-30)
 
