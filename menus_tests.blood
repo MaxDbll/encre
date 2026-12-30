@@ -689,3 +689,25 @@ test "About tells the version and opens the site" {
         assert e.panel == .None && e.open_out == .Some(SITE.clone())
     }
 }
+
+/// The background at the foot of the screen.
+priv fn foot_of(mut e: Editor) -> terminal.Color {
+    let g = terminal.new_grid(80, 24)
+    e.draw(mut g)
+    terminal.cell_style(g, 40, 23).bg
+}
+
+test "the bottom bar takes a band only to ask or tell something" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        let e = open_at("/h/a.md")
+        e.prefs.infos = .Bottom
+        assert foot_of(mut e) == terminal.Color.Default && rows_of(mut e, 80, 24)[23].ends_with("Ln 1  Col 1  Markdown")
+        e.key('g', terminal.MOD_CTRL)
+        assert foot_of(mut e) == terminal.palette(236)
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert foot_of(mut e) == terminal.Color.Default
+        e.note = "dit"
+        assert foot_of(mut e) == terminal.palette(236)
+    }
+}

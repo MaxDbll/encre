@@ -526,13 +526,15 @@ priv fn Editor.draw_welcome(e: Editor, mut g: terminal.Grid) {
 
 priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     let row = e.rows - 1
-    // A band just off the background, with text that stays easy to read.
-    let bar = terminal.default_style()
-    bar.bg = terminal.palette(if e.light { 254 } else { 236 })
-    bar.fg = terminal.palette(if e.light { 240 } else { 250 })
-    let hint = e.shows_hint()
-    // Alone, the hint goes without the band, to stay discreet.
-    if !hint || e.prefs.infos == .Bottom { fill(mut g, 0, row, e.cols, bar) }
+    // Grey on the background, to stay discreet, as the top row. To ask or tell something, a band
+    // just off the background, with text that stays easy to read.
+    let bar = grey()
+    if !(e.prompt is .None) || !e.note.is_empty() {
+        bar = terminal.default_style()
+        bar.bg = terminal.palette(if e.light { 254 } else { 236 })
+        bar.fg = terminal.palette(if e.light { 240 } else { 250 })
+        fill(mut g, 0, row, e.cols, bar)
+    }
     let told = bar
     told.fg = terminal.Color.Default
     let ask = match e.prompt {
@@ -566,10 +568,9 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
         return
     }
     let left = " ${e.note}"
-    if hint {
+    if e.shows_hint() {
         left = e.t(" F2 menus   F1 raccourcis   ^Q quitter", " F2 menus   F1 shortcuts   ^Q quit")
-        if e.prefs.infos != .Bottom { told = terminal.default_style() }
-        told.fg = terminal.ansi(terminal.ANSI_BRIGHT_BLACK)
+        told = bar
     }
     let _ = terminal.put_str_range(mut g, 0, row, e.cols, left, 0, left.len(), told)
     if e.prefs.infos == .Bottom { e.draw_infos(mut g, row, bar) }
