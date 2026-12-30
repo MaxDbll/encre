@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Uses the window of encre as a person would, on Windows: try_window.py ENCRE_DESKTOP PICTURE OUT
 
-Draws a Markdown file and its picture without a window, then opens one, types, saves, pastes and
-quits. The pictures of both go in the folder OUT. Needs Pillow.
+Draws a Markdown file and its picture without a window, then opens one, types, saves, pastes, and
+uses its top band with the mouse: a menu, moving the window, its buttons. Pictures of all that go in
+the folder OUT. Needs Pillow.
 """
-import ctypes, os, pathlib, shutil, subprocess, sys, tempfile, time
-from PIL import Image, ImageGrab
+import ctypes, ctypes.wintypes, os, pathlib, shutil, subprocess, sys, tempfile, time
+from PIL import Image, ImageChops, ImageGrab
 
 user = ctypes.windll.user32
 user.SetProcessDPIAware()
@@ -47,7 +48,37 @@ def press(*keys):
     time.sleep(0.2)
 
 
-CTRL, END = 0x11, 0x23
+def bounds():
+    r = ctypes.wintypes.RECT()
+    user.GetWindowRect(handle, ctypes.byref(r))
+    return r.left, r.top, r.right, r.bottom
+
+
+def point(x, y):
+    """Moves the mouse in the window, from its right side when `x` is negative."""
+    left, top, right, _ = bounds()
+    user.SetCursorPos((right if x < 0 else left) + x, top + y)
+    time.sleep(0.15)
+
+
+def button(down):
+    user.mouse_event(2 if down else 4, 0, 0, 0, 0)
+    time.sleep(0.15)
+
+
+def click(x, y):
+    point(x, y)
+    button(True)
+    button(False)
+
+
+def look(name):
+    image = ImageGrab.grab(bounds())
+    image.save(out / f"{name}.png")
+    return image
+
+
+CTRL, END, ESCAPE, ALTGR = 0x11, 0x23, 0x1B, 0xA5
 shot = out / "offscreen.png"
 run = subprocess.run([app, "--screenshot", shot, note], env=env, timeout=60, capture_output=True)
 wait(f"draws without a window ({run.returncode} {run.stderr.decode(errors='replace').strip()})", shot.exists, 1)
@@ -58,7 +89,9 @@ encre = subprocess.Popen([app, note], env=env)
 window = wait("opens a window", lambda: encre.poll() is None and user.FindWindowW(None, "encre"))
 wait("shows the picture in it", lambda: blue(ImageGrab.grab()) > 5000)
 print(f"     {time.time() - started:.2f} s after its start")
-user.SetForegroundWindow(ctypes.c_void_p(window))
+handle = ctypes.c_void_p(window)
+user.SetForegroundWindow(handle)
+point(400, 500)
 time.sleep(0.5)
 ImageGrab.grab().save(out / "window.png")
 press(END)
@@ -69,5 +102,35 @@ subprocess.run(["pwsh", "-NoProfile", "-Command", "Set-Clipboard -Value ' collé
 press(CTRL, ord("V"))
 press(CTRL, ord("S"))
 wait("pastes", lambda: note.read_bytes() == START.replace("ligne", "lignex collé").encode())
-press(CTRL, ord("Q"))
-wait("quits", lambda: encre.poll() == 0)
+TEXT = START.replace("ligne", "lignex collé")
+
+# @ is AltGr+0 on a French keyboard.
+user.LoadKeyboardLayoutW.restype = ctypes.c_void_p
+french = user.LoadKeyboardLayoutW("0000040C", 1)
+user.PostMessageW(handle, 0x50, 0, ctypes.c_void_p(french))
+time.sleep(0.5)
+press(CTRL, ALTGR, ord("0"))
+press(CTRL, ord("S"))
+wait("types @ with AltGr", lambda: note.read_bytes() == TEXT.replace("collé", "collé@").encode())
+
+# The top band, which has no title bar: 32 points high, with three buttons of 46.
+plain = look("plain").crop((0, 34, 260, 200))
+click(40, 16)
+wait("opens a menu with the mouse", lambda: ImageChops.difference(plain, look("menu").crop((0, 34, 260, 200))).getbbox())
+press(ESCAPE)
+before = bounds()
+point(340, 16)
+button(True)
+for step in range(1, 11):
+    user.SetCursorPos(before[0] + 340 + 6 * step, before[1] + 16 + 3 * step)
+    time.sleep(0.03)
+button(False)
+wait("moves by its band", lambda: (bounds()[0] - before[0], bounds()[1] - before[1]) == (60, 30))
+click(-69, 16)
+wait("maximises", lambda: user.IsZoomed(handle))
+time.sleep(0.5)
+look("maximised")
+click(-69, 16)
+wait("comes back", lambda: not user.IsZoomed(handle) and bounds()[2] - bounds()[0] == before[2] - before[0])
+click(-23, 16)
+wait("closes", lambda: encre.poll() == 0)
