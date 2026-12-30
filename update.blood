@@ -1,0 +1,302 @@
+/// New versions of encre. Once a day, a copy put in place by the installer asks GitHub for the number
+/// of the last version. The installer, kept beside the program, does the rest.
+namespace encre
+
+/// What encre does by itself about a new version.
+@derive(Copy, Eq)
+pub enum Updates { Tell, Install, Off }
+
+/// What the menus want done about one.
+@derive(Copy, Eq)
+pub enum Wish { None, Check, Install }
+
+/// What is known of new versions. It follows the window from one text to the next.
+@derive(std.Default)
+pub struct News {
+    /// The folder the installer filled, empty when it did not put this program in place.
+    pub home: str = "",
+    /// The version to install, when there is one after this.
+    pub newer: str = "",
+    /// What the bottom of the screen tells about it, until the first key or click.
+    pub line: str = "",
+    pub wish: Wish = .None,
+    /// Whether one is being put in place.
+    pub busy: bool = false,
+}
+
+/// The day of the last check, the last version it found, and the day the user was told of it.
+@derive(Eq)
+struct Seen { checked: i64 = 0, last: str = "", told: i64 = 0 }
+
+/// How long after the start the first check waits, so as never to be in the way of what is opening.
+priv const SETTLE_NS: u64 = 1_000_000_000
+/// How often a program that runs beside is looked at.
+priv const LOOK_NS: u64 = 100_000_000
+
+/// The numbers of a version as `1.12.0`. None for anything else: it goes into a command.
+fn numbers_of(version: str) -> Option<(u64, u64, u64)> {
+    let parts: Vec<u64> = []
+    for part in version.split(".") {
+        if part.is_empty() || part.len() > 6 { return .None }
+        let n: u64 = 0
+        for b in std.bytes.of_str(part).view_of() {
+            if b < '0' || b > '9' { return .None }
+            n = n * 10 + (b - '0').to_u64()
+        }
+        parts.push(n)
+    }
+    if parts.len() == 3 { .Some((parts[0], parts[1], parts[2])) } else { .None }
+}
+
+/// Whether version `a` comes after `b`.
+fn is_after(a: str, b: str) -> bool {
+    let .Some((a1, a2, a3)) = numbers_of(a) else { return false }
+    let .Some((b1, b2, b3)) = numbers_of(b) else { return false }
+    if a1 != b1 { a1 > b1 } else if a2 != b2 { a2 > b2 } else { a3 > b3 }
+}
+
+/// The version at the end of the address where GitHub sends for the last one.
+fn version_in(address: str) -> Option<str> {
+    let text = address.trim()
+    let at = text.rfind("/tag/v") catch { _ => return .None }
+    let version = text[at + 6..text.len()].clone()
+    if numbers_of(version).is_some() { .Some(version) } else { .None }
+}
+
+priv fn whole(s: str) -> i64 { std.text.parse_i64(s) catch { _ => 0 } }
+
+fn seen_in(text: str) -> Seen {
+    let seen = Seen {}
+    for l in text.split("\n") {
+        let at = l.find(" ") catch { _ => continue }
+        let value: str = l[at + 1..l.len()].trim().clone()
+        let name = l[0..at]
+        if name == "checked" { seen.checked = whole(value) }
+        else if name == "told" { seen.told = whole(value) }
+        else if name == "last" && numbers_of(value).is_some() { seen.last = value }
+    }
+    seen
+}
+
+fn Seen.text(s: Seen) -> str { "checked ${s.checked}\ntold ${s.told}\nlast ${s.last}\n" }
+
+/// The folder the installer filled for the program at `path`: it leaves the name of it in a file
+/// beside the program, or in the resources of the app on macOS.
+fn installed_by(path: str) -> str needs { std.sys.Fs } {
+    let folder = above(slashed(path)) catch { _ => return "" }
+    for place in ["$folder/installed", "$folder/../Resources/installed"] {
+        let text = std.sys.Fs.read_text(tidy(place)) catch { _ => continue }
+        let home = slashed(text.trim())
+        if is_rooted(home) { return home }
+    }
+    ""
+}
+
+/// The folder the installer filled for this program.
+pub fn installed_here() -> str needs { std.sys.Fs, std.sys.Process } {
+    let path = std.sys.Process.self_path() catch { _ => return "" }
+    installed_by(path)
+}
+
+/// Asks where the last version is. GitHub answers with an address, and nothing else is read.
+priv fn ask_github() -> std.sys.Command {
+    let cmd = std.sys.command("curl")
+    cmd.args = [
+        "--silent", "--head", "--max-time", "10", "--proto", "=https", "--output", if on_windows() { "NUL" } else { "/dev/null" },
+        "--write-out", "%{redirect_url}", "--url", "$SITE/releases/latest",
+    ]
+    cmd.stderr = .Null
+    cmd.timeout_ns = 15_000_000_000
+    cmd
+}
+
+/// Runs the installer of `home` for `version`. It checks what it downloads.
+priv fn installer(home: str, version: str) -> std.sys.Command {
+    let cmd = std.sys.command(if on_windows() { "powershell.exe" } else { "sh" })
+    cmd.args = if on_windows() {
+        ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "$home/install.ps1", "-Version", version.clone(), "-Quiet"]
+    } else { ["$home/install.sh", "--version", version.clone(), "--quiet"] }
+    cmd
+}
+
+/// What runs beside encre: the question to GitHub, or the installer.
+priv struct Errand { child: std.sys.IoChild, got: std.bytes.Bytes, version: str, aloud: bool }
+
+/// Sees to new versions, for the terminal and the window.
+pub struct Courier { errand: Option<Errand> = .None, begun: u64 = 0, asked: bool = false, tried: bool = false, seen: Seen = Seen {}, file: str = "" }
+
+priv fn start_errand(cmd: std.sys.Command, version: str, aloud: bool) -> Option<Errand> needs { std.sys.Process } {
+    let how = std.sys.SpawnOptions.piped()
+    how.stdin = .Null
+    how.stderr = .Null
+    // The installer goes on when encre is closed.
+    if !version.is_empty() { how.stdout = .Null; how.detached = true }
+    let child = std.sys.spawn_io(cmd, how) catch { _ => return .None }
+    .Some(Errand { child, got: std.bytes.Bytes.new(), version: version.clone(), aloud })
+}
+
+/// Lets go of what still runs: a question is dropped, the installer finishes.
+pub fn Courier.leave(move c: Courier) needs { std.sys.Process } {
+    let Courier { errand, .. } = move c
+    let_go(move errand)
+}
+
+priv fn let_go(move errand: Option<Errand>) needs { std.sys.Process } {
+    if move errand is .Some(work) {
+        let Errand { child, version, .. } = move work
+        if version.is_empty() { std.sys.IoChild.abort(move child); return }
+        if move std.sys.IoChild.detach(move child) is .Err(err) {
+            let std.sys.IoDetachError { child, .. } = move err
+            std.sys.IoChild.abort(move child)
+        }
+    }
+}
+
+/// Sends `errand` off, and whether it could.
+priv fn Courier.send(mut c: Courier, move errand: Option<Errand>) -> bool needs { std.sys.Process } {
+    let_go(std.mem.replace(mut c.errand, move errand))
+    c.errand.is_some()
+}
+
+priv fn Courier.note(c: Courier) needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(above(c.file) catch { _ => return })?
+        std.sys.write_text(c.file, c.seen.text())?
+    } catch { _ => {} }
+}
+
+fn Editor.tell_newer(mut e: Editor) {
+    let v = e.news.newer.clone()
+    e.news.line = e.t("encre $v est disponible   F2 Aide → Installer encre $v", "encre $v is available   F2 Help → Install encre $v")
+}
+
+/// Moves on what concerns new versions, once a frame. Whether the screen changes, and when to come
+/// back, 0 for never. The first call comes after the first frame, so that nothing here slows it.
+pub fn Editor.pump_news(mut e: Editor, mut c: Courier, now: u64) -> (bool, u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let day = std.sys.Clock.wall().ns / 86_400_000_000_000
+    let changed = false
+    if c.begun == 0 {
+        c.begun = now
+        e.news.home = installed_here()
+        c.file = if e.recents_file.is_empty() { "" } else { "${above(e.recents_file) catch { _ => "" }}/updates" }
+        if !e.news.home.is_empty() && !c.file.is_empty() {
+            c.seen = seen_in(std.sys.Fs.read_text(c.file) catch { _ => "" })
+            if is_after(c.seen.last, VERSION) {
+                e.news.newer = c.seen.last.clone()
+                if e.prefs.updates == .Tell && c.seen.told != day {
+                    c.seen.told = day
+                    c.note()
+                    e.tell_newer()
+                    changed = true
+                }
+            }
+        }
+    }
+    if std.mem.take(mut c.errand) is .Some(work) {
+        let (ended, end) = work.look()
+        if !ended {
+            let _ = c.send(.Some(move work))
+            return (changed, now + LOOK_NS)
+        }
+        let Errand { got, version, aloud, child } = move work
+        std.sys.IoChild.abort(move child)
+        if version.is_empty() { e.answered(mut c, std.text.from_utf8_lossy(got.view_of()), aloud, day) }
+        else { e.installed(version, end == .Code(0), aloud) }
+        changed = true
+    }
+    let wish = std.mem.replace(mut e.news.wish, Wish.None)
+    if wish == .Check {
+        c.asked = true
+        if !c.send(start_errand(ask_github(), "", true)) { e.note = e.t("Il faut curl pour chercher une mise à jour", "Looking for an update needs curl") }
+        return (true, now + LOOK_NS)
+    }
+    let by_itself = e.prefs.updates == .Install && !e.news.home.is_empty() && !e.news.newer.is_empty() && !e.news.busy && !c.tried
+    if (wish == .Install || by_itself) && !e.news.newer.is_empty() && !e.news.busy {
+        c.tried = true
+        e.news.busy = c.send(start_errand(installer(e.news.home, e.news.newer), e.news.newer, wish == .Install))
+        if wish == .Install { e.note = e.t("Installation d'encre ${e.news.newer}…", "Installing encre ${e.news.newer}…") }
+        return (true, now + LOOK_NS)
+    }
+    if c.asked || e.news.home.is_empty() || c.file.is_empty() || e.prefs.updates == .Off || c.seen.checked == day { return (changed, 0) }
+    let at = c.begun + SETTLE_NS
+    if now < at { return (changed, at) }
+    c.asked = true
+    let _ = c.send(start_errand(ask_github(), "", false))
+    (changed, now + LOOK_NS)
+}
+
+/// Whether it has ended, and how.
+priv fn Errand.look(mut w: Errand) -> (bool, std.sys.Exit) needs { std.sys.Process } {
+    if w.version.is_empty() {
+        // An address is short.
+        for _k in 0..8u64 {
+            if w.got.len() > 4096 { return (true, .Unknown) }
+            let n = w.child.read_stdout_within(mut w.got, 0) catch { std.sys.IoError { kind, .. } => return (kind != .TimedOut, .Unknown) }
+            if n == 0 { return (true, .Unknown) }
+        }
+        return (false, .Unknown)
+    }
+    let end = w.child.try_wait() catch { _ => return (true, .Unknown) }
+    if end is .Some(how) { (true, how) } else { (false, .Unknown) }
+}
+
+/// GitHub's answer, told `aloud` when the menus asked.
+fn Editor.answered(mut e: Editor, mut c: Courier, address: str, aloud: bool, day: i64) needs { std.sys.Fs } {
+    let .Some(last) = version_in(address) else {
+        if aloud { e.note = e.t("GitHub ne répond pas : réessaie plus tard", "GitHub does not answer: try again later") }
+        return
+    }
+    let newer = is_after(last, VERSION)
+    e.news.newer = if newer { last.clone() } else { "" }
+    c.seen.checked = day
+    c.seen.last = last
+    if newer && !aloud && e.prefs.updates == .Tell && c.seen.told != day { e.tell_newer(); c.seen.told = day }
+    if !e.news.home.is_empty() && !c.file.is_empty() { c.note() }
+    if aloud {
+        if newer { e.menu = .None; e.panel = .Update }
+        else { e.note = e.t("encre $VERSION est la dernière version", "encre $VERSION is the last version") }
+    }
+}
+
+fn Editor.installed(mut e: Editor, version: str, well: bool, aloud: bool) {
+    e.news.busy = false
+    if !well {
+        if aloud { e.note = e.t("encre $version ne s'est pas installé : réessaie, ou va sur le site", "encre $version was not installed: try again, or go to the site") }
+        return
+    }
+    e.news.newer = ""
+    e.news.line = e.t("encre $version est installé, pour la prochaine ouverture", "encre $version is installed, for the next time encre opens")
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") catch { _ => {} } }
+
+/// Looks for a new version and installs it, told in the terminal: `encre --update`.
+pub fn update_now(e: Editor) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let out = std.sys.Process.run(ask_github()) catch { _ => {
+        std.sys.Stdio.eprintln(e.t("encre: GitHub ne répond pas", "encre: GitHub does not answer"))
+        return 1
+    } }
+    let .Some(last) = version_in(out.stdout) else {
+        std.sys.Stdio.eprintln(e.t("encre: GitHub ne répond pas", "encre: GitHub does not answer"))
+        return 1
+    }
+    if !is_after(last, VERSION) {
+        say(e.t("encre $VERSION est la dernière version", "encre $VERSION is the last version"))
+        return 0
+    }
+    let home = installed_here()
+    if home.is_empty() {
+        say(e.t("encre $last est disponible : $SITE/releases/latest", "encre $last is available: $SITE/releases/latest"))
+        return 0
+    }
+    say(e.t("Installation d'encre $last…", "Installing encre $last…"))
+    let cmd = installer(home, last)
+    cmd.stderr = .Inherit
+    cmd.timeout_ns = 600_000_000_000
+    let _ = std.sys.Process.run(cmd) catch { _ => {
+        std.sys.Stdio.eprintln(e.t("encre: encre $last ne s'est pas installé", "encre: encre $last was not installed"))
+        return 1
+    } }
+    say(e.t("encre $last est installé", "encre $last is installed"))
+    0
+}

@@ -10,7 +10,7 @@ pub const SITE: str = "https://github.com/MaxDbll/encre"
 
 /// What is told over the text, until a key or a click.
 @derive(Copy, Eq)
-pub enum Panel { None, Keys, About }
+pub enum Panel { None, Keys, Update, About }
 
 pub struct Editor {
     pub doc: Doc,
@@ -71,6 +71,7 @@ pub struct Editor {
     pub config_file: str = "",
     /// Whether encre has a window of its own, rather than a terminal.
     pub in_window: bool = false,
+    pub news: News = News {},
     /// Commands for the terminal, and how many texts this window had before.
     pub out: str = "",
     pub era: u64 = 0,
@@ -679,10 +680,12 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     if code >= terminal.KEY_F1 && code <= 0xF8FF && !f1 && !f3 && !bar { return }
     e.note = ""
     e.hint = false
+    e.news.line = ""
     // Whoever types is done with the mouse.
     e.over_top = false
     if e.panel != .None {
         if e.panel == .About && code == terminal.KEY_ENTER { e.follow_link(SITE) }
+        if e.panel == .Update && code == terminal.KEY_ENTER { e.take_update() }
         e.panel = .None
         return
     }
@@ -853,8 +856,9 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
     let press = kind == terminal.MOUSE_PRESS
     if kind == terminal.MOUSE_MOVE { e.hover(col, row); return }
     e.over_top = row == 0
-    if e.shows_hint() {
+    if e.shows_hint() || e.shows_news() {
         e.hint = false
+        e.news.line = ""
         if press && row + 1 == e.rows { return }
     }
     if press && e.panel != .None { e.panel = .None; return }

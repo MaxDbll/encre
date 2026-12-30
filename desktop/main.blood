@@ -194,9 +194,12 @@ priv fn edit(mut editor: encre.Editor, mut face: Face, mut window: ui.Window, mu
     let actions: Vec<ui.terminal.PaneAction> = []
     let mouse = Mouse {}
     let coming: Option<encre.Fetch> = .None
+    let courier = encre.Courier {}
+    let back: u64 = 0
     while !editor.done {
         let now = std.sys.Clock.now()
         let deadline = face.pane.next_tick_deadline_ns(now) ?? (now + 250_000_000)
+        if back != 0 { deadline = std.num.min(deadline, back) }
         let wait = if editor.wants_picture() { 0u64 } else {
             std.num.min(if coming.is_some() { 20u64 } else { 250u64 }, (deadline.saturating_sub(now) + 999_999) / 1_000_000)
         }
@@ -234,6 +237,9 @@ priv fn edit(mut editor: encre.Editor, mut face: Face, mut window: ui.Window, mu
         }
         let (data, changed) = encre.pump_pictures(mut editor, mut coming)
         if data is .Some(bytes) { face.pane.feed_deferred(bytes.view_of(), now, mut actions) }
+        let (told, next) = editor.pump_news(mut courier, now)
+        back = next
+        if told { changed = true }
         if redraw || changed {
             draw_editor(mut editor, mut face, now, mut actions)
             editor.remember()
@@ -244,6 +250,7 @@ priv fn edit(mut editor: encre.Editor, mut face: Face, mut window: ui.Window, mu
         actions.clear()
     }
     encre.stop_fetch(move coming)
+    encre.Courier.leave(move courier)
 }
 
 pub fn main() -> u8 {

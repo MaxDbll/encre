@@ -1,0 +1,120 @@
+namespace encre
+
+test "versions compare by number, and only numbers are versions" {
+    assert is_after("0.10.0", "0.9.9") && is_after("1.0.0", "0.99.99") && is_after("0.4.1", "0.4.0")
+    assert !is_after("0.4.0", "0.4.0") && !is_after("0.3.9", "0.4.0") && !is_after("", "0.4.0")
+    for bad in ["", "1", "1.2", "1.2.3.4", "1.2.x", "1..2", "v1.2.3", "1.2.3-rc", "1.2.3;ls", "1.2.9999999", "-1.2.3"] { assert numbers_of(bad) is .None }
+    assert version_in("$SITE/releases/tag/v0.5.0\r\n") == .Some("0.5.0")
+    for bad in ["", "$SITE/releases", "$SITE/releases/tag/v0.5.0 --help", "$SITE/releases/tag/nightly"] { assert version_in(bad) is .None }
+    let s = Seen { checked: 20_000, last: "0.5.0", told: 19_999 }
+    assert seen_in(s.text()) == s && seen_in("checked x\nlast ../..\n") == Seen {}
+}
+
+test "only a copy the installer put in place knows its folder" {
+    provide { std.sys.MemFs } {
+        put("/h/share/encre/installed", "/h/share/encre\n")
+        put("/h/Applications/encre.app/Contents/Resources/installed", "/h/share/encre\n")
+        assert installed_by("/h/share/encre/encre") == "/h/share/encre"
+        assert installed_by("/h/Applications/encre.app/Contents/MacOS/encre-desktop") == "/h/share/encre"
+        assert installed_by("/h/Dev/encre/encre") == ""
+        put("/x/installed", "here")
+        assert installed_by("/x/encre") == ""
+    }
+}
+
+test "a new version is told once, then waits in the Help menu" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        let e = open_at("/h/a.md")
+        e.news.home = "/h/share/encre"
+        e.news.newer = "9.0.0"
+        e.tell_newer()
+        assert rows_of(mut e, 80, 24)[23].starts_with("encre 9.0.0 est disponible")
+        e.key('x', 0)
+        assert rows_of(mut e, 80, 24)[23] == "" && body(e) == "xun"
+        // Fourth in the last menu, with what it leads to.
+        pick_help(mut e, 2)
+        assert e.panel == .Update && all_of(mut e).contains("9.0.0") && all_of(mut e).contains("installer, pour")
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.panel == .None && e.news.wish == .None
+        pick_help(mut e, 2)
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.news.wish == .Install && e.open_out is .None
+        // A copy from elsewhere goes to the site.
+        e.news.wish = .None
+        e.news.home = ""
+        pick_help(mut e, 2)
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.news.wish == .None && e.open_out == .Some("$SITE/releases/latest")
+        // It follows the window to another text; without it, the menu looks for one.
+        e.key('z', terminal.MOD_CTRL)
+        e.key('n', terminal.MOD_CTRL)
+        assert e.path.is_empty() && e.news.newer == "9.0.0"
+        e.news.newer = ""
+        pick_help(mut e, 2)
+        assert e.panel == .None && e.news.wish == .Check
+    }
+}
+
+test "GitHub's answer is told aloud only when asked for" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        let e = Editor.new("a", "a.md", 80, 24)
+        let c = Courier { file: "/h/state/encre/updates" }
+        e.news.home = "/h/share/encre"
+        e.answered(mut c, "", false, 100)
+        assert e.note.is_empty() && c.seen.checked == 0
+        e.answered(mut c, "$SITE/releases/tag/v$VERSION", false, 100)
+        assert e.note.is_empty() && e.news.newer.is_empty() && e.news.line.is_empty()
+        e.answered(mut c, "$SITE/releases/tag/v9.0.0", false, 100)
+        assert e.note.is_empty() && e.news.newer == "9.0.0" && e.news.line.contains("9.0.0") && e.panel == .None
+        assert seen_in(std.sys.Fs.read_text("/h/state/encre/updates") catch { _ => "" }) == Seen { checked: 100, last: "9.0.0", told: 100 }
+        // Once a day.
+        e.news.line = ""
+        e.answered(mut c, "$SITE/releases/tag/v9.0.0", false, 100)
+        assert e.news.line.is_empty()
+        e.prefs.updates = .Install
+        e.answered(mut c, "$SITE/releases/tag/v9.0.0", false, 101)
+        assert e.news.line.is_empty()
+        e.answered(mut c, "$SITE/releases/tag/v9.0.0", true, 101)
+        assert e.panel == .Update
+        e.answered(mut c, "", true, 101)
+        assert e.note.contains("GitHub")
+        e.installed("9.0.0", false, false)
+        assert e.news.newer == "9.0.0"
+        e.installed("9.0.0", true, false)
+        assert e.news.newer.is_empty() && e.news.line.contains("9.0.0")
+        Courier.leave(move c)
+    }
+}
+
+test "what encre does about new versions is chosen in the View menu, and kept" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        let e = open_at("/h/a.md")
+        e.config_file = "/h/c/config"
+        assert e.prefs.updates == .Tell
+        e.open_updates()
+        assert all_of(mut e).contains("● Prévenir")
+        e.key(terminal.KEY_UP, 0)
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.prefs.updates == .Off && all_of(mut e).contains("● Ne rien faire")
+        let f = open_at("/h/a.md")
+        f.config_file = "/h/c/config"
+        f.read_config()
+        assert f.prefs.updates == .Off
+    }
+}
+
+priv fn all_of(mut e: Editor) -> str {
+    let all = ""
+    for l in rows_of(mut e, 80, 24) { all.push("$l\n") }
+    all
+}
+
+/// Picks a row of the last menu, from its end.
+priv fn pick_help(mut e: Editor, up: u64) needs { std.sys.Fs } {
+    e.key(terminal.KEY_F1 + 1, 0)
+    e.key(terminal.KEY_LEFT, 0)
+    for _k in 0..up { e.key(terminal.KEY_UP, 0) }
+    e.key(terminal.KEY_ENTER, 0)
+}

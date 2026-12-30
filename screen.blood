@@ -188,10 +188,13 @@ fn Editor.head(e: Editor) -> u64 { if e.rows >= 4 { 1 } else { 0 } }
 fn Editor.t(e: Editor, fr: str, en: str) -> str { if e.prefs.english { en.clone() } else { fr.clone() } }
 
 /// Rows of the bottom bar. Unless it holds the infos, it is only there to ask or tell something.
-fn Editor.foot(e: Editor) -> u64 { if e.rows > 1 && (e.prefs.infos == .Bottom && (e.prefs.line || e.prefs.column || e.prefs.lang) || !(e.prompt is .None) || !e.note.is_empty() || e.shows_hint()) { 1 } else { 0 } }
+fn Editor.foot(e: Editor) -> u64 { if e.rows > 1 && (e.prefs.infos == .Bottom && (e.prefs.line || e.prefs.column || e.prefs.lang) || !(e.prompt is .None) || !e.note.is_empty() || e.shows_hint() || e.shows_news()) { 1 } else { 0 } }
 
 /// Whether the main keys show at the bottom. The welcome already tells them.
 fn Editor.shows_hint(e: Editor) -> bool { e.hint && e.prefs.hint && e.rows >= 6 && e.prompt is .None && e.note.is_empty() && !(e.is_blank() && e.has_welcome()) }
+
+/// Whether the bottom tells about a new version.
+fn Editor.shows_news(e: Editor) -> bool { !e.news.line.is_empty() && e.rows >= 6 && e.prompt is .None && e.note.is_empty() }
 
 /// Whether the window has room for the welcome.
 priv fn Editor.has_welcome(e: Editor) -> bool { e.rows >= 20 && e.cols >= 50 }
@@ -569,7 +572,9 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
         return
     }
     let left = " ${e.note}"
-    if e.shows_hint() {
+    if e.shows_news() {
+        left = " ${e.news.line}"
+    } else if e.shows_hint() {
         left = e.t(" F2 menus   F1 raccourcis   ^Q quitter", " F2 menus   F1 shortcuts   ^Q quit")
         told = bar
     }
@@ -641,6 +646,7 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
     match e.panel {
         .None => {},
         .Keys => e.draw_help(mut g),
+        .Update => e.draw_update(mut g),
         .About => e.draw_about(mut g),
     }
     if e.foot() == 1 { e.draw_bar(mut g) }

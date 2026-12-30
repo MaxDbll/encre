@@ -126,6 +126,18 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
             e.write_config()
             e.open_tongues()
         },
+        .Update => if e.can_install() { e.panel = .Update } else if e.news.busy {
+            e.note = e.t("Installation en cours…", "Still installing…")
+        } else {
+            e.news.wish = .Check
+            e.note = e.t("Recherche d'une mise à jour…", "Looking for an update…")
+        },
+        .Updates => e.open_updates(),
+        .Updating { how } => {
+            e.prefs.updates = how
+            e.write_config()
+            e.open_updates()
+        },
         .Folder => { let _ = e.list_files(it.path, false) },
         .PictureFolder => { let _ = e.list_files(it.path, true) },
         .Pictures => e.ask_picture_file(),
@@ -166,7 +178,7 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
     if bar_of(m.kind) is .Some(at) {
         let count = e.bar_words().len()
         if code == terminal.KEY_LEFT { e.open_bar(if at > 0 { at - 1 } else { count - 1 }); return true }
-        if code == terminal.KEY_RIGHT && m.kind is .Bar { .. } && m.pick < n && items[m.pick].act is .Infos | .Tongues { e.choose(items[m.pick]); return true }
+        if code == terminal.KEY_RIGHT && m.kind is .Bar { .. } && m.pick < n && items[m.pick].act is .Infos | .Tongues | .Updates { e.choose(items[m.pick]); return true }
         if code == terminal.KEY_RIGHT { e.open_bar(if at + 1 < count { at + 1 } else { 0 }); return true }
         // Nothing to narrow here, and a letter must not end up in the text.
         if code != terminal.KEY_UP && code != terminal.KEY_DOWN {
@@ -299,12 +311,14 @@ priv fn Editor.open_bar_on(mut e: Editor, at: u64, pick: u64) {
         l.push(Item { name: if e.prefs.numbers { e.t("Masquer les numéros de ligne", "Hide line numbers") } else { e.t("Montrer les numéros de ligne", "Show line numbers") }, hint: "", words: "", act: .LineNumbers })
         l.push(Item { name: if e.prefs.hint { e.t("Masquer l'aide au départ", "Hide the hint at start") } else { e.t("Montrer l'aide au départ", "Show the hint at start") }, hint: "", words: "", act: .Hint })
         l.push(key_item(e.t("Langage…", "File type…"), e.t("^Maj L", "^Shift L"), 'l', s))
+        l.push(Item { name: e.t("Mises à jour", "Updates"), hint: "▸", words: "", act: .Updates })
         l
     } else {
         [
             key_item(e.t("Raccourcis", "Shortcuts"), "F1", terminal.KEY_F1, 0),
             Item { name: e.t("Guide en ligne", "Online guide"), hint: "", words: "", act: .Follow, path: "$SITE#readme" },
             Item { name: e.t("Signaler un problème", "Report a problem"), hint: "", words: "", act: .Report },
+            Item { name: if e.can_install() { e.t("Installer encre ${e.news.newer}", "Install encre ${e.news.newer}") } else { e.t("Rechercher une mise à jour", "Check for an update") }, hint: "", words: "", act: .Update },
             Item { name: e.t("À propos d'encre", "About encre"), hint: "", words: "", act: .About },
         ]
     }
@@ -333,6 +347,15 @@ priv fn Editor.open_tongues(mut e: Editor) {
         l.push(Item { name: "${if e.prefs.english == english { "●" } else { "○" }} $name", hint: "", words: "", act: .Tongue { english } })
     }
     e.open_sub(.Tongues, move l, .Tongue { english: e.prefs.english })
+}
+
+/// Opens the choice of what encre does by itself about a new version.
+fn Editor.open_updates(mut e: Editor) {
+    let l: Vec<Item> = []
+    for (name, how) in [(e.t("Prévenir", "Tell me"), Updates.Tell), (e.t("Installer", "Install them"), Updates.Install), (e.t("Ne rien faire", "Do nothing"), Updates.Off)] {
+        l.push(Item { name: "${if e.prefs.updates == how { "●" } else { "○" }} $name", hint: "", words: "", act: .Updating { how } })
+    }
+    e.open_sub(.Updates, move l, .Updating { how: e.prefs.updates })
 }
 
 /// The row of `list` that does `act`, or the first.
@@ -374,7 +397,7 @@ fn Editor.hover(mut e: Editor, col: u64, row: u64) {
     let act: Act = if i < m.list.len() { m.list[i].act } else { .SaveHere }
     e.menu = .Some(m)
     // A row that leads to a list opens it at once.
-    if act is .Infos { e.open_infos(.Place { to: .Top }) } else if act is .Tongues { e.open_tongues() }
+    if act is .Infos { e.open_infos(.Place { to: .Top }) } else if act is .Tongues { e.open_tongues() } else if act is .Updates { e.open_updates() }
 }
 
 /// A press while a menu is open: picks, goes to another word of the bar, or closes.
@@ -548,6 +571,23 @@ fn Editor.draw_help(e: Editor, mut g: terminal.Grid) {
         ("Alt ← →", e.t("taille de l'image", "size of the picture")), ("^E", e.t("montrer ou masquer les marques # *", "show or hide the marks # *")), ("^Q", e.t("quitter", "quit")),
     ]
     e.draw_panel(mut g, e.t(" RACCOURCIS ", " SHORTCUTS "), lines)
+}
+
+/// Whether there is a version to install, and it is not on its way.
+fn Editor.can_install(e: Editor) -> bool { !e.news.newer.is_empty() && !e.news.busy }
+
+/// Enter on the panel of a new version: the installer when it put this copy in place, else the site.
+fn Editor.take_update(mut e: Editor) needs { std.sys.Fs } {
+    if e.news.home.is_empty() { e.follow_link("$SITE/releases/latest") } else { e.news.wish = .Install }
+}
+
+fn Editor.draw_update(e: Editor, mut g: terminal.Grid) {
+    let lines: Vec<(str, str)> = [
+        (e.t("Nouvelle", "New"), e.news.newer.clone()), (e.t("Actuelle", "Current"), VERSION.clone()), ("", ""),
+        (e.t("Entrée", "Enter"), if e.news.home.is_empty() { e.t("ouvrir la page de cette version", "open the page of this version") } else { e.t("installer, pour la prochaine ouverture", "install, for the next time encre opens") }),
+        (e.t("Échap", "Escape"), e.t("plus tard", "later")),
+    ]
+    e.draw_panel(mut g, e.t(" MISE À JOUR ", " UPDATE "), lines)
 }
 
 priv fn system_name() -> str { match std.os.target() { .Windows => "Windows", .Linux => "Linux", _ => "macOS" } }

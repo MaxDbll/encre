@@ -273,7 +273,7 @@ test "the infos go up, down or away, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.read_config()
         assert e.prefs.infos == .Bottom
-        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nnumbers = on\nhint = on\nmarks = on\nautre = 1\n"
+        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nnumbers = on\nhint = on\nmarks = on\nupdates = tell\nautre = 1\n"
         e.prefs.infos = .Hidden
         for l in rows_of(mut e, 80, 10) { assert !l.contains("  Ln 1") && !l.contains("Markdown") }
     }
@@ -679,7 +679,7 @@ priv fn open_about(mut e: Editor) needs { std.sys.Fs } {
 test "Help leads to the guide and to a report that tells the version" {
     provide { std.sys.MemFs } {
         let e = Editor.new("a", "a.md", 80, 24)
-        for (up, says, leads) in [(3u64, "Guide en ligne", "$SITE#readme"), (2u64, "Signaler un problème", "$SITE/issues/new?body=%0A%0Aencre%20$VERSION,%20terminal,%20")] {
+        for (up, says, leads) in [(4u64, "Guide en ligne", "$SITE#readme"), (3u64, "Signaler un problème", "$SITE/issues/new?body=%0A%0Aencre%20$VERSION,%20terminal,%20")] {
             e.key(F10, 0)
             e.key(terminal.KEY_LEFT, 0)
             let all = ""
