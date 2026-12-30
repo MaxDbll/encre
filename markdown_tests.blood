@@ -202,16 +202,16 @@ test "a pasted link keeps the query and selects its escaped label" {
 
 test "a link around selected text leaves the cursor after it and undoes in one step" {
     provide { std.sys.MemFs } {
-        let e = md("a [site]\\ b")
-        e.go(Pos { line: 0, col: 9 }, false)
+        let e = md("a ![**x**\\_](p.png) b")
+        e.go(Pos { line: 0, col: 19 }, false)
         e.go(Pos { line: 0, col: 2 }, true)
         choose(mut e, "lien")
         write_keys(mut e, "u?x=1\n")
-        let text = "a [\\[site\\]\\\\](u?x=1) b"
+        let text = "a [![**x**\\_](p.png)](u?x=1) b"
         assert body(e) == text && e.range() is .None
         assert e.cur == Pos { line: 0, col: text.len() - 2 }
         e.key('z', CTRL)
-        assert body(e) == "a [site]\\ b" && !e.doc.is_dirty()
+        assert body(e) == "a ![**x**\\_](p.png) b" && !e.doc.is_dirty()
     }
 }
 

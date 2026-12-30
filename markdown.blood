@@ -608,8 +608,8 @@ fn Editor.insert_link(mut e: Editor, input: str) {
     let to = address.replace(" ", "%20").replace("\t", "%09").replace("(", "%28").replace(")", "%29")
         .replace("\\", "%5C").replace("<", "%3C").replace(">", "%3E")
     if e.range() is .Some((a, b)) {
-        let label = markdown_label(e.doc.text_range(a, b))
-        e.change(a, b, "[$label]($to)", false)
+        // It is Markdown already: bold text or a picture stays one.
+        e.change(a, b, "[${e.doc.text_range(a, b)}]($to)", false)
         return
     }
     let label = markdown_label(address_label(address))
