@@ -6,6 +6,8 @@ namespace encre_desktop
 /// The least height of the band, and the width of the three buttons, in points.
 priv const BAND: f32 = 40.0
 priv const BUTTONS: f32 = 138.0
+/// The height the buttons are in the middle of, on Windows and macOS.
+priv const LEVEL: f32 = 32.0
 /// Where the three round buttons of macOS end, in points. The system draws them over the top row.
 priv const LIGHTS: f32 = 70.0
 /// The least that must stay free in the band to drag the window by.
@@ -32,9 +34,10 @@ priv fn below_band(move metrics: ui.terminal.CellMetrics) -> ui.terminal.CellMet
     metrics
 }
 
-/// `metrics` for the only row of the band, in its middle.
-priv fn in_band(move metrics: ui.terminal.CellMetrics) -> ui.terminal.CellMetrics {
-    metrics.pad_y = (band_of(metrics) - metrics.cell_h) / 2.0
+/// `metrics` for the only row of the band: in its middle, or level with the buttons `beside` it.
+priv fn in_band(move metrics: ui.terminal.CellMetrics, beside: bool) -> ui.terminal.CellMetrics {
+    let tall = if beside && metrics.cell_h < LEVEL { LEVEL } else { band_of(metrics) }
+    metrics.pad_y = (tall - metrics.cell_h) / 2.0
     metrics
 }
 

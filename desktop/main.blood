@@ -68,7 +68,7 @@ priv fn Face.new(metrics: ui.terminal.CellMetrics, points: u64, bold: u8, capped
 
 priv fn Face.set_metrics(mut face: Face, metrics: ui.terminal.CellMetrics) {
     face.pane.set_metrics(below_band(metrics), face.size.to_f32())
-    face.top.set_metrics(in_band(metrics), face.size.to_f32())
+    face.top.set_metrics(in_band(metrics, std.os.target() != .Linux), face.size.to_f32())
 }
 
 /// Fits the rows and columns to the window and to the size of the text.
