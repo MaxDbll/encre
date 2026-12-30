@@ -2,7 +2,7 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
-## Next
+## 0.6.2 (2026-12-31)
 
 - **Paste a picture before you save**: Ctrl+V shows it at once in a text without a file. The first save puts it beside the file, and it comes back with the text after a crash.
 - **A save that was refused** because the file exists no longer hides the unsaved text after a crash: open that file to get it back.
