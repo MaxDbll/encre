@@ -894,7 +894,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     else if code == terminal.KEY_ENTER { e.enter() }
     else if code == terminal.KEY_TAB {
         let many = e.range() is .Some((a, b)) && a.line != b.line
-        if !many && e.next_cell(shift) {}
+        if !many && (e.next_link_part(shift) || e.next_cell(shift)) {}
         else if shift { e.shift(false) }
         else if e.range() is .Some((a, b)) && a.line != b.line { e.shift(true) }
         // On a list item, Tab makes it a child.

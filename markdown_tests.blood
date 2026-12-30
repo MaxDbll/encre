@@ -258,6 +258,160 @@ test "an empty link address uses the old cursor positions and image address open
     }
 }
 
+test "tab moves from link text to address to the end and back" {
+    provide { std.sys.MemFs } {
+        let text = "[été](<a b> \"title (or )\")"
+        let middle = text.find("]")?
+        let address = text.find("a b")?
+        for col in [1u64, 3, middle] {
+            let e = md(text)
+            e.go(Pos { line: 0, col }, false)
+            e.key(terminal.KEY_TAB, 0)
+            assert e.range() == .Some((Pos { line: 0, col: address }, Pos { line: 0, col: address + 3 }))
+            e.key(terminal.KEY_TAB, SHIFT)
+            assert e.range() == .Some((Pos { line: 0, col: 1 }, Pos { line: 0, col: middle }))
+            e.key(terminal.KEY_TAB, 0)
+            e.key(terminal.KEY_TAB, 0)
+            assert e.cur.col == text.len() && e.anchor is .None
+            assert body(e) == text && !e.doc.is_dirty() && e.doc.changes == 0
+        }
+        for col in [middle + 2, text.find("title")?, text.len() - 1] {
+            let e = md(text)
+            e.go(Pos { line: 0, col }, false)
+            e.key(terminal.KEY_TAB, 0)
+            assert e.cur.col == text.len() && e.range() is .None
+        }
+        let e = md(text)
+        e.go(Pos { line: 0, col: middle }, false)
+        e.go(Pos { line: 0, col: 3 }, true)
+        e.key(terminal.KEY_TAB, 0)
+        write_keys(mut e, "new")
+        assert body(e) == "[été](<new> \"title (or )\")"
+
+        e = md("[a `]`](b\t'title )')")
+        e.go(Pos { line: 0, col: 1 }, false)
+        e.key(terminal.KEY_TAB, 0)
+        assert e.range() is .Some((a, b)) && e.doc.text_range(a, b) == "b"
+        e.key(terminal.KEY_TAB, 0)
+        assert e.cur == e.doc.end() && e.range() is .None
+    }
+}
+
+test "tab follows the innermost picture link" {
+    provide { std.sys.MemFs } {
+        let e = md("[![a](b)](c)")
+        e.go(Pos { line: 0, col: 3 }, false)
+        e.key(terminal.KEY_TAB, 0)
+        assert e.range() == .Some((Pos { line: 0, col: 6 }, Pos { line: 0, col: 7 }))
+        e.key(terminal.KEY_TAB, SHIFT)
+        assert e.range() == .Some((Pos { line: 0, col: 3 }, Pos { line: 0, col: 4 }))
+        e.key(terminal.KEY_TAB, 0)
+        e.key(terminal.KEY_TAB, 0)
+        assert e.cur.col == 8 && e.range() is .None
+        e.key(terminal.KEY_TAB, 0)
+        assert e.range() == .Some((Pos { line: 0, col: 10 }, Pos { line: 0, col: 11 }))
+        e.key(terminal.KEY_TAB, 0)
+        assert e.cur.col == 12 && e.range() is .None
+        assert body(e) == "[![a](b)](c)" && !e.doc.is_dirty()
+    }
+}
+
+test "tab follows a link before moving to the next cell or indenting a list item" {
+    provide { std.sys.MemFs } {
+        let table = "| [a](b) | c |\n|--------|---|"
+        let e = md(table)
+        e.go(Pos { line: 0, col: 3 }, false)
+        e.key(terminal.KEY_TAB, 0)
+        assert e.range() is .Some((a, b)) && e.doc.text_range(a, b) == "b"
+        e.key(terminal.KEY_TAB, SHIFT)
+        assert e.range() is .Some((a, b)) && e.doc.text_range(a, b) == "a"
+        e.key(terminal.KEY_TAB, 0)
+        e.key(terminal.KEY_TAB, 0)
+        assert e.cur.col == 8 && e.range() is .None && body(e) == table
+        e.key(terminal.KEY_TAB, 0)
+        assert e.range() is .Some((a, b)) && e.doc.text_range(a, b) == "c"
+
+        e = md("- [a](b)")
+        e.go(Pos { line: 0, col: 3 }, false)
+        e.key(terminal.KEY_TAB, 0)
+        assert e.range() is .Some((a, b)) && e.doc.text_range(a, b) == "b"
+        e.key(terminal.KEY_TAB, 0)
+        assert e.cur.col == 8 && body(e) == "- [a](b)"
+        e.key(terminal.KEY_TAB, 0)
+        assert body(e) == "    - [a](b)"
+    }
+}
+
+test "tab keeps its usual behaviour outside link parts" {
+    provide { std.sys.MemFs } {
+        for (text, name, line, col, want) in [
+            ("[a](b)", "n.md", 0u64, 0u64, "    [a](b)"),
+            ("![a](b)", "n.md", 0, 0, "    ![a](b)"),
+            ("[a](b)", "n.md", 0, 3, "[a]    (b)"),
+            ("[a](b)", "n.md", 0, 6, "[a](b)    "),
+            ("`[a](b)`", "n.md", 0, 2, "`[    a](b)`"),
+            ("[a `x`](b)", "n.md", 0, 4, "[a `    x`](b)"),
+            ("~~~\n[a](b)\n~~~", "n.md", 1, 1, "~~~\n[    a](b)\n~~~"),
+            ("[a](b)", "n.txt", 0, 1, "[    a](b)"),
+        ] {
+            let e = Editor.new(text, name, 80, 20)
+            e.go(Pos { line, col }, false)
+            e.key(terminal.KEY_TAB, 0)
+            assert body(e) == want
+        }
+        let e = md("[a](b)")
+        e.go(Pos { line: 0, col: 5 }, false)
+        e.go(Pos { line: 0, col: 1 }, true)
+        e.key(terminal.KEY_TAB, 0)
+        assert body(e) == "[    )"
+        e = md("[a](b)\n[c](d)")
+        e.go(Pos { line: 0, col: 1 }, false)
+        e.go(Pos { line: 1, col: 1 }, true)
+        e.key(terminal.KEY_TAB, 0)
+        assert body(e) == "    [a](b)\n    [c](d)"
+        e = md("    [a](b)")
+        e.go(Pos { line: 0, col: 5 }, false)
+        e.key(terminal.KEY_TAB, SHIFT)
+        assert body(e) == "[a](b)"
+    }
+}
+
+test "tab after inserting a link preserves undo, redo and the saved state" {
+    provide { std.sys.MemFs } {
+        let e = md("")
+        e.prefs.english = true
+        choose(mut e, "link")
+        write_keys(mut e, "https://example.test\nname")
+        assert body(e) == "[name](https://example.test)"
+        e.doc.mark_saved()
+        e.key(terminal.KEY_TAB, 0)
+        assert e.range() is .Some((a, b)) && e.doc.text_range(a, b) == "https://example.test"
+        e.key(terminal.KEY_TAB, 0)
+        assert e.cur == e.doc.end() && e.range() is .None && !e.doc.is_dirty()
+        e.key('z', CTRL)
+        assert body(e) == "[n](https://example.test)" && e.doc.is_dirty()
+        e.go(Pos { line: 0, col: 1 }, false)
+        e.key(terminal.KEY_TAB, 0)
+        e.key(terminal.KEY_TAB, 0)
+        e.key('z', CTRL | SHIFT)
+        assert body(e) == "[name](https://example.test)" && !e.doc.is_dirty()
+
+        e = md("")
+        choose(mut e, "lien")
+        e.key(terminal.KEY_ENTER, 0)
+        assert body(e) == "[]()" && e.cur.col == 1
+        e.key(terminal.KEY_TAB, 0)
+        assert e.cur.col == 3 && e.anchor is .None
+        e.key(terminal.KEY_TAB, SHIFT)
+        assert e.cur.col == 1 && e.anchor is .None
+        write_keys(mut e, "name")
+        e.key(terminal.KEY_TAB, 0)
+        assert e.cur.col == 7 && e.anchor is .None
+        e.key(terminal.KEY_TAB, 0)
+        assert body(e) == "[name]()" && e.cur == e.doc.end() && e.anchor is .None
+    }
+}
+
 test "the menu narrows, moves, clicks and closes" {
     provide { std.sys.MemFs } {
         let e = md("")

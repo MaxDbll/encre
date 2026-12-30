@@ -561,13 +561,11 @@ priv fn PictureRename.line(r: PictureRename, full: str, line: str) -> str needs 
         let b = s[i]
         if b == '\\' { i += 2; continue }
         if b == '`' {
-            let run = run_len(s, i, b)
-            let end = close_of(line, i + run, b, run)
-            i = if end < s.len() { end + run } else { i + run }
+            i = after_code(line, i).0
             continue
         }
         if b != '[' { i += 1; continue }
-        let .Some((mid, end)) = link_from(s, i) else { i += 1; continue }
+        let .Some((mid, end)) = link_from(line, i) else { i += 1; continue }
         let (a, b_end) = address_range(line[mid + 2..end])
         let first = mid + 2 + a
         let last = mid + 2 + b_end

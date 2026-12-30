@@ -17,7 +17,7 @@ In the window:
 
 Everywhere:
 
-- **Insert a link** with Ctrl+Space, then type or paste its address. Encre uses the selection or fills in the link text from the address.
+- **Insert a link** with Ctrl+Space, then type or paste its address. Encre uses the selection or fills in the link text from the address. Tab selects the address, then moves after the link or picture. Shift+Tab from the address selects the text.
 - **Rename a local picture** with Ctrl+Space on its line. Encre updates its links and saves the open file.
 - **Room under a new table** at the end of a text, to go on writing.
 
