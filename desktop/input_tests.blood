@@ -14,6 +14,41 @@ test "typing takes its scalar from the text event once" {
     assert editor_key(ui.engine.HostEvent { kind: ui.engine.EV_KEY_UP, ..event }) == .None
 }
 
+test "Alt with a letter is a key, and what AltGr writes is text" {
+    // On macOS, what Option writes is text.
+    if std.os.macos() { return }
+    // The marks of the host: Shift is 2, Alt or Option 4.
+    let event = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 4, a: 0, b: 'x', t_ns: 0 }
+    assert editor_key(event) == .Some(('x', terminal.MOD_ALT))
+    assert editor_key(ui.engine.HostEvent { b: 'é', ..event }) == .Some(('é', terminal.MOD_ALT))
+    assert editor_key(ui.engine.HostEvent { b: 'F', mods: 6, ..event }) == .Some(('F', terminal.MOD_ALT | terminal.MOD_SHIFT))
+    // Windows and macOS send the key itself.
+    assert editor_key(ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 'x', b: 45, ..event }) == .Some(('x', terminal.MOD_ALT))
+    // AltGr leaves no mark on Linux, and the host takes its marks away on Windows.
+    let signs: [u32; 5] = ['@', '#', '€', 'é', 'ł']
+    for sign in signs { assert editor_key(ui.engine.HostEvent { b: sign.to_i32(), mods: 0, ..event }) == .Some((sign, 0u8)) }
+    // A sign typed with Alt stays one.
+    assert editor_key(ui.engine.HostEvent { b: '#', ..event }) == .Some(('#', 0u8))
+
+    provide { std.sys.MemFs } {
+        let editor = encre.Editor.new("", "a.md", 40, 10)
+        editor.in_window = true
+        let typed: [(i32, u32); 5] = [('x', 4), ('é', 4), ('X', 6), ('@', 0), ('é', 0)]
+        for (b, mods) in typed {
+            if editor_key(ui.engine.HostEvent { b, mods, ..event }) is .Some((code, marks)) { editor.key(code, marks) }
+        }
+        assert editor.doc.lines[0] == "@é"
+        // Nor in what is asked at the bottom, or in a list.
+        let opens: [u32; 2] = ['f', ' ']
+        for key in opens {
+            editor.key(key, terminal.MOD_CTRL)
+            editor.key('x', terminal.MOD_ALT)
+            assert editor.input.is_empty() && editor.doc.lines[0] == "@é"
+            editor.key(terminal.KEY_ESCAPE, 0)
+        }
+    }
+}
+
 test "the native save chord becomes Control S" {
     let event = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 115, b: 0, t_ns: 0 }
     assert editor_key(event) == .Some(('s', terminal.MOD_CTRL))

@@ -44,7 +44,9 @@ fn editor_key(event: ui.engine.HostEvent) -> Option<(u32, u8)> {
         if code < 32 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF) || mods.ctrl || mods.super_key {
             return .None
         }
-        return .Some((code.to_u32(), 0u8))
+        // On Linux, Alt with a letter comes here too, and it is a key. AltGr is another key, which `mods` leaves out.
+        let letter = std.text.Char.check(code.to_u32()) is .Some(c) && std.text.is_alphabetic(c)
+        return .Some((code.to_u32(), if mods.alt && letter && !std.os.macos() { modifiers(mods) } else { 0u8 }))
     }
     if event.kind != ui.engine.EV_KEY { return .None }
     let .Some(key) = ui.terminal.key_from_host(event.a, mods) else { return .None }

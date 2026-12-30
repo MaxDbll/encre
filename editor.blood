@@ -681,7 +681,7 @@ priv fn Editor.size_key(mut e: Editor, code: u32) -> bool {
 
 // --- Keys ---
 
-priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool) needs { std.sys.Fs } {
+priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool, alt: bool) needs { std.sys.Fs } {
     if code == terminal.KEY_ESCAPE || (ctrl && code == 'c') {
         e.prompt = .None
         e.next = .None
@@ -717,7 +717,8 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool) nee
         return
     }
     if code != terminal.KEY_ENTER && !(ctrl && code == 'f' && !(e.prompt is .Link | .RenamePicture { .. })) {
-        if !ctrl && is_text(code) { e.input.push_scalar(code) }
+        // A terminal may write a sign with Alt.
+        if !ctrl && is_text(code) && !(alt && e.in_window) { e.input.push_scalar(code) }
         return
     }
     let input = e.input.clone()
@@ -770,7 +771,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     let alt = mods & terminal.MOD_ALT != 0
     if e.in_window && ctrl && e.size_key(code) { return }
     if !(e.prompt is .None) {
-        e.prompt_key(code, ctrl, shift)
+        e.prompt_key(code, ctrl, shift, alt)
         return
     }
     if bar {
