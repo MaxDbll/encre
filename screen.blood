@@ -223,7 +223,7 @@ fn Editor.title(e: Editor) -> str {
     let text = "${e.full[from..n]}$mark"
     let end = text.len()
     let wide = x_of(text, end)
-    let room = e.top_end()
+    let room = e.top_end() - std.num.min(e.lights, e.top_end())
     if wide <= room { return text }
     // One column goes to the ellipsis.
     let at: u64 = 0
@@ -248,8 +248,9 @@ priv fn Editor.middle_of(e: Editor, title: str) -> u64 {
     let w = wide_of(title)
     let middle = if e.cols > w { (e.cols - w) / 2 } else { 0u64 }
     let end = e.top_end()
+    let start = std.num.min(e.lights, end)
     // In the middle of the window, or of what its buttons leave.
-    if middle + w <= end { middle } else if end > w { (end - w) / 2 } else { 0 }
+    if middle >= start && middle + w <= end { middle } else if end > start + w { start + (end - start - w) / 2 } else { start }
 }
 
 /// Columns before the text: the numbers of the lines, or a thin margin.

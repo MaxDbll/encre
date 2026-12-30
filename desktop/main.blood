@@ -24,8 +24,9 @@ priv fn new_screen(size: vt.GridSize) -> terminal.Screen {
 
 /// The same font as the text, in bold, or the text's own when the system has none.
 priv fn bold_of(mut window: ui.Window) -> u8 needs { ui.WindowHost } {
-    // The host takes the first of these for its text on Windows, and `monospace` on Linux.
-    let names: [str] = if std.os.target() == .Windows { ["Cascadia Mono", "Consolas"] } else if std.os.macos() { ["SF Mono", "Menlo"] } else { ["monospace"] }
+    // The host takes the first of these for its text on Windows, `monospace` on Linux, and on
+    // macOS the system's own, which has no other name.
+    let names: [str] = if std.os.target() == .Windows { ["Cascadia Mono", "Consolas"] } else if std.os.macos() { [".AppleSystemUIFontMonospaced", "Menlo"] } else { ["monospace"] }
     for name in names { if window.font(ui.FACE_USER, name, 3) { return ui.FACE_USER } }
     ui.FACE_MONO
 }
@@ -93,6 +94,7 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     face.screen.fit(size.cols.to_u16(), size.rows.to_u16())
     let metrics = face.pane.metrics
     editor.buttons = if face.banded { covered(metrics, face.width, size.cols) } else { 0u64 }
+    if std.os.macos() { editor.lights = lit(metrics) }
     editor.cell_w = std.num.max(1, (metrics.cell_w * metrics.scale_factor + 0.5).to_u64())
     editor.cell_h = std.num.max(1, (metrics.cell_h * metrics.scale_factor + 0.5).to_u64())
     editor.look_for_picture()

@@ -424,6 +424,27 @@ test "the top row ends before the window's own buttons" {
     }
 }
 
+test "the top row starts after the round buttons of macOS" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/un nom de fichier assez long.md", "a")?
+        let e = Editor.open("/un nom de fichier assez long.md")?
+        e.lights = 7
+        for cols in 8..=120u64 {
+            for row in [3u64, 0] {
+                e.mouse(terminal.MOUSE_MOVE, 1, row, 0, 0)
+                let g = terminal.new_grid(cols, 6)
+                e.draw(mut g)
+                for c in 0..7u64 { assert terminal.cell_text(g, c, 0).trim().is_empty() }
+            }
+        }
+        // The first menu opens where it is drawn, and nothing does under the buttons.
+        e.mouse(terminal.MOUSE_PRESS, 6, 0, 0, 0)
+        assert e.menu is .None
+        e.mouse(terminal.MOUSE_PRESS, 9, 0, 0, 0)
+        assert e.menu is .Some(m) && m.kind is .Bar { .. }
+    }
+}
+
 test "the infos leave the menus and a place to drag the window by" {
     provide { std.sys.MemFs } {
         let e = Editor.new("a", "a.md", 100, 6)

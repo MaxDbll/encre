@@ -5,6 +5,8 @@ namespace encre_desktop
 /// The height of the buttons, and the width of the three, in points. The host sets both.
 priv const BAND: f32 = 32.0
 priv const BUTTONS: f32 = 138.0
+/// Where the three round buttons of macOS end, in points. The system draws them over the top row.
+priv const LIGHTS: f32 = 70.0
 /// The least that must stay free in the band to drag the window by.
 priv const GRIP: f32 = 40.0
 
@@ -37,6 +39,9 @@ priv fn covered(metrics: ui.terminal.CellMetrics, width: f32, cols: u64) -> u64 
     let room = (width - BUTTONS - metrics.pad_x) / metrics.cell_w
     if room > 0.0 { cols - std.num.min(room.to_u64(), cols) } else { cols }
 }
+
+/// How many columns the round buttons of macOS cover, even in part.
+priv fn lit(metrics: ui.terminal.CellMetrics) -> u64 { ((LIGHTS - metrics.pad_x) / metrics.cell_w).ceil().to_u64() }
 
 /// The parts of the band that take the mouse, as x, y, width and height one after the other. The
 /// rest drags the window. `row` comes from `Editor.top_row`.

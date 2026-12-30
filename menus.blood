@@ -231,7 +231,7 @@ fn Editor.bar_words(e: Editor) -> Vec<str> {
 /// The column where word `at` of the bar starts.
 fn Editor.word_at(e: Editor, at: u64) -> u64 {
     let words = e.bar_words()
-    let x: u64 = 1
+    let x = e.lights + 1
     for i in 0..at { x += wide_of(words[i]) + 2 }
     x
 }

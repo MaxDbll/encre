@@ -50,6 +50,8 @@ pub struct Editor {
     pub over_top: bool = false,
     /// Columns at the right of the top row that the window's own buttons cover, 0 in a terminal.
     pub buttons: u64 = 0,
+    /// The same at its left, where macOS has them.
+    pub lights: u64 = 0,
     pub panel: Panel = .None,
     /// The folder last listed, and the home one.
     pub folder: str = "",
