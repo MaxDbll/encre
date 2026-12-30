@@ -367,6 +367,9 @@ fn Editor.open_insert(mut e: Editor) needs { std.sys.Fs } {
     if e.read_table().is_some() {
         l.insert(0, Item { name: e.t("Modifier le tableau", "Edit the table"), hint: "▸", words: "tableau table", act: .EditTable }) catch { _ => {} }
     }
+    if e.far_picture() is .Some(path) {
+        l.insert(0, Item { name: e.t("Copier à côté du fichier", "Copy next to the file"), hint: "", words: "image photo copier copy picture cote beside", act: .BringPicture, path }) catch { _ => {} }
+    }
     if e.picture_to_rename() is .Some(path) {
         l.insert(0, Item { name: e.t("Renommer l'image", "Rename the picture"), hint: "", words: "image picture rename", act: .RenamePicture, path }) catch { _ => {} }
     }
@@ -466,7 +469,7 @@ priv enum Side { Left, Middle, Right }
 pub enum TableOp { RowAbove, RowBelow, RowDrop, RowUp, RowDown, ColLeft, ColRight, ColDrop, ColBack, ColOn, AlignLeft, AlignMiddle, AlignRight, Tidy }
 
 @derive(Copy, Eq)
-pub enum Act { RenamePicture, EditTable, Grid { op: TableOp }, Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Pictures, Lang { at: u64 }, Key { code: u32, mods: u8 }, FullPath, LineNumbers, Glide, Hint, Sizes, Larger, Smaller, Usual, Widths, Width { to: u64 }, Spacings, Space { spacing: Spacing }, Commands, Looks, Wear { look: Look }, Report, Update, About, Updates, Updating { how: Updates }, Place { to: Infos }, Show { what: Info }, Infos, Tongues, Tongue { english: bool }, Folder, File, PictureFolder, Picture, Follow, Heading { line: u64 }, Forget, SaveHere }
+pub enum Act { RenamePicture, BringPicture, EditTable, Grid { op: TableOp }, Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Pictures, Lang { at: u64 }, Key { code: u32, mods: u8 }, FullPath, LineNumbers, Glide, Hint, Sizes, Larger, Smaller, Usual, Widths, Width { to: u64 }, Spacings, Space { spacing: Spacing }, Commands, Looks, Wear { look: Look }, Report, Update, About, Updates, Updating { how: Updates }, Place { to: Infos }, Show { what: Info }, Infos, Tongues, Tongue { english: bool }, Folder, File, PictureFolder, Picture, Follow, Heading { line: u64 }, Forget, SaveHere }
 
 pub struct Item {
     pub name: str,

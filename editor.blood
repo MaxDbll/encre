@@ -926,14 +926,24 @@ priv fn Editor.at_cell(mut e: Editor, col: u64, row: u64) -> Pos {
     e.under(std.num.min(row - e.head(), e.text_rows() - 1), e.left + if col > gut { col - gut } else { 0u64 })
 }
 
-/// The right button in a table: opens its menu on the cell under the mouse.
-pub fn Editor.right_click(mut e: Editor, col: u64, row: u64) {
+/// The right button in a table opens its menu on the cell under the mouse. On a picture from another
+/// folder, it opens what can be done to it.
+pub fn Editor.right_click(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
     if e.panel != .None || !(e.prompt is .None) { return }
     e.menu = .None
     let head = e.head()
     if row < head || row >= head + e.text_rows() { return }
     let p = e.at_cell(col, row)
-    if !is_markdown(e.ext) || !e.doc.lines[p.line].trim().starts_with("|") { return }
+    if !is_markdown(e.ext) { return }
+    if picture_in(e.doc.lines[p.line]).is_some() {
+        let was = e.cur
+        e.cur = p
+        let far = e.far_picture().is_some()
+        e.cur = was
+        if far { e.go(p, false); e.open_insert() }
+        return
+    }
+    if !e.doc.lines[p.line].trim().starts_with("|") { return }
     e.go(p, false)
     let _ = e.open_table()
 }

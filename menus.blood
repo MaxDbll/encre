@@ -213,6 +213,7 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
         .Pictures => e.ask_picture_file(),
         .Picture => e.insert_picture(it.path),
         .RenamePicture => e.ask_picture_name(it.path),
+        .BringPicture => e.bring_picture(it.path),
         .File => e.leave(.Open { path: it.path.clone(), heading: "" }),
         .Follow => e.follow_link(it.path),
         .Heading { line } => e.show_line(line),

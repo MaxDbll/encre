@@ -892,6 +892,89 @@ test "rename picture is first only for a local picture file in Markdown" {
     }
 }
 
+priv fn copy_is_second(e: Editor) -> bool {
+    if e.menu is .Some(m) { return m.list[0].act is .RenamePicture && m.list[1].act is .BringPicture }
+    false
+}
+
+test "a picture from another folder is copied next to the file, under a free name" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-bring")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let folder = slashed(temp.path())
+        for name in ["n", "far"] { std.sys.Fs.make_dir_all("$folder/$name")? }
+        std.sys.write_text("$folder/far/my (photo).png", "far")?
+        for (text, want) in [
+            ("![a](../far/my%20%28photo%29.png)", "![a](my%20%28photo%29.png)"),
+            // The width, the title, the mark of the list and the brackets stay.
+            ("- ![b|300](<$folder/far/my%20%28photo%29.png> \"Title\")", "- ![b|300](<my%20%28photo%29-2.png> \"Title\")"),
+            ("![c](file://$folder/far/my%20%28photo%29.png)", "![c](my%20%28photo%29-3.png)"),
+        ] {
+            let e = Editor.new(text, "$folder/n/n.md", 80, 24)
+            e.go(e.doc.end(), false)
+            e.key(' ', CTRL)
+            assert copy_is_second(e)
+            e.key(terminal.KEY_DOWN, 0)
+            e.key(terminal.KEY_ENTER, 0)
+            assert body(e) == want && e.cur == e.doc.end() && e.note.starts_with("Image copiée : my (photo)") && e.doc.is_dirty()
+            // It is beside the file now.
+            e.key(' ', CTRL)
+            assert rename_is_first(e) && !copy_is_second(e)
+            e.key(terminal.KEY_ESCAPE, 0)
+            e.key('z', CTRL)
+            assert body(e) == text && !e.doc.is_dirty()
+        }
+        assert std.sys.Fs.read_text("$folder/far/my (photo).png")? == "far" && std.sys.Fs.read_text("$folder/n/my (photo).png")? == "far" && std.sys.Fs.read_text("$folder/n/my (photo)-2.png")? == "far" && std.sys.Fs.read_text("$folder/n/my (photo)-3.png")? == "far"
+        // Never over another file.
+        std.sys.write_text("$folder/far/b.png", "far")?
+        std.sys.write_text("$folder/n/b.png", "mine")?
+        let e = Editor.new("![b](../far/b.png)", "$folder/n/n.md", 80, 24)
+        e.prefs.english = true
+        e.key(' ', CTRL)
+        if e.menu is .Some(m) { assert m.list[1].name == "Copy next to the file" }
+        e.key(terminal.KEY_DOWN, 0)
+        e.key(terminal.KEY_ENTER, 0)
+        assert body(e) == "![b](b-2.png)" && e.note == "Picture copied: b-2.png" && std.sys.Fs.read_text("$folder/n/b.png")? == "mine" && std.sys.Fs.read_text("$folder/n/b-2.png")? == "far"
+        // One that went away since the menu opened.
+        e = Editor.new("![b](../far/b.png)", "$folder/n/n.md", 80, 24)
+        e.key(' ', CTRL)
+        std.sys.Fs.remove("$folder/far/b.png")?
+        e.key(terminal.KEY_DOWN, 0)
+        e.key(terminal.KEY_ENTER, 0)
+        assert body(e) == "![b](../far/b.png)" && !e.doc.is_dirty() && e.note.contains("Impossible de lire")
+    }
+}
+
+test "the copy of a picture is only offered where it helps, by a right click too" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-bring-menu")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let folder = slashed(temp.path())
+        for name in ["n/img", "far"] { std.sys.Fs.make_dir_all("$folder/$name")? }
+        for name in ["n/a.png", "n/img/b.png", "far/c.png"] { std.sys.write_text("$folder/$name", "x")? }
+        std.sys.Fs.symlink("$folder/far/c.png", "$folder/n/link.png")?
+        for (line, path, offers) in [
+            ("![c](../far/c.png)", "n/n.md", true), ("![c]($folder/far/c.png)", "n/n.md", true),
+            // Already with the file, also as a link to another one or by its whole path.
+            ("![a](a.png)", "n/n.md", false), ("![a]($folder/n/a.png)", "n/n.md", false), ("![b](img/b.png)", "n/n.md", false), ("![l](link.png)", "n/n.md", false),
+            // On the web, lost, or in a text without a file.
+            ("![w](https://a.fr/c.png)", "n/n.md", false), ("![d](../far/d.png)", "n/n.md", false), ("![c]($folder/far/c.png)", "", false),
+            ("[c](../far/c.png)", "n/n.md", false), ("![c](../far/c.png)", "n/n.txt", false),
+        ] {
+            let e = Editor.new("\n$line", if path.is_empty() { "" } else { "$folder/$path" }, 80, 20)
+            if path.is_empty() { e.ext = "md" }
+            e.go(Pos { line: 1, col: 3 }, false)
+            e.key(' ', CTRL)
+            assert copy_is_second(e) == offers
+            e.key(terminal.KEY_ESCAPE, 0)
+            e.go(Pos { line: 0, col: 0 }, false)
+            let _ = rows_of(mut e, 80, 20)
+            e.right_click(8, e.head() + 1)
+            assert e.menu.is_some() == offers && copy_is_second(e) == offers && e.cur.line == (if offers { 1u64 } else { 0u64 })
+        }
+    }
+}
+
 test "rename picture updates every link and saves in one undo step" {
     provide { std.sys.Host } {
         let temp = std.r#test.TempDir.with_prefix("encre-rename-links")?
