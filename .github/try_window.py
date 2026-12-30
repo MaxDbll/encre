@@ -115,7 +115,12 @@ def put_picture(owner, format, data):
 def pasted_picture(path, size, colour):
     if not path.exists():
         return False
-    with Image.open(path) as image:
+    try:
+        image = Image.open(path)
+        image.load()
+    except (OSError, SyntaxError):
+        return False  # Still being written.
+    with image:
         return image.format == "PNG" and image.size == size and image.convert("RGBA").getcolors(1) == [
             (size[0] * size[1], (*colour, 255))
         ]
@@ -214,9 +219,9 @@ click(-23, 20)
 wait("closes", lambda: encre.poll() == 0)
 
 # Stopped at once, as a crash or a power cut would, with text that is not saved.
-def again():
+def again(*files, folder=None):
     global handle
-    program = subprocess.Popen([app, note], env=env)
+    program = subprocess.Popen([app, *files], env=env, cwd=folder)
     handle = ctypes.c_void_p(wait("opens again", lambda: program.poll() is None and user.FindWindowW(None, "encre")))
     time.sleep(1.5)
     user.SetForegroundWindow(handle)
@@ -226,7 +231,7 @@ def again():
 
 saved = note.read_bytes()
 copies = root / "local" / "encre" / "unsaved"
-encre = again()
+encre = again(note)
 press(END)
 press(ord("X"))
 wait("keeps a copy of what is not saved", lambda: any(not c.name.startswith(".") for c in copies.glob("*")))
@@ -234,7 +239,7 @@ time.sleep(0.5)
 encre.kill()
 encre.wait()
 assert note.read_bytes() == saved
-encre = again()
+encre = again(note)
 look("recovered")
 press(CTRL, ord("S"))
 wait("brings it back after a crash", lambda: note.read_bytes() == saved.replace("collé@".encode(), "collé@x".encode()))
@@ -243,7 +248,7 @@ encre.kill()
 
 # The palette, and other colours while the window is open.
 SHIFT = 0x10
-encre = again()
+encre = again(note)
 look("before-light")
 press(CTRL, SHIFT, ord("P"))
 for letter in "LIGHT":
@@ -254,3 +259,25 @@ press(0x0D)
 wait("changes its colours from the palette", lambda: sum(ImageGrab.grab(bounds()).getpixel((700, 300))[:3]) > 700)
 look("light")
 encre.kill()
+encre.wait()
+
+# A picture pasted before the text has a file. The one of the clipboard is still the last above.
+folder = root / "new"
+folder.mkdir()
+encre = again(folder=folder)
+press(CTRL, ord("V"))
+wait("keeps a picture pasted before the first save", lambda: any(pasted_picture(p, size, colour) for p in copies.glob("*-image-1.png")))
+time.sleep(0.5)
+encre.kill()
+encre.wait()
+encre = again(folder=folder)
+look("picture-recovered")
+press(CTRL, ord("S"))
+for letter in "NEW":
+    press(ord(letter))
+press(0x0D)
+wait("puts it beside the file after a crash", lambda: pasted_picture(folder / "new-image-1.png", size, colour))
+wait("links to it there", lambda: (folder / "new.md").exists() and b"![new-image-1](new-image-1.png)" in (folder / "new.md").read_bytes().splitlines())
+press(CTRL, ord("Q"))
+wait("closes with Ctrl+Q", lambda: encre.poll() == 0)
+wait("and keeps no picture once left", lambda: not list(copies.glob("*")))
