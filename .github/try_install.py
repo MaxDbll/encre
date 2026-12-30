@@ -86,6 +86,42 @@ last["version"] = first.split()[1]
 code, out = run([encre, "--update"])
 check("is up to date", code == 0 and "last version" in out, out)
 
+if WINDOWS:
+    # The window asks by itself too, and no console flashes over it meanwhile.
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    each = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def consoles():
+        found = set()
+
+        def look(window, _):
+            name = ctypes.create_unicode_buffer(256)
+            user32.GetClassNameW(window, name, 256)
+            if user32.IsWindowVisible(window) and name.value in ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"):
+                found.add(window)
+            return True
+
+        user32.EnumWindows(each(look), 0)
+        return found
+
+    (state / "updates").unlink(missing_ok=True)
+    before, count, flashed = consoles(), len(asked), set()
+    window = subprocess.Popen([str(home / "encreui.exe")], env=env)
+    end = time.time() + 15
+    quiet = None
+    while time.time() < (quiet or end):
+        flashed |= consoles() - before
+        if len(asked) > count and not quiet:
+            quiet = time.time() + 1
+        time.sleep(0.002)
+    window.kill()
+    window.wait()
+    check("the window asks about updates", len(asked) > count)
+    check("without a console on the screen", not flashed)
+    (state / "updates").unlink(missing_ok=True)
+
 # A person opens a note the day a new version comes out.
 import pyte
 if WINDOWS:

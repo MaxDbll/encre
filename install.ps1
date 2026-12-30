@@ -61,8 +61,13 @@ function Install-Encre([string]$Version, [bool]$Quiet, [bool]$Uninstall) {
             try { $web.DownloadFile("$from/$file", (Join-Path $work $file)) } catch { throw "encre: cannot download $from/$file" }
         }
         $told = ((Get-Content -Raw (Join-Path $work "$name.sha256")) -split '\s+')[0]
-        if ((Get-FileHash (Join-Path $work $name) -Algorithm SHA256).Hash -ne $told) { throw "encre: the download is damaged: try again" }
-        Expand-Archive (Join-Path $work $name) $work
+        # Not Get-FileHash nor Expand-Archive: Windows' PowerShell does not find them when it is started
+        # from a newer one, as the terminal encre runs in may be.
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $sum = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes((Join-Path $work $name)))) -replace "-", ""
+        if ($sum -ne $told) { throw "encre: the download is damaged: try again" }
+        [void][Reflection.Assembly]::LoadWithPartialName("System.IO.Compression.FileSystem")
+        [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $work $name), $work)
         $new = & (Join-Path $work "encre\encre.exe") --version
         if ($LASTEXITCODE -ne 0) { throw "encre: this encre does not run here" }
         if ($Version -and $new -ne "encre $Version") { throw "encre: the archive holds $new, not encre $Version" }

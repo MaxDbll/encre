@@ -4,12 +4,12 @@
 
 # encre
 
-**A Markdown editor for the terminal, ready in 2 milliseconds.**
+**A Markdown editor for the terminal, ready in 2 milliseconds. In its own window too.**
 
 [![Version](https://img.shields.io/github/v/tag/MaxDbll/encre?label=version&color=e8324c&labelColor=151212)](https://github.com/MaxDbll/encre/tags)
 [![License](https://img.shields.io/github/license/MaxDbll/encre?label=license&color=e8324c&labelColor=151212)](LICENSE)
 [![Written in Blood](https://img.shields.io/badge/written%20in-Blood-e8324c?labelColor=151212)](https://github.com/anomalyco/blood)
-![Platform: Linux and macOS](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-e8324c?labelColor=151212)
+![Platform: Linux, macOS and Windows](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-e8324c?labelColor=151212)
 
 </div>
 
@@ -24,7 +24,7 @@ encre opens before you notice, shows your Markdown formatted while you write it,
 - **Instant.** 1.7 ms from launch to text on screen, against 4.0 ms for `vi` and 5.4 ms for `nano` on the same machine.
 - **Nothing to learn.** Ctrl+S, Ctrl+Z, Shift to select, a mouse that works, and a menu bar when you want one.
 - **Markdown as you mean it.** Headings, bold, code and pictures show formatted, with the marks in grey. Ctrl+E hides the marks and draws the tables and to-do boxes; only the line you are on then shows its own.
-- **Your files stay yours.** Plain text, no account, and nothing is downloaded unless you click.
+- **Your files stay yours.** Plain text, no account. Pictures from the web load only when you click, and all encre asks by itself is [the number of its last version](#updates), once a day, if you let it.
 - **Code too.** Syntax colours for more than twenty languages.
 
 With the marks hidden:
@@ -41,42 +41,82 @@ An IDE. There is no code completion, no plugins and no tabs. One window holds on
 
 ## Install
 
-### Linux, ready to run
+One line, without a password. It installs for you alone: the commands `encre` and `encreui`, and an icon.
 
-Nothing to compile, and no need for Blood. One program of 2 MB that needs no library, for any Linux on a 64-bit PC (x86-64):
-
-```sh
-mkdir -p ~/.local/share ~/.local/bin
-curl -fL https://github.com/MaxDbll/encre/releases/latest/download/encre-linux-x86_64.tar.gz | tar -xz -C ~/.local/share
-ln -sf ~/.local/share/encre/encre ~/.local/share/encre/encre-window ~/.local/bin/
-```
-
-Then:
+**Linux and macOS**, in a terminal:
 
 ```sh
-encre notes.md          # in the terminal you are in
-encre-window notes.md   # in its own window, without a title bar (needs Kitty)
+curl -fsSL https://raw.githubusercontent.com/MaxDbll/encre/main/install.sh | sh
 ```
 
-If the command is not found, `~/.local/bin` is not in your `PATH`: open a new session, or add it there.
+**Windows**, in PowerShell:
 
-To update, run the same lines again. To remove encre, delete `~/.local/share/encre` and the two links in `~/.local/bin`.
+```powershell
+irm https://raw.githubusercontent.com/MaxDbll/encre/main/install.ps1 | iex
+```
 
-### macOS, or from the source
+Then, in a new terminal:
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.26. encre runs on Linux and on macOS (tried on Apple silicon).
+```sh
+encre notes.md     # in the terminal you are in
+encreui notes.md   # in its own window
+```
+
+| | Needs | Where the icon is |
+|---|---|---|
+| Linux | a 64-bit PC (x86-64); for the window, a system from 2022 or later (glibc 2.35) | the applications menu |
+| macOS | macOS 15, Apple silicon | `~/Applications` |
+| Windows | Windows 10 or 11, 64-bit | the Start menu |
+
+The installer checks each download against its SHA-256 sum. The programs are not signed.
+
+### The window
+
+`encreui` is the same editor without a terminal: same keys, same menus, same settings, and pictures everywhere. It has no title bar, only the buttons of your system; drag its top row to move it.
+
+![encre in its own window on a Mac](docs/window.png)
+
+On Linux, `encre-window` opens the terminal version in a bare Kitty window instead.
+
+### Updates
+
+Once a day, encre asks GitHub for the number of its last version, after your text is on the screen. When there is a new one, a line at the bottom says so, once, and **Help → Install encre X.Y.Z** puts it in place for the next time you open it.
+
+**View → Updates** changes that: *Tell me* (as above), *Install them* by itself, or *Do nothing*. `encre --update` does it from the terminal, and so does the line that installed encre.
+
+Only a copy put in place by the installer looks for updates by itself. The one you build does not.
+
+### Remove it
+
+```sh
+sh ~/.local/share/encre/install.sh --uninstall
+```
+
+On Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\encre\install.ps1" -Uninstall
+```
+
+Your settings stay.
+
+### From the source
+
+You need [Blood](https://github.com/anomalyco/blood) 0.0.26.
 
 ```sh
 git clone https://github.com/MaxDbll/encre
 cd encre
 blood build -o ./encre
 mkdir -p ~/.local/bin
-ln -sf "$PWD/encre" "$PWD/encre-window" ~/.local/bin/
+ln -sf "$PWD/encre" ~/.local/bin/
 ```
+
+The window is in `desktop`. `release.sh` and `release.ps1` show how to build it on each system.
 
 ### What some features need
 
-Pictures need Kitty or Ghostty. On Wayland, copy and paste use `wl-clipboard`; macOS has what it takes. Pictures from the web are loaded with `curl`.
+In a terminal, pictures need Kitty or Ghostty; the window shows them everywhere. On Wayland, copy and paste in the terminal use `wl-clipboard`; macOS and Windows have what it takes. Pictures from the web and updates use `curl`, which macOS and Windows have.
 
 ## Menus
 
@@ -86,7 +126,7 @@ Move the mouse to the top row, or press F2 (F10 works too, where the terminal do
 
 ## Shortcuts
 
-F1 shows the main ones inside encre, with its version. `encre --version` prints it too. The **Help** menu also leads to this page and to a new issue on GitHub, and tells the version, the license and where the settings are.
+F1 shows the main ones inside encre, with its version. `encre --version` prints it too. The **Help** menu also leads to this page and to a new issue on GitHub, looks for a new version, and tells the version, the license and where the settings are.
 
 ### Files
 
@@ -140,9 +180,9 @@ Click, drag, double-click for a word, triple-click for a line, Shift+click, whee
 
 ## Settings
 
-Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, the hint at the start, the Markdown marks, and the language of the interface (English or French). encre follows the language of your system until you choose.
+Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, the hint at the start, the Markdown marks, the language of the interface (English or French), and what to do about updates. encre follows the language of your system until you choose.
 
-The choices are kept in `~/.config/encre/config`, which you can also edit:
+The choices are kept in `~/.config/encre/config` (on Windows, `%APPDATA%\encre\config`), which you can also edit:
 
 ```
 infos = top
@@ -151,16 +191,18 @@ numbers = on
 hint = on
 marks = on
 language = en
+updates = tell
 ```
 
-- `infos`: `top`, `bottom` or `hidden`
+- `infos`: `top`, `bottom` or `hidden`; until you choose, the top in a terminal and the bottom in the window
 - `show`: leave a word out to hide it; `total` is the number of lines
 - `numbers`: `on` or `off`, the line numbers on the left
 - `hint`: `on` shows the main keys at the bottom when encre starts, until the first key or click
 - `marks`: `on` keeps `#`, `**` and the others in sight, in grey; with `off`, only the line you are on shows them
 - `language`: `en` or `fr`
+- `updates`: `tell`, `install` or `off`
 
-The last 10 files, with the place of the cursor, are kept in `~/.local/state/encre/recents`. "Clear this list" in the recent files (Ctrl+R) empties it.
+The last 10 files, with the place of the cursor, are kept in `~/.local/state/encre/recents` (on Windows, `%LOCALAPPDATA%\encre\recents`). "Clear this list" in the recent files (Ctrl+R) empties it.
 
 The colours of `encre-window` are in `window/kitty.conf`, after blood-lang.org. In any other terminal, encre uses the colours of that terminal.
 
@@ -172,7 +214,9 @@ blood test
 bench/startup.py FILE WORD 30 ./encre vi nano   # time to open; WORD is on the first screen of FILE
 ```
 
-To release a version, change its number in `package.blood` and in `VERSION` (`editor.blood`), a test checks that they match, then tag the commit: `git tag -a vX.Y.Z -m "encre X.Y.Z"`. New features raise the middle number, fixes alone the last one. `./release.sh` then builds the archive for Linux (it needs Podman the first time), to attach to the release on GitHub.
+GitHub builds and tries the three systems at each push. The trials install encre, then update it from inside.
+
+To release a version, change its number in `package.blood`, `desktop/package.blood` and `VERSION` (`editor.blood`), then tag the commit and push the tag: `git tag -a vX.Y.Z -m "encre X.Y.Z"`. New features raise the middle number, fixes alone the last one. GitHub then prepares a draft release with the three archives, and nobody is told about it until you publish it. `./release.sh` (Linux and macOS) and `release.ps1` (Windows) build the archive of one system; on Linux, the first time needs Podman or apt.
 
 | File | Content |
 |---|---|
@@ -182,11 +226,16 @@ To release a version, change its number in `package.blood` and in `VERSION` (`ed
 | `files.blood` | opening, saving, folders and recent files |
 | `menus.blood` | the menu bar, the lists and the page of shortcuts |
 | `settings.blood` | what the menus choose, and its file |
+| `update.blood` | new versions |
 | `markdown.blood` | help with writing Markdown, and the insert menu |
 | `links.blood` | following links, and the list of headings |
 | `pictures.blood` | pictures under the text |
 | `colours.blood` | syntax colours, Markdown included |
+| `session.blood` | what goes on beside the keys: pictures from the web, other programs |
+| `paths.blood`, `windows.blood` | paths, and what is particular to Windows |
 | `main.blood` | the terminal loop |
+| `desktop/` | the window |
+| `install.sh`, `install.ps1` | the installers |
 
 ## License
 
