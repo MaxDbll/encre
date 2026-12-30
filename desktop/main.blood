@@ -29,6 +29,8 @@ struct Face {
     sheets: Vec<encre.Sheet> = [],
     words: Vec<(u64, str, bool)> = [],
     rail: Rail = Rail {},
+    /// Where the drop of the welcome page is, when it shows.
+    drop: Option<(u64, u64)> = .None,
     /// Where the cursor is drawn on its way, `None` at rest.
     moving: Option<Place> = .None,
     /// The cell of the cursor, and until when it stays lit, 0 once it blinks.
@@ -117,6 +119,7 @@ priv fn draw(face: Face, mut view: ui.View<u8>) {
                 })
             }
         }
+        if face.drop is .Some(place) { view.col("drop", ui.Box.fill()) { mut view => draw_drop(face, place, mut view) } }
         // It has the background of the pane, whose row 0 is blank under it.
         view.col("band", ui.Box { h: .Fixed { pt: band_of(face.pane.metrics) } }) { mut view =>
             ui.terminal.view_pane(face.top, mut view)
@@ -171,6 +174,7 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     show(mut face.pane, mut face.screen, now, mut actions)
     face.sheets = editor.sheets()
     face.words = editor.top_words()
+    face.drop = editor.drop_place()
     face.rail.tell(editor.part(), now)
 }
 

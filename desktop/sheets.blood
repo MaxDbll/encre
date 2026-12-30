@@ -175,3 +175,63 @@ priv fn draw_rail(face: Face, mut view: ui.View<u8>) {
         fill: ui.terminal.srgb_to_ui(face.pane.theme.fg, 0.35 * face.rail.light),
     })
 }
+
+/// Which quarters of its cell a sign of the drop fills: upper left, upper right, lower left, lower right.
+priv fn quarters(sign: str) -> [bool; 4] {
+    match sign {
+        "█" => [true, true, true, true],
+        "▀" => [true, true, false, false],
+        "▄" => [false, false, true, true],
+        "▗" => [false, false, false, true],
+        "▖" => [false, false, true, false],
+        "▟" => [false, true, true, true],
+        "▙" => [true, false, true, true],
+        "▜" => [true, true, false, true],
+        "▛" => [true, true, true, false],
+        _ => [false, false, false, false],
+    }
+}
+
+/// The filled parts of half row `half` of the drop, as where each starts and ends in half columns.
+priv fn runs(half: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let line: view str = encre.DROP[half / 2]
+    let low = half % 2 * 2
+    let x: u64 = 0
+    let at: u64 = 0
+    while at < line.len() {
+        let c = line.cluster_at(at)
+        let on = quarters(line[at..c.end])
+        for side in 0..2u64 {
+            if on[low + side] {
+                let n = out.len()
+                if n > 0 && out[n - 1].1 == x { out[n - 1].1 = x + 1 } else { out.push((x, x + 1)) }
+            }
+            x += 1
+        }
+        at = c.end
+    }
+    out
+}
+
+priv fn snap(dots: f32, v: f32) -> f32 { (v * dots).round() / dots }
+
+/// The drop of the welcome page, with the shape of the icon rather than that of the cells.
+priv fn draw_drop(face: Face, place: (u64, u64), mut view: ui.View<u8>) {
+    let metrics = face.pane.metrics
+    let dots = std.num.max(metrics.scale_factor, 1.0)
+    // On whole dots of the screen, so that no line shows between two parts.
+    let wide = 16.0 * metrics.cell_w
+    let tall = wide * encre.DROP_SHAPE
+    let left = metrics.pad_x + place.0.to_f32() * metrics.cell_w
+    let top = metrics.pad_y + place.1.to_f32() * metrics.cell_h - tall
+    let halves = encre.DROP.len() * 2
+    for h in 0..halves {
+        let y = snap(dots, top + tall * h.to_f32() / halves.to_f32())
+        let end = snap(dots, top + tall * (h + 1).to_f32() / halves.to_f32())
+        for (from, to) in runs(h) {
+            let x = snap(dots, left + from.to_f32() * metrics.cell_w / 2.0)
+            let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, snap(dots, left + to.to_f32() * metrics.cell_w / 2.0) - x, end - y), fill: of(face.pane.theme.ansi[1]) })
+        }
+    }
+}

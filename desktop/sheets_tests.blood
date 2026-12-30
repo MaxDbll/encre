@@ -43,3 +43,13 @@ test "each system's answer tells light from dark" {
         Daylight.leave(move d)
     }
 }
+
+test "the drop is the same on its two sides, but for its two lines of writing" {
+    assert runs(0) == [] && runs(1) == [(15u64, 17u64)]
+    for h in 0..20u64 {
+        let all = runs(h)
+        if all.is_empty() { continue }
+        assert all.len() <= 2 && all[0].0 + all[all.len() - 1].1 == 32
+    }
+    assert runs(10).len() == 1 && runs(11) == [(0u64, 8u64), (24, 32)]
+}

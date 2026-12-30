@@ -954,3 +954,22 @@ test "the window knows which part of the text shows" {
         }
     }
 }
+
+test "in the window, the drop keeps its shape whatever the room between the lines" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("", "", 100, 40)
+        assert e.drop_place() is .None && rows_of(mut e, 100, 40)[15].contains("▟")
+        e.floating = true
+        e.cell_w = 8
+        for (tall, rows) in [(18u64, 10u64), (20, 9), (25, 8)] {
+            e.cell_h = tall
+            let r = rows_of(mut e, 100, 40)
+            let .Some((_, end)) = e.drop_place() else { assert false; return }
+            // Its name is one row under it, and nothing of it is in the cells.
+            assert e.drop_rows() == rows && r[end + 1].trim() == "ENCRE"
+            for l in r { assert !l.contains("█") }
+        }
+        e.key('a', 0)
+        assert e.drop_place() is .None
+    }
+}

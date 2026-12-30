@@ -596,7 +596,7 @@ priv fn Editor.draw_infos(e: Editor, mut g: terminal.Grid, row: u64, move style:
 
 /// The drop of the icon (`window/encre.svg`), with its two lines of text, shown over an empty text.
 /// Four pixels a character.
-const DROP: [str; 10] = [
+pub const DROP: [str; 10] = [
     "       ▗▖       ",
     "     ▗▟██▙▖     ",
     "    ▄██████▄    ",
@@ -609,17 +609,33 @@ const DROP: [str; 10] = [
     "   ▀▀██████▀▀   ",
 ]
 
+/// How many times as tall as wide the drop is, as on the icon.
+pub const DROP_SHAPE: f32 = 1.39
+
+/// The rows the drop takes. The window draws it with its own shape, whatever the room between the lines.
+fn Editor.drop_rows(e: Editor) -> u64 {
+    if !e.floating || e.cell_w == 0 || e.cell_h == 0 { return DROP.len() }
+    std.num.clamp((16.0 * e.cell_w.to_f32() * DROP_SHAPE / e.cell_h.to_f32()).ceil().to_u64(), 1, 12)
+}
+
+/// Where the window draws the drop: its first column, and the row after its last one.
+pub fn Editor.drop_place(e: Editor) -> Option<(u64, u64)> {
+    if !e.floating || !e.is_blank() || e.menu.is_some() || !e.has_welcome() { return .None }
+    .Some(((e.cols - 16) / 2, (e.rows - 7 - e.drop_rows()) / 2 + e.drop_rows()))
+}
+
 priv fn Editor.draw_welcome(e: Editor, mut g: terminal.Grid) {
     if !e.has_welcome() { return }
     let red = ink(terminal.ANSI_RED)
     let faint = grey()
-    let row = (e.rows - 17) / 2
-    for i in 0..DROP.len() { let _ = terminal.put_str(mut g, (e.cols - 16) / 2, row + i, DROP[i], red) }
-    let _ = terminal.put_str(mut g, (e.cols - 7) / 2, row + 11, " ENCRE ", label())
+    let tall = e.drop_rows()
+    let row = (e.rows - 7 - tall) / 2
+    if !e.floating { for i in 0..DROP.len() { let _ = terminal.put_str(mut g, (e.cols - 16) / 2, row + i, DROP[i], red) } }
+    let _ = terminal.put_str(mut g, (e.cols - 7) / 2, row + tall + 1, " ENCRE ", label())
     let lines = [e.t("écris, c'est du Markdown", "write, it's Markdown"), e.t("^O ouvrir   ^R récents   ^Espace insérer", "^O open   ^R recent   ^Space insert"), e.t("F2 menus   F1 raccourcis", "F2 menus   F1 shortcuts")]
     for i in 0..lines.len() {
         let w = wide_of(lines[i])
-        let _ = terminal.put_str(mut g, (e.cols - w) / 2, row + 13 + i, lines[i], faint)
+        let _ = terminal.put_str(mut g, (e.cols - w) / 2, row + tall + 3 + i, lines[i], faint)
     }
 }
 
