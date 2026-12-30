@@ -12,13 +12,20 @@ Package {
         Dep { name: "encre", source: .Path { path: ".." }, caps: [.Clock, .Env, .Fs, .Process, .Stdio, .Tty], allow_ffi: true }
         Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
-        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
         Dep { name: "ui.terminal", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "vt", source: .Blood }
     ]
     ffi: Ffi {
-        symbols: ["blood_win_hwnd_for_host", "blood_win_set_titlebar"]
+        symbols: [
+            "blood_win_hwnd_for_host", "blood_win_set_titlebar",
+            "objc_autoreleasePoolPush", "blood_objc_try", "blood_objc_try_pool_pop", "blood_objc_try_release",
+            "encre_read_picture",
+            "NSPasteboard", "NSString", "NSMutableData", "NSBitmapImageRep", "NSDictionary",
+            "generalPasteboard", "stringWithUTF8String:", "dataForType:", "data", "setData:", "length",
+            "getBytes:length:", "imageRepWithData:", "pixelsWide", "pixelsHigh", "dictionary",
+            "representationUsingType:properties:",
+        ]
         windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }

@@ -1,0 +1,17 @@
+namespace encre_desktop
+
+test "a TIFF is turned into a PNG up to the limits" {
+    assert fits(190, 70) && fits(1, 1)
+    assert fits(16384, 4096) && fits(4096, 16384) && fits(8192, 8192)
+    assert !fits(16384, 4097) && !fits(8193, 8192)
+    assert !fits(16385, 1) && !fits(1, 16385)
+    assert !fits(0, 70) && !fits(190, 0) && !fits(-1, -1)
+    assert !fits(std.i64.MAX, std.i64.MAX)
+}
+
+test "copied text comes before a copied picture" {
+    provide { Mac } {
+        assert mac_picture(.Some("copied text")) is .None
+        if !std.os.macos() { assert mac_picture(.None) is .None }
+    }
+}

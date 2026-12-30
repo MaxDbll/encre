@@ -127,12 +127,7 @@ priv fn input(mut editor: encre.Editor, mut mouse: Mouse, metrics: ui.terminal.C
     true
 }
 
-fn mac_picture(text: Option<str>) -> Option<Vec<u8>> needs { ui.desktop.Host } {
-    if text.is_some() { return .None }
-    ui.desktop.clipboard_read_png() catch { _ => .None }
-}
-
-priv fn respond(mut editor: encre.Editor, window: ui.Window) needs { std.sys.Fs, std.sys.Env, std.sys.Process, ui.WindowHost, ui.desktop.Host, encre.Win } {
+priv fn respond(mut editor: encre.Editor, window: ui.Window) needs { std.sys.Fs, std.sys.Env, std.sys.Process, ui.WindowHost, encre.Win, Mac } {
     if std.mem.take(mut editor.clip_out) is .Some(text) { let _ = window.clipboard_write(text) }
     if editor.clip_wanted {
         let text = window.clipboard_read()

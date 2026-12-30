@@ -1,0 +1,160 @@
+/// The copied picture on macOS, which the system gives as a PNG or turns into one from a TIFF.
+namespace encre_desktop
+
+/// The most bytes taken from the clipboard, or written beside the text.
+priv const MOST_COPIED: u64 = 64 * 1024 * 1024
+/// The largest TIFF turned into a PNG, in pixels.
+priv const MOST_SIDE: i64 = 16384
+priv const MOST_PIXELS: i64 = 67_108_864
+/// `NSBitmapImageFileTypePNG`.
+priv const AS_PNG: u64 = 4
+
+@derive(Copy)
+@repr(transparent)
+struct MacClass { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+struct MacPool { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+struct MacBoard { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+struct MacText { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+struct MacData { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+struct MacBitmap { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+struct MacOptions { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+struct MacThrown { priv raw: u64 }
+
+/// Every object it gives belongs to the pool, except what was thrown, which is ours to release.
+extern service Mac {
+    @target(os: "macos")
+    priv fn open_pool() -> Option<MacPool> = "objc_autoreleasePoolPush"
+    @target(os: "macos")
+    priv fn close_pool(pool: MacPool) = "blood_objc_try_pool_pop"
+    /// Runs `body` on `to`. What it throws ends there, and the answer is not 0.
+    @target(os: "macos")
+    priv fn guarded(body: std.ffi.CFn<fn(Option<MacData>) -> ()>, to: Option<MacData>, mut thrown: Option<MacThrown>) -> i32 = "blood_objc_try"
+    @target(os: "macos")
+    priv fn release(thrown: MacThrown) = "blood_objc_try_release"
+    @target(os: "macos")
+    @c_symbol("encre_read_picture")
+    priv fn reader() -> std.ffi.CFn<fn(Option<MacData>) -> ()>
+    @target(os: "macos")
+    @objc_class("NSPasteboard")
+    priv fn boards() -> MacClass
+    @target(os: "macos")
+    @objc_class("NSString")
+    priv fn texts() -> MacClass
+    @target(os: "macos")
+    @objc_class("NSMutableData")
+    priv fn datas() -> MacClass
+    @target(os: "macos")
+    @objc_class("NSBitmapImageRep")
+    priv fn bitmaps() -> MacClass
+    @target(os: "macos")
+    @objc_class("NSDictionary")
+    priv fn options() -> MacClass
+    @target(os: "macos")
+    @objc("generalPasteboard")
+    priv fn board(class: MacClass) -> Option<MacBoard>
+    @target(os: "macos")
+    @objc("stringWithUTF8String:")
+    priv fn text(class: MacClass, from: std.ffi.CStr) -> Option<MacText>
+    @target(os: "macos")
+    @objc("dataForType:")
+    priv fn copied(board: MacBoard, kind: MacText) -> Option<MacData>
+    @target(os: "macos")
+    @objc("data")
+    priv fn no_data(class: MacClass) -> Option<MacData>
+    @target(os: "macos")
+    @objc("setData:")
+    priv fn fill(to: MacData, from: MacData)
+    @target(os: "macos")
+    @objc("length")
+    priv fn length(data: MacData) -> u64
+    @target(os: "macos")
+    @objc("getBytes:length:")
+    priv fn copy_bytes(data: MacData, @ptr mut to: [u8], most: u64)
+    @target(os: "macos")
+    @objc("imageRepWithData:")
+    priv fn bitmap(class: MacClass, data: MacData) -> Option<MacBitmap>
+    @target(os: "macos")
+    @objc("pixelsWide")
+    priv fn wide(bitmap: MacBitmap) -> i64
+    @target(os: "macos")
+    @objc("pixelsHigh")
+    priv fn high(bitmap: MacBitmap) -> i64
+    @target(os: "macos")
+    @objc("dictionary")
+    priv fn no_options(class: MacClass) -> Option<MacOptions>
+    @target(os: "macos")
+    @objc("representationUsingType:properties:")
+    priv fn encoded(bitmap: MacBitmap, kind: u64, options: MacOptions) -> Option<MacData>
+}
+
+/// Whether a TIFF of this size may be turned into a PNG.
+fn fits(wide: i64, high: i64) -> bool {
+    wide > 0 && high > 0 && wide <= MOST_SIDE && high <= MOST_SIDE && wide * high <= MOST_PIXELS
+}
+
+/// The copied picture as a PNG, if the clipboard holds no `text`.
+fn mac_picture(text: Option<str>) -> Option<Vec<u8>> needs { Mac } {
+    if std.os.target() == .MacOs {
+        if text.is_some() { return .None }
+        let pool = Mac.open_pool()?
+        defer Mac.close_pool(pool)
+        let png = Mac.no_data(Mac.datas())?
+        let thrown: Option<MacThrown> = .None
+        let failed = Mac.guarded(Mac.reader(), .Some(png), mut thrown) != 0
+        if thrown is .Some(object) { Mac.release(object) }
+        if failed { return .None }
+        let size = Mac.length(png)
+        if size == 0 || size > MOST_COPIED { return .None }
+        let bytes = Vec.filled<u8>(size, 0)
+        Mac.copy_bytes(png, mut bytes.view_of_mut(), size)
+        return .Some(move bytes)
+    }
+    .None
+}
+
+/// Puts the copied picture in `to`, or leaves it empty. It runs under the guard, which skips the
+/// rest of it when the system throws: nothing here may need cleaning up.
+@c_fn("encre_read_picture")
+pub fn read_picture(to: Option<MacData>) needs { Mac } {
+    if std.os.target() == .MacOs {
+        let .Some(to) = to else { return }
+        if picture_data() is .Some(png) { Mac.fill(to, png) }
+    }
+}
+
+priv fn picture_data() -> Option<MacData> needs { Mac } {
+    if std.os.target() == .MacOs {
+        let board = Mac.board(Mac.boards())?
+        if Mac.copied(board, Mac.text(Mac.texts(), c"public.png")?) is .Some(png) && Mac.length(png) > 0 {
+            return if Mac.length(png) <= MOST_COPIED { .Some(png) } else { .None }
+        }
+        let tiff = Mac.copied(board, Mac.text(Mac.texts(), c"public.tiff")?)?
+        if Mac.length(tiff) > MOST_COPIED { return .None }
+        let bitmap = Mac.bitmap(Mac.bitmaps(), tiff)?
+        if !fits(Mac.wide(bitmap), Mac.high(bitmap)) { return .None }
+        let png = Mac.encoded(bitmap, AS_PNG, Mac.no_options(Mac.options())?)?
+        return if Mac.length(png) <= MOST_COPIED { .Some(png) } else { .None }
+    }
+    .None
+}
