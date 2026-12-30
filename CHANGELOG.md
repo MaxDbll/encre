@@ -5,6 +5,7 @@ What each version brings. The programs are on the [releases page](https://github
 ## Next
 
 - **Ctrl+V inserts a copied picture** in the window on macOS (Cmd+V too) and Windows, as on Linux.
+- **Help → Release notes** opens what each version brings.
 
 ## 0.6.0 (2026-12-30)
 

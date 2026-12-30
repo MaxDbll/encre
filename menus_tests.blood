@@ -676,10 +676,10 @@ priv fn open_about(mut e: Editor) needs { std.sys.Fs } {
     e.key(terminal.KEY_ENTER, 0)
 }
 
-test "Help leads to the guide and to a report that tells the version" {
+test "Help leads to the guide, to the release notes and to a report that tells the version" {
     provide { std.sys.MemFs } {
         let e = Editor.new("a", "a.md", 80, 24)
-        for (up, says, leads) in [(4u64, "Guide en ligne", "$SITE#readme"), (3u64, "Signaler un problème", "$SITE/issues/new?body=%0A%0Aencre%20$VERSION,%20terminal,%20")] {
+        for (up, says, leads) in [(5u64, "Guide en ligne", "$SITE#readme"), (4u64, "Notes de version", "$SITE/releases"), (3u64, "Signaler un problème", "$SITE/issues/new?body=%0A%0Aencre%20$VERSION,%20terminal,%20")] {
             e.key(F10, 0)
             e.key(terminal.KEY_LEFT, 0)
             let all = ""

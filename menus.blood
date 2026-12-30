@@ -440,6 +440,7 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
             key_item(e.t("Raccourcis", "Shortcuts"), "F1", terminal.KEY_F1, 0),
             Item { name: e.t("Toutes les commandes…", "All commands…"), hint: e.t("^Maj P", "^Shift P"), words: "", act: .Commands },
             Item { name: e.t("Guide en ligne", "Online guide"), hint: "", words: "", act: .Follow, path: "$SITE#readme" },
+            Item { name: e.t("Notes de version", "Release notes"), hint: "", words: "", act: .Follow, path: "$SITE/releases" },
             Item { name: e.t("Signaler un problème", "Report a problem"), hint: "", words: "", act: .Report },
             Item { name: if e.can_install() { e.t("Installer encre ${e.news.newer}", "Install encre ${e.news.newer}") } else { e.t("Rechercher une mise à jour", "Check for an update") }, hint: "", words: "", act: .Update },
             Item { name: e.t("À propos d'encre", "About encre"), hint: "", words: "", act: .About },

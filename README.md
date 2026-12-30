@@ -169,7 +169,7 @@ Move the mouse to the top row, or press F2 (F10 works too, where the terminal do
 
 ## Shortcuts
 
-F1 shows the main ones inside encre, with its version. `encre --version` prints it too. The **Help** menu also leads to this page and to a new issue on GitHub, looks for a new version, and tells the version, the license and where the settings are.
+F1 shows the main ones inside encre, with its version. `encre --version` prints it too. The **Help** menu also leads to this page, to the release notes and to a new issue on GitHub, looks for a new version, and tells the version, the license and where the settings are.
 
 ### Files
 
