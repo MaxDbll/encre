@@ -51,6 +51,27 @@ pub fn Colours.for_ext(ext: str) -> Colours {
     Colours { markdown: is_markdown(ext), fence: 0, fence_len: 0, code: syntax.start(lang_of_ext(ext)) }
 }
 
+/// The colours of what lies over the text, just off a dark background. The window's themes have others.
+@derive(Copy)
+pub struct Tints {
+    pub code: terminal.Color = .Palette { idx: 235 },
+    /// The bottom bar when it asks or tells something, and what it tells.
+    pub bar: terminal.Color = .Palette { idx: 236 },
+    pub told: terminal.Color = .Palette { idx: 250 },
+    /// The menus, and what steps back in them.
+    pub panel: terminal.Color = .Palette { idx: 237 },
+    pub faint: terminal.Color = .Palette { idx: 246 },
+    /// The selection, and the grey text in it.
+    pub selected: terminal.Color = .Palette { idx: 238 },
+    pub lifted: terminal.Color = .Palette { idx: 250 },
+}
+
+/// Those for a terminal, whose background is `light` or not.
+pub fn Tints.of(light: bool) -> Tints {
+    if !light { return Tints {} }
+    Tints { code: terminal.palette(255), bar: terminal.palette(254), told: terminal.palette(240), panel: terminal.palette(254), faint: terminal.palette(243), selected: terminal.palette(252), lifted: terminal.palette(240) }
+}
+
 fn ink(colour: u8) -> terminal.Style {
     let s = terminal.default_style()
     s.fg = terminal.ansi(colour)

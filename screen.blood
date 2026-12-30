@@ -188,7 +188,7 @@ fn Editor.head(e: Editor) -> u64 { if e.rows >= if e.in_window { 2 } else { 4 } 
 fn Editor.t(e: Editor, fr: str, en: str) -> str { if e.prefs.english { en.clone() } else { fr.clone() } }
 
 /// Rows of the bottom bar. Unless it holds the infos, it is only there to ask or tell something.
-fn Editor.foot(e: Editor) -> u64 { if e.rows > 1 && (e.prefs.infos == .Bottom && (e.prefs.line || e.prefs.column || e.prefs.lang) || !(e.prompt is .None) || !e.note.is_empty() || e.shows_hint() || e.shows_news()) { 1 } else { 0 } }
+fn Editor.foot(e: Editor) -> u64 { if e.rows > 1 && (e.prefs.infos == .Bottom && (e.prefs.line || e.prefs.column || e.prefs.lang || !e.words_text().is_empty()) || !(e.prompt is .None) || !e.note.is_empty() || e.shows_hint() || e.shows_news()) { 1 } else { 0 } }
 
 /// Whether the main keys show at the bottom. The welcome already tells them.
 fn Editor.shows_hint(e: Editor) -> bool { e.hint && e.prefs.hint && e.rows >= 6 && e.prompt is .None && e.note.is_empty() && !(e.is_blank() && e.has_welcome()) }
@@ -266,11 +266,11 @@ fn Editor.gutter(e: Editor) -> u64 {
 }
 
 /// `s` once selected: one soft background, and the text keeps its colour.
-priv fn selected(move s: terminal.Style, light: bool) -> terminal.Style {
-    s.bg = terminal.palette(if light { 252 } else { 238 })
+priv fn selected(move s: terminal.Style, tints: Tints) -> terminal.Style {
+    s.bg = tints.selected
     // A label's black would vanish, and comments are too close to that background.
     if s.fg == terminal.ansi(terminal.ANSI_BLACK) { s.fg = terminal.Color.Default }
-    if s.fg == terminal.ansi(terminal.ANSI_BRIGHT_BLACK) { s.fg = terminal.palette(if light { 240 } else { 250 }) }
+    if s.fg == terminal.ansi(terminal.ANSI_BRIGHT_BLACK) { s.fg = tints.lifted }
     s
 }
 
@@ -362,7 +362,7 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
         // Fenced code sits on a band of its own.
         let fenced = e.fenced
         let band = terminal.default_style()
-        if fenced { band.bg = terminal.palette(if e.light { 255 } else { 235 }) }
+        if fenced { band.bg = e.tints.code }
         let tall = e.starts.len()
         for r in skip..tall + e.pic_rows() {
             if row >= bottom { break }
@@ -380,7 +380,7 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
                 let style: terminal.Style = c.style
                 if fenced { style.bg = band.bg }
                 let p = Pos { line, col: c.at }
-                if sel is .Some((a, b)) && !p.before(a) && p.before(b) { style = selected(style, e.light) }
+                if sel is .Some((a, b)) && !p.before(a) && p.before(b) { style = selected(style, e.tints) }
                 if c.swap == .Rule {
                     for k in x..e.cols { let _ = terminal.put_str(mut g, k, row, c.swap.glyph(), style) }
                 } else if c.swap != .Keep {
@@ -396,7 +396,7 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
                 if last.bg != terminal.Color.Default { let _ = terminal.put_str(mut g, x, row, " ", last) }
             }
             if sel is .Some((a, b)) && r + 1 == tall && line >= a.line && line < b.line {
-                let _ = terminal.put_str(mut g, x, row, " ", selected(terminal.default_style(), e.light))
+                let _ = terminal.put_str(mut g, x, row, " ", selected(terminal.default_style(), e.tints))
             }
             row += 1
         }
@@ -436,7 +436,7 @@ priv fn Editor.draw_line(e: Editor, mut g: terminal.Grid, row: u64, line: u64, s
         while k < e.paints.len() && e.paints[k].end <= at { k += 1 }
         style = if k < e.paints.len() && e.paints[k].start <= at { e.paints[k].style } else { terminal.default_style() }
         let p = Pos { line, col: at }
-        if sel is .Some((a, b)) && !p.before(a) && p.before(b) { style = selected(style, e.light) }
+        if sel is .Some((a, b)) && !p.before(a) && p.before(b) { style = selected(style, e.tints) }
         let w = width_at(s, at, x)
         let end = s.cluster_at(at).end
         if x >= e.left { put_cluster(mut g, gut + x - e.left, row, s[at..end], std.num.min(w, edge - x), style) }
@@ -445,7 +445,7 @@ priv fn Editor.draw_line(e: Editor, mut g: terminal.Grid, row: u64, line: u64, s
     }
     // A selected line break shows as one selected blank.
     if sel is .Some((a, b)) && at >= n && line >= a.line && line < b.line && x >= e.left && x < edge {
-        style = selected(terminal.default_style(), e.light)
+        style = selected(terminal.default_style(), e.tints)
         let _ = terminal.put_str(mut g, gut + x - e.left, row, " ", style)
     }
 }
@@ -453,21 +453,74 @@ priv fn Editor.draw_line(e: Editor, mut g: terminal.Grid, row: u64, line: u64, s
 /// Where the cursor is, then the language, which a click changes. They stay clear of the title or
 /// the message on the same row: the language goes first when the window is narrow, then the place.
 fn Editor.infos_text(e: Editor) -> str {
+    let (taken, end) = (e.infos_from(), e.infos_end())
+    let words = e.words_text()
+    let place = e.place_text()
+    let full = if e.prefs.lang { "$place ${e.file_type()} " } else { place.clone() }
+    // The words go first when there is no room.
+    if taken + wide_of(words) + wide_of(full) <= end { "$words$full" }
+    else if taken + wide_of(full) <= end { full }
+    else if taken + wide_of(place) <= end { place }
+    else { "" }
+}
+
+/// How many words the text has, or the selection of it. Nothing for code, or before they are counted.
+fn Editor.words_text(e: Editor) -> str {
+    let .Some(all) = e.doc.words else { return "" }
+    if !e.prefs.words || !e.is_prose() || e.is_blank() { return "" }
+    let name = if all > 1 || (e.prefs.english && all == 0) { e.t("mots", "words") } else { e.t("mot", "word") }
+    if e.words_in_range() is .Some(some) { " $some/$all $name " } else { " $all $name " }
+}
+
+/// The words of the selection, unless it is long: this runs at each draw.
+priv fn Editor.words_in_range(e: Editor) -> Option<u64> {
+    let .Some((a, b)) = e.range() else { return .None }
+    if a.line == b.line { return .Some(words_in(e.doc.text_range(a, b))) }
+    let last = e.doc.lines[a.line].len()
+    let n = words_in(e.doc.lines[a.line][a.col..last]) + words_in(e.doc.lines[b.line][0..b.col])
+    let size: u64 = 0
+    for i in a.line + 1..b.line {
+        size += e.doc.lines[i].len() + 1
+        if size > 200_000 { return .None }
+        n += words_in(e.doc.lines[i])
+    }
+    .Some(n)
+}
+
+/// Whether the text is written for people rather than for a program.
+fn Editor.is_prose(e: Editor) -> bool { is_markdown(e.ext) || e.ext == "txt" || e.ext.is_empty() }
+
+/// Counts the words, when they show and the text just opened. Called once it shows, not to delay it.
+/// Whether the screen changes.
+pub fn Editor.pump_words(mut e: Editor) -> bool {
+    if !e.prefs.words || e.doc.words.is_some() || e.doc.long || !e.is_prose() { return false }
+    e.doc.count_words()
+    !e.doc.long
+}
+
+/// The column the infos may start from: what has the row before them. Past the end when there is none.
+priv fn Editor.infos_from(e: Editor) -> u64 {
+    let none = e.cols + 1
     let taken: u64 = 0
     match e.prefs.infos {
-        .Hidden => return "",
+        .Hidden => return none,
         .Top => {
-            if e.head() == 0 { return "" }
+            if e.head() == 0 { return none }
             let title = e.title()
             taken = e.middle_of(title) + wide_of(title) + 1
             // The menus and a place to drag the window by go first.
             if e.buttons > 0 { taken = std.num.max(taken, e.word_at(e.bar_words().len()) + GRIP) }
         },
         .Bottom => {
-            if e.foot() == 0 || !(e.prompt is .None) { return "" }
+            if !(e.prompt is .None) { return none }
             taken = wide_of(e.note) + 2
         },
     }
+    taken
+}
+
+/// Where the cursor is, as far as it shows.
+priv fn Editor.place_text(e: Editor) -> str {
     let x = x_of(e.doc.lines[e.cur.line], e.cur.col) + 1
     let place = ""
     if e.prefs.line {
@@ -475,11 +528,7 @@ fn Editor.infos_text(e: Editor) -> str {
         place.push(" Ln ${e.cur.line + 1}$of ")
     }
     if e.prefs.column { place.push(" Col $x ") }
-    let full = if e.prefs.lang { "$place ${e.file_type()} " } else { place.clone() }
-    let end = e.infos_end()
-    if taken + wide_of(full) <= end { full }
-    else if taken + wide_of(place) <= end { place }
-    else { "" }
+    place
 }
 
 /// The column where the infos end.
@@ -545,8 +594,8 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     let bar = grey()
     if !(e.prompt is .None) || !e.note.is_empty() {
         bar = terminal.default_style()
-        bar.bg = terminal.palette(if e.light { 254 } else { 236 })
-        bar.fg = terminal.palette(if e.light { 240 } else { 250 })
+        bar.bg = e.tints.bar
+        bar.fg = e.tints.told
         fill(mut g, 0, row, e.cols, bar)
     }
     let told = bar

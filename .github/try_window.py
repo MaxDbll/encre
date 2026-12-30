@@ -169,3 +169,16 @@ press(CTRL, ord("S"))
 wait("brings it back after a crash", lambda: note.read_bytes() == saved.replace("collé@".encode(), "collé@x".encode()))
 wait("and keeps nothing once saved", lambda: not list(copies.glob("*")))
 encre.kill()
+
+# The palette, and other colours while the window is open.
+SHIFT = 0x10
+encre = again()
+dark = look("before-light").getpixel((300, 300))
+press(CTRL, SHIFT, ord("P"))
+for letter in "LIGHT":
+    press(ord(letter))
+look("palette")
+press(0x0D)
+wait("changes its colours from the palette", lambda: sum(ImageGrab.grab(bounds()).getpixel((300, 300))[:3]) > 700)
+look("light")
+encre.kill()

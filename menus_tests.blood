@@ -273,7 +273,7 @@ test "the infos go up, down or away, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.read_config()
         assert e.prefs.infos == .Bottom
-        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nnumbers = on\nhint = on\nmarks = on\nglide = on\nsize = 14\nupdates = tell\nautre = 1\n"
+        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nwords = on\nnumbers = on\nhint = on\nmarks = on\nglide = on\nsize = 14\nupdates = tell\ncolours = dark\nautre = 1\n"
         e.prefs.infos = .Hidden
         for l in rows_of(mut e, 80, 10) { assert !l.contains("  Ln 1") && !l.contains("Markdown") }
     }
@@ -785,5 +785,76 @@ test "in the window, the text grows and shrinks, and the size is kept once it se
         put("/h/c/config", "size = grand\n")
         f.read_config()
         assert f.prefs.size == 14
+    }
+}
+
+test "the palette finds a command by its words, runs it and closes" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "# Un\ndeux")
+        let e = open_at("/h/a.md")
+        e.config_file = "/h/c/config"
+        e.in_window = true
+        e.key('P', CTRL | terminal.MOD_SHIFT)
+        assert e.menu is .Some(m) && m.kind == .Commands && m.items().len() > 50
+        // What starts with the letters is first; accents and capitals do not count.
+        write_keys(mut e, "tab")
+        assert e.menu is .Some(m) && m.items()[0].name == "Insertion : Tableau"
+        for _k in 0..3u64 { e.key(terminal.KEY_BACKSPACE, 0) }
+        write_keys(mut e, "numeros")
+        assert e.menu is .Some(m) && m.items()[0].name == "Affichage : Numéros de ligne" && m.items()[0].hint == "☑"
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.menu is .None && !e.prefs.numbers
+        // A choice of a second menu runs without opening it.
+        e.key('p', CTRL | terminal.MOD_SHIFT)
+        write_keys(mut e, "nord coul")
+        assert e.menu is .Some(m) && m.items().len() == 1 && m.items()[0].name == "Couleurs : Nord" && m.items()[0].hint == ""
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.menu is .None && e.prefs.look == .Nord
+        let f = open_at("/h/a.md")
+        f.config_file = "/h/c/config"
+        f.read_config()
+        assert f.prefs.look == .Nord && !f.prefs.numbers
+        // Nothing for the window in a terminal; `>` in the headings leads there too.
+        f.key('p', CTRL)
+        assert f.menu is .Some(m) && m.kind == .Outline
+        write_keys(mut f, ">nord")
+        assert f.menu is .Some(m) && m.kind == .Commands && m.items().is_empty()
+        for _k in 0..4u64 { f.key(terminal.KEY_BACKSPACE, 0) }
+        write_keys(mut f, "zzz\n")
+        assert body(f) == "# Un\ndeux"
+        // In English, with a key of its own.
+        f.prefs.english = true
+        f.key('p', CTRL | terminal.MOD_SHIFT)
+        write_keys(mut f, "select all\n")
+        assert f.range().is_some()
+    }
+}
+
+test "the words are counted once the text shows, follow the edits and can be hidden" {
+    provide { std.sys.MemFs } {
+        assert words_in("") == 0 && words_in("  - [ ] L'idée, « bonne » — ou 2 € ?") == 4 && words_in("été\t10\r") == 2
+        put("/h/a.md", "# Un titre\n\ntrois mots ici")
+        let e = open_at("/h/a.md")
+        assert !rows_of(mut e, 100, 14)[0].contains("mots") && e.pump_words() && !e.pump_words()
+        assert rows_of(mut e, 100, 14)[0].ends_with("5 mots  Ln 1  Col 1  Markdown")
+        write_keys(mut e, "Et ")
+        assert rows_of(mut e, 100, 14)[0].contains("6 mots")
+        e.key(terminal.KEY_ENTER, 0)
+        e.key(terminal.KEY_DELETE, 0)
+        let had = e.doc.words
+        e.doc.count_words()
+        assert had == e.doc.words
+        for _k in 0..5u64 { e.key('z', CTRL) }
+        assert "${body(e)} ${e.doc.words ?? 99}" == "# Un titre\n\ntrois mots ici 5"
+        e.key('a', CTRL)
+        assert rows_of(mut e, 100, 14)[0].contains("5/5 mots")
+        // They leave first when there is no room.
+        assert !rows_of(mut e, 60, 14)[0].contains("mots") && rows_of(mut e, 60, 14)[0].ends_with("Markdown")
+        e.prefs.words = false
+        assert !rows_of(mut e, 100, 14)[0].contains("mots")
+        // Not for code.
+        put("/h/a.py", "a = 1")
+        let f = open_at("/h/a.py")
+        assert !f.pump_words() && f.words_text() == ""
     }
 }

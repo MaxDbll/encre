@@ -163,7 +163,7 @@ In a terminal, pictures need Kitty or Ghostty; the window shows them everywhere.
 
 ## Menus
 
-Move the mouse to the top row, or press F2 (F10 works too, where the terminal does not keep it). The bar goes away by itself.
+Move the mouse to the top row, or press F2 (F10 works too, where the terminal does not keep it). The bar goes away by itself. Ctrl+Shift+P finds any command of the menus by its name, and **View → Colours** changes those of the window: Encre dark or light, Catppuccin, Tokyo Night or Nord.
 
 ![The File menu](docs/menus.png)
 
@@ -175,6 +175,7 @@ F1 shows the main ones inside encre, with its version. `encre --version` prints 
 
 | Keys | Action |
 |---|---|
+| Ctrl+Shift+P | all the commands: type a few letters of one (where the terminal does not tell it from Ctrl+P, press Ctrl+P then `>`) |
 | Ctrl+N, Ctrl+O, Ctrl+R | new text, open a file, recent files |
 | Ctrl+Tab | back to the previous file |
 | Ctrl+S, Ctrl+Shift+S | save, save under another name |
@@ -245,6 +246,8 @@ updates = tell
 - `hint`: `on` shows the main keys at the bottom when encre starts, until the first key or click
 - `marks`: `on` keeps `#`, `**` and the others in sight, in grey; with `off`, only the line you are on shows them
 - `glide`: `on` lets the cursor glide to its new place, in the window only; `off` makes it jump
+- `words`: `on` shows how many words the text has, and the selection of it; not for code, nor past 20 MB
+- `colours`: the colours of the window: `dark`, `light`, `catppuccin`, `tokyo-night` or `nord`; a terminal keeps its own
 - `size`: the size of the text in the window, from 8 to 32
 - `language`: `en` or `fr`
 - `updates`: `tell`, `install` or `off`
@@ -290,7 +293,7 @@ To release a version, change its number in `package.blood`, `desktop/package.blo
 | `session.blood` | what goes on beside the keys: pictures from the web, other programs |
 | `paths.blood`, `windows.blood` | paths, and what is particular to Windows |
 | `main.blood` | the terminal loop |
-| `desktop/` | the window |
+| `desktop/` | the window; its colours are in `themes.blood` |
 | `install.sh`, `install.ps1` | the installers |
 
 ## License

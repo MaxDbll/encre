@@ -134,6 +134,7 @@ priv fn edit(mut e: Editor) -> bool needs { Win, std.sys.Fs, std.sys.Clock, std.
         if told { due = h.now() + 1 } else if back != 0 && (due == 0 || due > back) { due = back }
         let (found, copy) = e.pump_copy(mut keeper, h.now())
         if found { due = h.now() + 1 } else if copy != 0 && (due == 0 || due > copy) { due = copy }
+        if e.pump_words() { due = h.now() + 1 }
         let got = h.read(due, mut input.view_of_mut())
         if got < 0 { break }
         u.keys_from_host(h)
@@ -146,7 +147,7 @@ priv fn edit(mut e: Editor) -> bool needs { Win, std.sys.Fs, std.sys.Clock, std.
                     let text = std.text.from_utf8_lossy(u.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()])
                     e.paste_any(text)
                 },
-                .Background { light, .. } => e.light = light,
+                .Background { light, .. } => e.tints = Tints.of(light),
                 _ => {},
             }
             if e.clip_out is .Some(text) { clip_put(mut h, wayland, text) }

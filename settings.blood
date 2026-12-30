@@ -7,7 +7,14 @@ pub enum Infos { Top, Bottom, Hidden }
 
 /// One of the infos, which the menus show or not.
 @derive(Copy, Eq)
-pub enum Info { Line, Total, Column, Lang }
+pub enum Info { Line, Total, Column, Lang, Words }
+
+/// The colours of the window. A terminal has its own.
+@derive(Copy, Eq)
+pub enum Look { Dark, Light, Catppuccin, TokyoNight, Nord }
+
+/// Every look, with its name in the file.
+const LOOKS: [(Look, str); 5] = [(.Dark, "dark"), (.Light, "light"), (.Catppuccin, "catppuccin"), (.TokyoNight, "tokyo-night"), (.Nord, "nord")]
 
 /// What the menus choose, and the file of settings keeps. The same for every text of a window.
 @derive(Copy)
@@ -18,6 +25,8 @@ pub struct Prefs {
     pub total: bool = false,
     pub column: bool = true,
     pub lang: bool = true,
+    /// How many words the text has.
+    pub words: bool = true,
     /// The numbers of the lines.
     pub numbers: bool = true,
     /// Whether the main keys show at the start.
@@ -32,13 +41,14 @@ pub struct Prefs {
     pub glide: bool = true,
     /// The size of the text in the window, in points.
     pub size: u64 = SIZE,
+    pub look: Look = .Dark,
     /// What encre does by itself about a new version.
     pub updates: Updates = .Tell,
 }
 
 /// The settings the file may hold, one a line as `name = value`. The window keeps the place of the
 /// infos apart, as `window-infos`: its own buttons already take the top row.
-const SETTINGS: [str; 9] = ["infos", "show", "numbers", "hint", "marks", "glide", "size", "language", "updates"]
+const SETTINGS: [str; 11] = ["infos", "show", "words", "numbers", "hint", "marks", "glide", "size", "colours", "language", "updates"]
 
 /// The name a line of the file sets, empty when it sets none of `SETTINGS`, then its value. The
 /// place of the infos in the other of the terminal and the `window` is none of them.
@@ -64,11 +74,13 @@ pub fn Editor.read_config(mut e: Editor) needs { std.sys.Fs } {
             e.prefs.column = v.contains("column")
             e.prefs.lang = v.contains("type")
         }
+        else if name == "words" { e.prefs.words = v != "off" }
         else if name == "numbers" { e.prefs.numbers = v != "off" }
         else if name == "hint" { e.prefs.hint = v != "off" }
         else if name == "marks" { e.prefs.marks = v != "off" }
         else if name == "glide" { e.prefs.glide = v != "off" }
         else if name == "size" { e.prefs.size = std.num.clamp(std.num.parse_u64(v) ?? SIZE, SIZE_LEAST, SIZE_MOST) }
+        else if name == "colours" { for (look, known) in LOOKS { if v == known { e.prefs.look = look } } }
         else if name == "updates" { e.prefs.updates = if v == "install" { .Install } else if v == "off" { .Off } else { .Tell } }
         else if name == "language" {
             e.prefs.english = v != "fr"
@@ -89,7 +101,8 @@ fn Editor.write_config(mut e: Editor) needs { std.sys.Fs } {
     if p.total { text.push(" total") }
     if p.column { text.push(" column") }
     if p.lang { text.push(" type") }
-    text.push("\nnumbers = ${on_off(p.numbers)}\nhint = ${on_off(p.hint)}\nmarks = ${on_off(p.marks)}\nglide = ${on_off(p.glide)}\nsize = ${p.size}\nupdates = ${match p.updates { .Tell => "tell", .Install => "install", .Off => "off" }}\n")
+    text.push("\nwords = ${on_off(p.words)}\nnumbers = ${on_off(p.numbers)}\nhint = ${on_off(p.hint)}\nmarks = ${on_off(p.marks)}\nglide = ${on_off(p.glide)}\nsize = ${p.size}\nupdates = ${match p.updates { .Tell => "tell", .Install => "install", .Off => "off" }}\n")
+    for (look, known) in LOOKS { if look == p.look { text.push("colours = $known\n") } }
     if p.tongue_set { text.push("language = ${if p.english { "en" } else { "fr" }}\n") }
     for l in old.split("\n") { if !l.is_empty() && setting_in(l, e.in_window).0.is_empty() { text.push("$l\n") } }
     try {

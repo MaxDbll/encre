@@ -1,0 +1,30 @@
+namespace encre_desktop
+
+/// How much light a colour gives, from 0 to 1, as the web's rules on legible text count it.
+priv fn light_of(c: vt.Rgb) -> f64 {
+    let sum: f64 = 0.0
+    let parts: [(u8, f64); 3] = [(c.r, 0.2126), (c.g, 0.7152), (c.b, 0.0722)]
+    for (v, part) in parts {
+        let x = v.to_f64() / 255.0
+        sum += part * (if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) })
+    }
+    sum
+}
+
+priv fn contrast(a: vt.Rgb, b: vt.Rgb) -> f64 {
+    let (x, y) = (light_of(a) + 0.05, light_of(b) + 0.05)
+    if x > y { x / y } else { y / x }
+}
+
+test "every theme stays legible: its text well apart from the background, the others enough" {
+    for look in [encre.Look.Dark, .Light, .Catppuccin, .TokyoNight, .Nord] {
+        let p = paint_of(look)
+        assert contrast(p.theme.fg, p.theme.bg) > 7.0
+        for i in 1..7u64 { assert contrast(p.theme.ansi[i], p.theme.bg) > 3.0 }
+        assert contrast(p.theme.ansi[8], p.theme.bg) > 3.0
+        assert p.theme.ansi[0] == p.theme.bg && (light_of(p.theme.bg) > 0.5) == p.light && (side(look) is .Light) == p.light
+        // What lies over the text is told from it.
+        let over = p.tints
+        assert over.panel != over.selected && over.panel != over.told
+    }
+}

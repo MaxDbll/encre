@@ -1,0 +1,46 @@
+/// The colours of the window. encre draws with the 16 of a terminal: its red for what matters, its
+/// grey for what steps back. What lies over the text has tints of its own.
+namespace encre_desktop
+
+priv struct Paint { theme: ui.terminal.Theme, tints: encre.Tints, light: bool = false }
+
+priv fn hex(c: u32) -> vt.Rgb { vt.Rgb { r: (c >> 16 & 255).to_u8(), g: (c >> 8 & 255).to_u8(), b: (c & 255).to_u8() } }
+
+priv fn tint(c: u32) -> terminal.Color {
+    let c = hex(c)
+    terminal.rgb(c.r, c.g, c.b)
+}
+
+/// A dark theme. `ink` has its red, green, yellow, blue, magenta and cyan, and `over` what lies on
+/// the background, from the least to the most apart: code, the bar, the menus, the selection.
+priv fn dark(bg: u32, fg: u32, grey: u32, soft: u32, ink: [u32; 6], over: [u32; 4]) -> Paint {
+    let theme = ui.terminal.Theme.dark()
+    theme.bg = hex(bg)
+    theme.fg = hex(fg)
+    theme.cursor = hex(ink[0])
+    theme.cursor_text = hex(bg)
+    theme.ansi[0] = hex(bg)
+    theme.ansi[7] = hex(soft)
+    theme.ansi[8] = hex(grey)
+    theme.ansi[15] = hex(fg)
+    for i in 0..6u64 {
+        theme.ansi[1 + i] = hex(ink[i])
+        theme.ansi[9 + i] = hex(ink[i])
+    }
+    Paint { theme, tints: encre.Tints { code: tint(over[0]), bar: tint(over[1]), panel: tint(over[2]), selected: tint(over[3]), faint: tint(soft), told: tint(soft), lifted: tint(soft) } }
+}
+
+priv fn paint_of(look: encre.Look) -> Paint {
+    match look {
+        .Dark | .Light => {
+            let light = look == .Light
+            let theme = if light { ui.terminal.Theme.light() } else { ui.terminal.Theme.dark() }
+            // As deep as the background: encre writes with it over its red.
+            theme.ansi[0] = theme.bg
+            Paint { theme, tints: encre.Tints.of(light), light }
+        },
+        .Catppuccin => dark(0x1E1E2E, 0xCDD6F4, 0x7F849C, 0xA6ADC8, [0xF38BA8, 0xA6E3A1, 0xF9E2AF, 0x89B4FA, 0xCBA6F7, 0x94E2D5], [0x262637, 0x313244, 0x313244, 0x45475A]),
+        .TokyoNight => dark(0x1A1B26, 0xC0CAF5, 0x737AA2, 0xA9B1D6, [0xF7768E, 0x9ECE6A, 0xE0AF68, 0x7AA2F7, 0xBB9AF7, 0x7DCFFF], [0x20212E, 0x292E42, 0x292E42, 0x33467C]),
+        .Nord => dark(0x2E3440, 0xD8DEE9, 0x7B88A1, 0xB8C2D4, [0xD57780, 0xA3BE8C, 0xEBCB8B, 0x81A1C1, 0xB48EAD, 0x88C0D0], [0x343B49, 0x3B4252, 0x3B4252, 0x4C566A]),
+    }
+}

@@ -25,6 +25,41 @@ pub struct Doc {
     priv merge: bool,
     /// How many times the text has changed.
     pub changes: u64 = 0,
+    /// How many words it has, once counted, and whether it is too long for that.
+    pub words: Option<u64> = .None,
+    pub long: bool = false,
+}
+
+/// A text longer than this has no count of words: it would hold the keys.
+const WORDS_MOST: u64 = 20_000_000
+
+/// The words of a line: what stands between blanks and has a letter or a digit.
+fn words_in(line: str) -> u64 {
+    let n: u64 = 0
+    let word = false
+    let bytes: [u8] = line
+    for b in bytes {
+        if b == ' ' || b == '\t' || b == '\r' {
+            if word { n += 1 }
+            word = false
+        } else if !word {
+            // Past ASCII, 0xC2 and 0xE2 start signs as « and —, and 0xF0 the emoji.
+            word = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= 0xC3 && b < 0xF0 && b != 0xE2)
+        }
+    }
+    if word { n + 1 } else { n }
+}
+
+/// Counts the words. Edits then keep the count.
+fn Doc.count_words(mut d: Doc) {
+    let size: u64 = 0
+    let n: u64 = 0
+    for l in d.lines {
+        size += l.len()
+        if size > WORDS_MOST { d.long = true; return }
+        n += words_in(l)
+    }
+    d.words = .Some(n)
 }
 
 /// Splits on `\n`; "a\n" gives "a" and "".
@@ -123,6 +158,12 @@ priv fn Doc.splice(mut d: Doc, a: Pos, b: Pos, text: str) -> Pos {
     let last = d.lines[b.line].len()
     joined.push(d.lines[b.line][b.col..last])
     let fresh = split_lines(joined)
+    if d.words is .Some(had) {
+        let n = had
+        for i in a.line..=b.line { n -= words_in(d.lines[i]) }
+        for l in fresh { n += words_in(l) }
+        d.words = .Some(n)
+    }
     let added = fresh.len()
     let end = Pos { line: a.line + added - 1, col: fresh[added - 1].len() - tail_len }
     if added == b.line - a.line + 1 {

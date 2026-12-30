@@ -134,7 +134,7 @@ priv fn Editor.become(mut e: Editor, move n: Editor) {
     n.lights = e.lights
     n.cell_w = e.cell_w
     n.cell_h = e.cell_h
-    n.light = e.light
+    n.tints = e.tints
     n.title_full = e.title_full
     n.clip = e.clip.clone()
     n.clip_line = e.clip_line

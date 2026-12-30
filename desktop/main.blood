@@ -21,6 +21,8 @@ struct Face {
     /// The parts of the band last sent to the host.
     sent: Option<Vec<f32>> = .None,
     glide: Glide = Glide {},
+    /// The colours it wears.
+    look: encre.Look = .Dark,
     /// Where the cursor is drawn on its way, `None` at rest.
     moving: Option<Place> = .None,
     /// The cell of the cursor, and until when it stays lit, 0 once it blinks.
@@ -42,13 +44,6 @@ priv fn bold_of(mut window: ui.Window) -> u8 needs { ui.WindowHost } {
     ui.FACE_MONO
 }
 
-/// The dark colours, with a black as deep as the background: encre writes with it over its red.
-priv fn colours() -> ui.terminal.Theme {
-    let theme = ui.terminal.Theme.dark()
-    theme.ansi[0] = theme.bg
-    theme
-}
-
 priv fn Face.new(metrics: ui.terminal.CellMetrics, points: u64, bold: u8, capped: bool) -> Face {
     let size = below_band(metrics).grid_for(WIDTH, HEIGHT)
     let row = vt.GridSize.new(1, size.cols)
@@ -60,11 +55,23 @@ priv fn Face.new(metrics: ui.terminal.CellMetrics, points: u64, bold: u8, capped
     }
     face.pane.bold_face = bold
     face.top.bold_face = bold
-    face.pane.set_custom_theme(colours(), .Dark)
-    face.top.set_custom_theme(colours(), .Dark)
     face.set_metrics(metrics)
     face
 }
+
+/// Takes the colours the menus chose, for the next draw.
+priv fn Face.wear(mut face: Face, mut editor: encre.Editor) {
+    let Paint { theme, tints, light } = paint_of(editor.prefs.look)
+    let kind: ui.terminal.ThemeKind = if light { .Light } else { .Dark }
+    let Paint { theme: same, .. } = paint_of(editor.prefs.look)
+    editor.tints = tints
+    face.look = editor.prefs.look
+    face.top.set_custom_theme(move same, kind)
+    face.pane.set_custom_theme(move theme, kind)
+}
+
+/// Whether the window's own buttons and edges are for a light or a dark one.
+priv fn side(look: encre.Look) -> ui.tokens.Theme { if look == .Light { .Light } else { .Dark } }
 
 priv fn Face.set_metrics(mut face: Face, metrics: ui.terminal.CellMetrics) {
     face.pane.set_metrics(below_band(metrics), face.size.to_f32())
@@ -100,7 +107,7 @@ priv fn draw(face: Face, mut view: ui.View<u8>) {
             view.col("cursor", ui.Box.fill()) { mut view =>
                 let _ = view.paint_rect(ui.PaintRect {
                     at: ui.Rect.new(at.x, at.y, BAR, face.pane.metrics.cell_h),
-                    fill: ui.terminal.srgb_to_ui(colours().cursor, 1.0),
+                    fill: ui.terminal.srgb_to_ui(face.pane.theme.cursor, 1.0),
                 })
             }
         }
@@ -179,13 +186,14 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     } else {
         .Standard { unified_toolbar: capped, min_w_pt: 240.0, min_h_pt: 140.0 }
     }
-    let window = ui.Window.open(WIDTH, HEIGHT, "encre", .Dark, mode)
+    let window = ui.Window.open(WIDTH, HEIGHT, "encre", side(editor.prefs.look), mode)
     if !window.is_open() {
         std.sys.Stdio.eprintln("encre-desktop: cannot open window")
         return 1
     }
     let bold = bold_of(mut window)
     let face = Face.new(measure(window, headless, editor.prefs.size), editor.prefs.size, bold, capped)
+    face.wear(mut editor)
     let size = face.pane.term.size()
     let scene = ui.Scene.open<u8>(64, WIDTH, HEIGHT)
     let actions: Vec<ui.terminal.PaneAction> = []
@@ -280,6 +288,11 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut face: Face,
             face.fit(window, now, mut actions)
             redraw = true
         }
+        if editor.prefs.look != face.look {
+            face.wear(mut editor)
+            let _ = window.set_theme(side(face.look))
+            redraw = true
+        }
         face.pane.tick(now, mut actions)
         face.top.tick(now, mut actions)
         if old_size != face.pane.term.size() { redraw = true }
@@ -292,7 +305,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut face: Face,
         let (told, next) = editor.pump_news(mut courier, now)
         let (found, copy) = editor.pump_copy(mut keeper, now)
         back = if next == 0 || (copy != 0 && copy < next) { copy } else { next }
-        if told || found { changed = true }
+        if editor.pump_words() || told || found { changed = true }
         if face.lit != 0 && now >= face.lit {
             face.lit = 0
             face.pane.feed_deferred("\x1b[5 q", now, mut actions)

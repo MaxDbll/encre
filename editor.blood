@@ -113,8 +113,8 @@ pub struct Editor {
     priv indent: str,
     pub cols: u64,
     pub rows: u64,
-    /// Whether the terminal's background is light.
-    pub light: bool = false,
+    /// The colours of what lies over the text.
+    pub tints: Tints = Tints {},
     pub done: bool = false,
 }
 
@@ -847,6 +847,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
             }
         }
         else if c == 'g' { e.ask(.Goto) }
+        else if c == 'p' && shift { e.list_commands() }
         else if c == 'p' { e.list_headings() }
         return
     }
