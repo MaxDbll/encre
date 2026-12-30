@@ -21,7 +21,7 @@ encre opens before you notice, shows your Markdown formatted while you write it,
 
 ## Why encre
 
-- **Instant.** 1.7 ms from launch to text on screen, against 4.0 ms for `vi` and 5.4 ms for `nano` on the same machine.
+- **Instant.** 2.3 ms from launch to text on screen, against 3.3 ms for `nano` and 3.4 ms for `vi`; [its window](#speed) opens before those of GNOME Text Editor, Zed, Obsidian and VS Code.
 - **Nothing to learn.** Ctrl+S, Ctrl+Z, Shift to select, a mouse that works, and a menu bar when you want one.
 - **Markdown as you mean it.** Headings, bold, code and pictures show formatted, with the marks in grey. Ctrl+E hides the marks and draws the tables and to-do boxes; only the line you are on then shows its own.
 - **Your files stay yours.** Plain text, no account. Pictures from the web load only when you click, and all encre asks by itself is [the number of its last version](#updates), once a day, if you let it.
@@ -38,6 +38,36 @@ Without a file:
 ## What encre is not
 
 An IDE. There is no code completion, no plugins and no tabs. One window holds one file, and Ctrl+Tab goes back to the previous one.
+
+## Speed
+
+encre 0.4.0 on one PC (Ryzen 7 5800X, GeForce RTX 3060, Fedora 45), each editor without the user's settings. Medians; the best figures are in bold.
+
+**In the terminal**, against nano 9.2 and `vi` (Vim 9.2, the minimal one):
+
+| | encre | nano | vi |
+|---|---:|---:|---:|
+| Open a small file | **2.3 ms** | 3.3 ms | 3.4 ms |
+| Open 10 MB | 22 ms | 51 ms | **14 ms** |
+| Open 100 MB | 191 ms | 467 ms | **102 ms** |
+| Find a word at the end of 100 MB | **14 ms** | 431 ms | 75 ms |
+| Go to the end of 100 MB | 0.28 ms | 0.26 ms | **0.21 ms** |
+| Replace 130,000 words | 66 ms | 103 ms | **52 ms** |
+| Save 10 MB | **14 ms** | 27 ms | 31 ms |
+| Show a letter typed | 0.22 ms | **0.04 ms** | 0.08 ms |
+| Memory, with 100 MB open | 180 MB | 205 MB | **111 MB** |
+
+**In its window**, with a short note:
+
+| | Open the note | Show a letter typed | Memory |
+|---|---:|---:|---:|
+| **encre** | **267 ms** | 11 ms | 80 MB |
+| GNOME Text Editor 51.0 | 405 ms | 12 ms | **71 MB** |
+| Zed 1.33.0 | 480 ms | 10 ms | 274 MB |
+| Obsidian 1.16.2 | 730 ms | **9 ms** | 410 MB at most |
+| VS Code 1.151.1 | 1373 ms | **9 ms** | 1267 MB |
+
+Some of these editors do far more than encre, which is part of the difference. The two scripts are in [`bench/`](bench), to try on your machine.
 
 ## Install
 
@@ -214,6 +244,8 @@ The colours of `encre-window` are in `window/kitty.conf`, after blood-lang.org. 
 blood check
 blood test
 bench/startup.py FILE WORD 30 ./encre vi nano   # time to open; WORD is on the first screen of FILE
+bench/terminal.py ./encre                       # against nano and vi; needs pyte
+bench/window.py dist/encre/encre-desktop        # against other windows, on Linux; needs gamescope, xdotool and numpy
 ```
 
 GitHub builds and tries the three systems at each push. The trials install encre, then update it from inside.
