@@ -142,6 +142,7 @@ priv fn Editor.become(mut e: Editor, move n: Editor) {
     n.pictures_from = e.pictures_from.clone()
     n.prefs = e.prefs
     n.config_file = e.config_file.clone()
+    n.in_window = e.in_window
     n.recents_file = e.recents_file.clone()
     n.remembered = e.remembered.clone()
     let _ = std.mem.replace(mut e, move n)

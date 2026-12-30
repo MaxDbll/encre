@@ -258,6 +258,9 @@ pub fn main() -> u8 {
             std.Malformed { .. } => { std.sys.Stdio.eprintln("encre-desktop: $path is not UTF-8 text"); return 1 },
             std.sys.IoError { path: p, kind } => { std.sys.Stdio.eprintln("encre-desktop: cannot open $p ($kind)"); return 1 },
         }
+        // The top row stays light beside the window's buttons, until the menus choose otherwise.
+        editor.in_window = true
+        editor.prefs.infos = .Bottom
         encre.set_up(mut editor)
         run(mut editor, if shot { .Some(args[1].clone()) } else { .None })
     }

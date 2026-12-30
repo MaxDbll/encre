@@ -634,3 +634,30 @@ test "saving finds its folder by keys, by the mouse or by typing" {
         } }
     }
 }
+
+test "the window and the terminal each keep where the infos go" {
+    provide { std.sys.MemFs } {
+        put("/h/c/config", "infos = top\nnumbers = off\n")
+        let w = Editor.new("a", "a.md", 100, 6)
+        w.config_file = "/h/c/config"
+        w.in_window = true
+        w.prefs.infos = .Bottom
+        w.read_config()
+        // The rest is shared.
+        assert w.prefs.infos == .Bottom && !w.prefs.numbers
+        w.prefs.infos = .Hidden
+        w.write_config()
+        let t = Editor.new("a", "a.md", 100, 6)
+        t.config_file = "/h/c/config"
+        t.read_config()
+        assert t.prefs.infos == .Top
+        t.prefs.infos = .Bottom
+        t.write_config()
+        w.prefs.infos = .Top
+        w.read_config()
+        assert w.prefs.infos == .Hidden
+        t.prefs.infos = .Top
+        t.read_config()
+        assert t.prefs.infos == .Bottom
+    }
+}

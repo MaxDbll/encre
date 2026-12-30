@@ -30,13 +30,17 @@ pub struct Prefs {
     pub tongue_set: bool = false,
 }
 
-/// The settings the file may hold, one a line as `name = value`.
+/// The settings the file may hold, one a line as `name = value`. The window keeps the place of the
+/// infos apart, as `window-infos`: its own buttons already take the top row.
 const SETTINGS: [str; 6] = ["infos", "show", "numbers", "hint", "marks", "language"]
 
-/// The name a line of the file sets, empty when it sets none of `SETTINGS`, then its value.
-priv fn setting_in(line: str) -> (str, str) {
+/// The name a line of the file sets, empty when it sets none of `SETTINGS`, then its value. The
+/// place of the infos in the other of the terminal and the `window` is none of them.
+priv fn setting_in(line: str, window: bool) -> (str, str) {
     let at = line.find("=") catch { _ => return ("", "") }
-    let name = line[0..at].trim()
+    let name: str = line[0..at].trim().clone()
+    if window && name == "infos" { return ("", "") }
+    if window && name == "window-infos" { name = "infos" }
     for known in SETTINGS { if name == known { return (name.clone(), line[at + 1..line.len()].trim().clone()) } }
     ("", "")
 }
@@ -46,7 +50,7 @@ pub fn Editor.read_config(mut e: Editor) needs { std.sys.Fs } {
     if e.config_file.is_empty() { return }
     let text = std.sys.Fs.read_text(e.config_file) catch { _ => return }
     for l in text.split("\n") {
-        let (name, v) = setting_in(l)
+        let (name, v) = setting_in(l, e.in_window)
         if name == "infos" { e.prefs.infos = if v == "bottom" { .Bottom } else if v == "hidden" { .Hidden } else { .Top } }
         else if name == "show" {
             e.prefs.line = v.contains("line")
@@ -71,14 +75,14 @@ fn Editor.write_config(mut e: Editor) needs { std.sys.Fs } {
     if e.config_file.is_empty() { return }
     let old = std.sys.Fs.read_text(e.config_file) catch { _ => "" }
     let p = e.prefs
-    let text = "infos = ${match p.infos { .Top => "top", .Bottom => "bottom", .Hidden => "hidden" }}\nshow ="
+    let text = "${if e.in_window { "window-infos" } else { "infos" }} = ${match p.infos { .Top => "top", .Bottom => "bottom", .Hidden => "hidden" }}\nshow ="
     if p.line { text.push(" line") }
     if p.total { text.push(" total") }
     if p.column { text.push(" column") }
     if p.lang { text.push(" type") }
     text.push("\nnumbers = ${on_off(p.numbers)}\nhint = ${on_off(p.hint)}\nmarks = ${on_off(p.marks)}\n")
     if p.tongue_set { text.push("language = ${if p.english { "en" } else { "fr" }}\n") }
-    for l in old.split("\n") { if !l.is_empty() && setting_in(l).0.is_empty() { text.push("$l\n") } }
+    for l in old.split("\n") { if !l.is_empty() && setting_in(l, e.in_window).0.is_empty() { text.push("$l\n") } }
     try {
         std.sys.Fs.make_dir_all(above(e.config_file) catch { _ => return })?
         write_file(e.config_file, text, 0o644)?
