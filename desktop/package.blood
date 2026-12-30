@@ -1,6 +1,6 @@
 Package {
     name: "encre-desktop"
-    version: "0.6.0"
+    version: "0.6.1"
     entry: "encre_desktop.main"
     windows: Windows {
         icon: "encre.ico"

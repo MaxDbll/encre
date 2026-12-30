@@ -2,7 +2,7 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
-## Next
+## 0.6.1 (2026-12-30)
 
 - **Ctrl+V inserts a copied picture** in the window on macOS (Cmd+V too) and Windows, as on Linux.
 - **Help → Release notes** opens what each version brings.
