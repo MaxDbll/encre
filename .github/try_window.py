@@ -92,6 +92,11 @@ window = wait("opens a window", lambda: encre.poll() is None and user.FindWindow
 wait("shows the picture in it", lambda: blue(ImageGrab.grab()) > 5000)
 print(f"     {time.time() - started:.2f} s after its start")
 handle = ctypes.c_void_p(window)
+# The icon of the taskbar: the one in the program, which Windows would else draw as a blank window.
+ctypes.windll.shell32.ExtractIconExW.argtypes = [ctypes.c_wchar_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+user.SendMessageW.restype = user.GetClassLongPtrW.restype = ctypes.c_void_p
+wait("has an icon", lambda: ctypes.windll.shell32.ExtractIconExW(str(app), -1, None, None, 0) == 1, 1)
+wait("and its window shows it", lambda: user.SendMessageW(handle, 0x7F, 1, None) or user.GetClassLongPtrW(handle, -14), 2)
 user.SetForegroundWindow(handle)
 point(400, 500)
 time.sleep(0.5)

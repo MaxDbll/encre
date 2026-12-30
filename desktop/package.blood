@@ -2,6 +2,12 @@ Package {
     name: "encre-desktop"
     version: "0.4.0"
     entry: "encre_desktop.main"
+    windows: Windows {
+        icon: "encre.ico"
+        product: "encre"
+        description: "encre"
+        copyright: "Copyright (c) 2026 Maxence Duboille"
+    }
     deps: [
         Dep { name: "encre", source: .Path { path: ".." }, caps: [.Clock, .Env, .Fs, .Process, .Stdio, .Tty], allow_ffi: true }
         Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }

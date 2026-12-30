@@ -15,7 +15,7 @@ if ($LASTEXITCODE) { throw "encre does not build" }
 Push-Location desktop
 try { blood build -o "$to\encreui.exe" } finally { Pop-Location }
 if ($LASTEXITCODE) { throw "the window does not build" }
-Copy-Item install.ps1, README.md, LICENSE, window\encre.ico $to
+Copy-Item install.ps1, README.md, LICENSE, desktop\encre.ico $to
 # Both need it, and a new Windows does not have it. Microsoft lets programs bring it along.
 $crt = Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll" | Sort-Object FullName | Select-Object -Last 1
 if (-not $crt) { throw "vcruntime140.dll of Visual Studio is missing" }

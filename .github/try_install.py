@@ -233,6 +233,10 @@ else:
     pty.write("\x11")
 config.unlink()
 time.sleep(1)
+if WINDOWS:
+    # What ran during the update could only change its name. The next one takes it away.
+    code, out = run(script(installer, "-Quiet"))
+    check("installs over itself", code == 0, out)
 left = [p.name for p in home.parent.iterdir() if p.name.startswith(".encre")] + [p.name for p in home.rglob("*.before-*")]
 check("leaves nothing behind", not left, str(left))
 if MAC:

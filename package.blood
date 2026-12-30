@@ -2,6 +2,12 @@ Package {
     name: "encre"
     version: "0.4.0"
     entry: "encre.main"
+    windows: Windows {
+        icon: "desktop/encre.ico"
+        product: "encre"
+        description: "encre for the terminal"
+        copyright: "Copyright (c) 2026 Maxence Duboille"
+    }
     ffi: Ffi {
         symbols: [
             "OpenClipboard", "CloseClipboard", "EmptyClipboard", "GetClipboardData", "SetClipboardData",
