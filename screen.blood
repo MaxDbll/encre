@@ -661,6 +661,7 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
             // Without room for both, only what is being typed.
             if wide_of(both) + wide_of(e.input) + 2 > e.cols { by } else { both }
         },
+        .Link => e.t("Lien : ", "Link: "),
         .RenamePicture { .. } => e.t("Renommer l’image : ", "Rename the picture: "),
         .Goto => e.t("Aller à la ligne : ", "Go to line: "),
         .Leave => e.t("Enregistrer avant ? (o)ui, (n)on, Échap pour rester", "Save first? (y)es, (n)o, Escape to stay"),

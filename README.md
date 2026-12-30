@@ -206,6 +206,7 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | Keys | Action |
 |---|---|
 | Ctrl+Space | insert a table, to-do box, code block, quote, heading, link… |
+| Ctrl+Space, then `link` | type or paste the address, then press Enter to use the selection or the address as the link text |
 | Ctrl+B, Ctrl+I | bold, italic |
 | Ctrl+T, or a click on the box | tick a to-do |
 | Enter, Tab in a list | continue the list (an empty item ends it), make a sub-item |

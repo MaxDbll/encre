@@ -154,11 +154,107 @@ test "the menu starts lines, in place of their old mark" {
         e = md("## t")
         choose(mut e, "titre 3")
         assert body(e) == "### t"
+    }
+}
+
+test "the link prompt starts empty and Escape keeps the selection" {
+    provide { std.sys.MemFs } {
+        let e = md("site")
+        e.key(terminal.KEY_END, 0)
+        e.key(terminal.KEY_HOME, SHIFT)
+        let cur = e.cur
+        let anchor = e.anchor
+        choose(mut e, "lien")
+        assert e.prompt is .Link && e.input == "" && e.menu is .None
+        assert rows_of(mut e, 40, 20)[19] == "Lien :"
+        write_keys(mut e, "u")
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.prompt is .None && body(e) == "site" && !e.doc.is_dirty()
+        assert e.cur == cur && e.anchor == anchor
+        e.prefs.english = true
+        choose(mut e, "link")
+        assert e.input == "" && rows_of(mut e, 40, 20)[19] == "Link:"
+    }
+}
+
+test "a pasted link keeps the query and selects its escaped label" {
+    provide { std.sys.MemFs } {
+        let e = md("See here")
+        e.go(Pos { line: 0, col: 4 }, false)
+        choose(mut e, "lien")
+        e.key('v', CTRL)
+        assert e.clip_wanted
+        let address = " \thttps://ex.test/[a] (b)\\x%20?q=1?other=2 \t"
+        e.paste_clip(.Some(address.clone()))
+        assert e.input == address && !e.clip_wanted && body(e) == "See here"
+        e.key(terminal.KEY_ENTER, 0)
+        let label = "https://ex.test/\\[a\\] (b)\\\\x%20"
+        let to = "https://ex.test/[a]%20%28b%29%5Cx%20?q=1?other=2"
+        assert e.prompt is .None && body(e) == "See [$label]($to)here"
+        assert e.range() is .Some((a, b)) && e.doc.text_range(a, b) == label
+        e.key('x', 0)
+        assert body(e) == "See [x]($to)here"
+        e.key('z', CTRL)
+        e.key('z', CTRL)
+        assert body(e) == "See here" && !e.doc.is_dirty()
+    }
+}
+
+test "a link around selected text leaves the cursor after it and undoes in one step" {
+    provide { std.sys.MemFs } {
+        let e = md("a [site]\\ b")
+        e.go(Pos { line: 0, col: 9 }, false)
+        e.go(Pos { line: 0, col: 2 }, true)
+        choose(mut e, "lien")
+        write_keys(mut e, "u?x=1\n")
+        let text = "a [\\[site\\]\\\\](u?x=1) b"
+        assert body(e) == text && e.range() is .None
+        assert e.cur == Pos { line: 0, col: text.len() - 2 }
+        e.key('z', CTRL)
+        assert body(e) == "a [site]\\ b" && !e.doc.is_dirty()
+    }
+}
+
+test "link labels keep a query-only address and shorten whole characters at fifty" {
+    provide { std.sys.MemFs } {
+        let prefix: str = ""
+        for _i in 0..48u64 { prefix.push("é") }
+        prefix.push("é")
+        let exact = "${prefix}界"
+        let long = "${exact}字"
+        for (address, label) in [("?a=1", "?a=1"), (exact.clone(), exact), (long, "$prefix…")] {
+            let e = md("")
+            choose(mut e, "lien")
+            e.paste(address)
+            e.key(terminal.KEY_ENTER, 0)
+            assert body(e) == "[$label]($address)"
+            assert e.range() is .Some((a, b)) && e.doc.text_range(a, b) == label
+            e.key('z', CTRL)
+            assert body(e) == "" && !e.doc.is_dirty()
+        }
+    }
+}
+
+test "an empty link address uses the old cursor positions and image address opens no prompt" {
+    provide { std.sys.MemFs } {
+        let e = md("")
+        choose(mut e, "lien")
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.prompt is .None && body(e) == "[]()" && e.cur.col == 1 && e.range() is .None
+        e.key('z', CTRL)
+        assert body(e) == ""
         e = md("site")
         e.key(terminal.KEY_END, SHIFT)
         choose(mut e, "lien")
+        e.paste(" \t")
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.prompt is .None && body(e) == "[site]()" && e.cur.col == 7 && e.range() is .None
         write_keys(mut e, "u")
         assert body(e) == "[site](u)"
+        e = md("")
+        e.prefs.english = true
+        choose(mut e, "image address")
+        assert e.prompt is .None && body(e) == "![]()" && e.cur.col == 2
     }
 }
 

@@ -512,10 +512,6 @@ priv fn picture_address(path: str) -> str {
         .replace("<", "%3C").replace(">", "%3E").replace("#", "%23").replace("\t", "%09")
 }
 
-priv fn picture_alt(name: str) -> str {
-    name.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
-}
-
 priv struct PictureRename {
     from: str,
     to: str,
@@ -583,10 +579,10 @@ priv fn PictureRename.line(r: PictureRename, full: str, line: str) -> str needs 
             let bar = label.rfind("|") catch { _ => label.len() }
             let width = label[bar..label.len()]
             let alt = if bar < label.len() && (std.num.parse_u64(width[1..width.len()]) ?? 0) > 0 { label[0..bar].clone() } else { label.clone() }
-            if alt == r.old_stem || alt == picture_alt(r.old_stem) {
-                new_label = "${picture_alt(r.new_stem)}${label[alt.len()..label.len()]}"
-            } else if alt == r.old_name || alt == picture_alt(r.old_name) {
-                new_label = "${picture_alt(r.new_name)}${label[alt.len()..label.len()]}"
+            if alt == r.old_stem || alt == markdown_label(r.old_stem) {
+                new_label = "${markdown_label(r.new_stem)}${label[alt.len()..label.len()]}"
+            } else if alt == r.old_name || alt == markdown_label(r.old_name) {
+                new_label = "${markdown_label(r.new_name)}${label[alt.len()..label.len()]}"
             }
         } else if !image && label.contains("[") {
             new_label = r.line(full, label)
@@ -716,7 +712,7 @@ fn Editor.insert_picture(mut e: Editor, path: str) {
     let folder = above(e.full) catch { _ => "" }
     let link = if e.path.is_empty() || !is_rooted(folder) { path.clone() } else { between(folder, path) }
     let src = picture_address(link)
-    let text = "![${picture_alt(name[0..dot].clone())}]($src)"
+    let text = "![${markdown_label(name[0..dot].clone())}]($src)"
     let n = text.len()
     e.insert_block(text, Pos { line: 0, col: n }, 0)
 }

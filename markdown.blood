@@ -569,7 +569,7 @@ fn Editor.make(mut e: Editor, act: Act) {
         .Italic => e.surround("*", "*"),
         .Strike => e.surround("~~", "~~"),
         .Mono => e.surround("`", "`"),
-        .Link => e.link("["),
+        .Link => e.ask(.Link),
         .Image => e.link("!["),
         .Lang { at } => e.set_lang(at),
         .EditTable => { let _ = e.open_table() },
@@ -579,7 +579,7 @@ fn Editor.make(mut e: Editor, act: Act) {
     }
 }
 
-/// Inserts a link. The selection becomes its text, and the cursor goes where the address is due.
+/// Inserts a link or image with room to type its address.
 fn Editor.link(mut e: Editor, open: str) {
     let named = e.range().is_some()
     e.surround(open, "]()")
@@ -587,5 +587,35 @@ fn Editor.link(mut e: Editor, open: str) {
         let at = e.cur
         e.go(Pos { line: at.line, col: at.col + 2 }, false)
     }
+}
+
+fn markdown_label(text: str) -> str {
+    text.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+}
+
+priv fn address_label(address: str) -> str {
+    let query = address.find("?") ?? address.len()
+    let text = address[0..if query == 0 { address.len() } else { query }]
+    let end: u64 = 0
+    for _i in 0..49u64 { end = next_cluster(text, end) }
+    if next_cluster(text, end) < text.len() { return "${text[0..end]}…" }
+    text.clone()
+}
+
+fn Editor.insert_link(mut e: Editor, input: str) {
+    let address = input.trim()
+    if address.is_empty() { e.link("["); return }
+    let to = address.replace(" ", "%20").replace("\t", "%09").replace("(", "%28").replace(")", "%29")
+        .replace("\\", "%5C").replace("<", "%3C").replace(">", "%3E")
+    if e.range() is .Some((a, b)) {
+        let label = markdown_label(e.doc.text_range(a, b))
+        e.change(a, b, "[$label]($to)", false)
+        return
+    }
+    let label = markdown_label(address_label(address))
+    let at = e.cur
+    e.insert("[$label]($to)", false)
+    e.go(Pos { line: at.line, col: at.col + 1 }, false)
+    e.go(Pos { line: at.line, col: at.col + 1 + label.len() }, true)
 }
 
