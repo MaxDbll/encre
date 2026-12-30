@@ -1,0 +1,11 @@
+#!/bin/sh
+# Opens encre in a window of its own, and gives the terminal back: encreui [FILE]
+here=$(dirname "$(realpath "$0")")
+if [ "$(uname -s)" = Darwin ]; then
+    # The program of the app, for its name and its icon in the Dock.
+    app=$(cat "$here/app" 2>/dev/null) || app=$here/encre.app
+    (trap '' HUP; exec "$app/Contents/MacOS/encre-desktop" "$@") &
+else
+    # In a session of its own, so that closing the terminal does not close it.
+    exec setsid -f "$here/encre-desktop" "$@"
+fi

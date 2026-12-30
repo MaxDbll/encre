@@ -135,7 +135,7 @@ priv fn render(mut face: Face, editor: encre.Editor, mut scene: ui.Scene<u8>, mu
     }
 }
 
-priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.WindowHost, TitleBar, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.WindowHost, TitleBar, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let headless = screenshot.is_some()
     // Elsewhere the desktop decides what a title bar looks like.
     let banded = !headless && std.os.target() == .Windows
@@ -189,7 +189,7 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     status
 }
 
-priv fn edit(mut editor: encre.Editor, mut face: Face, mut window: ui.Window, mut scene: ui.Scene<u8>) needs { ui.WindowHost, TitleBar, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn edit(mut editor: encre.Editor, mut face: Face, mut window: ui.Window, mut scene: ui.Scene<u8>) needs { ui.WindowHost, TitleBar, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let events = Vec.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let actions: Vec<ui.terminal.PaneAction> = []
     let mouse = Mouse {}

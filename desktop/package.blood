@@ -1,6 +1,6 @@
 Package {
     name: "encre-desktop"
-    version: "0.3.0"
+    version: "0.4.0"
     entry: "encre_desktop.main"
     deps: [
         Dep { name: "encre", source: .Path { path: ".." }, caps: [.Clock, .Env, .Fs, .Process, .Stdio, .Tty], allow_ffi: true }

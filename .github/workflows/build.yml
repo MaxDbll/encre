@@ -1,0 +1,188 @@
+name: Build
+
+on:
+  push:
+    branches: [main, windows, fenetre, installeur]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: "0.0.26"
+  BLOOD_TOOLCHAIN: local
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04 # Its C library is old enough for the window to run on other systems.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get Blood
+        env:
+          NAME: linux-x86_64
+          SHA256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/blood.tar.gz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-$NAME.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld unzip libwayland-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev
+          clang --version
+      - run: blood check
+      - run: blood test
+      - name: Build
+        run: ./release.sh
+      - name: Try it in a terminal
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --disable-pip-version-check ptyprocess==0.7.0 pyte==0.8.2
+          mkdir "$RUNNER_TEMP/try"
+          tar -xzf dist/encre-*.tar.gz -C "$RUNNER_TEMP/try"
+          "$RUNNER_TEMP/venv/bin/python" .github/try.py "$RUNNER_TEMP/try/encre/encre"
+      - name: Try to install it, then to update it
+        run: |
+          mv dist "$RUNNER_TEMP/this"
+          python3 .github/next_version.py 99.0.0
+          ./release.sh
+          "$RUNNER_TEMP/venv/bin/python" .github/try_install.py "$RUNNER_TEMP"/this/encre-*.tar.gz dist/encre-*.tar.gz 99.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux
+          path: ${{ runner.temp }}/this/encre-*
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get Blood
+        env:
+          NAME: macos-arm64
+          SHA256: d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/blood.tar.gz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-$NAME.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: blood check
+      - run: blood test
+      - name: Build
+        run: ./release.sh
+      - name: Try it in a terminal
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --disable-pip-version-check ptyprocess==0.7.0 pyte==0.8.2
+          mkdir "$RUNNER_TEMP/try"
+          tar -xzf dist/encre-*.tar.gz -C "$RUNNER_TEMP/try"
+          "$RUNNER_TEMP/venv/bin/python" .github/try.py "$RUNNER_TEMP/try/encre/encre"
+      - name: Try to install it, then to update it
+        run: |
+          mv dist "$RUNNER_TEMP/this"
+          python3 .github/next_version.py 99.0.0
+          ./release.sh
+          "$RUNNER_TEMP/venv/bin/python" .github/try_install.py "$RUNNER_TEMP"/this/encre-*.tar.gz dist/encre-*.tar.gz 99.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-macos
+          path: ${{ runner.temp }}/this/encre-*
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    env:
+      # Runs on processors without AVX2 too.
+      BLOOD_CPU: x86-64
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get Blood
+        run: |
+          $zip = "$env:RUNNER_TEMP\blood.zip"
+          curl.exe -fsSL --retry 3 -o $zip "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD_VERSION/blood-$env:BLOOD_VERSION-windows-x86_64.zip"
+          if ($LASTEXITCODE) { throw "download failed" }
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne "99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb") { throw "wrong SHA-256" }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\blood" | Out-Null
+          tar.exe -xf $zip -C "$env:RUNNER_TEMP\blood"
+          if ($LASTEXITCODE) { throw "cannot unpack" }
+          "$env:RUNNER_TEMP\blood\bin" >> $env:GITHUB_PATH
+      - name: Tools
+        run: |
+          blood --version
+          clang --version
+          lld-link --version
+      - run: blood check
+      - name: Build
+        run: .\release.ps1
+      - name: Try it in a console
+        run: |
+          .\dist\encre\encre.exe --version
+          if ($LASTEXITCODE) { throw "encre.exe does not start" }
+          python -m pip install --quiet --disable-pip-version-check pywinpty==3.1.2 pyte==0.8.2
+          python .github/try.py .\dist\encre\encre.exe
+      - name: Keep encre for Windows
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: encre-windows-x86_64
+          path: dist/encre
+      - name: Try the window
+        run: |
+          python -m pip install --quiet --disable-pip-version-check pillow==12.0.0
+          python .github/try_window.py .\dist\encre\encreui.exe docs/welcome.png window-pictures
+      - name: Keep the pictures of the window
+        if: ${{ !cancelled() && hashFiles('window-pictures/*') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: window-pictures
+          path: window-pictures
+      - run: blood test
+        if: ${{ !cancelled() }}
+      - name: Try to install it, then to update it
+        run: |
+          Move-Item dist "$env:RUNNER_TEMP\this"
+          python .github/next_version.py 99.0.0
+          .\release.ps1
+          python .github/try_install.py "$env:RUNNER_TEMP\this\encre-windows-x86_64.zip" dist\encre-windows-x86_64.zip 99.0.0
+          if ($LASTEXITCODE) { throw "the installer fails" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows
+          path: ${{ runner.temp }}/this/encre-windows-x86_64.zip*
+          if-no-files-found: error
+
+  # A tag prepares the release: its archives are there, and someone publishes it.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Draft it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for system in linux macos windows; do gh run download "$GITHUB_RUN_ID" -n "release-$system" -D files; done
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "" files/*

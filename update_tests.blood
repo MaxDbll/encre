@@ -17,6 +17,8 @@ test "only a copy the installer put in place knows its folder" {
         assert installed_by("/h/share/encre/encre") == "/h/share/encre"
         assert installed_by("/h/Applications/encre.app/Contents/MacOS/encre-desktop") == "/h/share/encre"
         assert installed_by("/h/Dev/encre/encre") == ""
+        put("/w/encre/installed", ".\r\n")
+        assert installed_by("/w/encre/encre") == "/w/encre"
         put("/x/installed", "here")
         assert installed_by("/x/encre") == ""
     }
@@ -81,8 +83,9 @@ test "GitHub's answer is told aloud only when asked for" {
         assert e.note.contains("GitHub")
         e.installed("9.0.0", false, false)
         assert e.news.newer == "9.0.0"
-        e.installed("9.0.0", true, false)
-        assert e.news.newer.is_empty() && e.news.line.contains("9.0.0")
+        e.note = "Installation"
+        e.installed("9.0.0", true, true)
+        assert e.shows_news() && e.news.newer.is_empty() && e.news.line.contains("9.0.0")
         Courier.leave(move c)
     }
 }

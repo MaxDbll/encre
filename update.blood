@@ -86,7 +86,8 @@ fn installed_by(path: str) -> str needs { std.sys.Fs } {
     let folder = above(slashed(path)) catch { _ => return "" }
     for place in ["$folder/installed", "$folder/../Resources/installed"] {
         let text = std.sys.Fs.read_text(tidy(place)) catch { _ => continue }
-        let home = slashed(text.trim())
+        // The installer of Windows writes a dot, as its files take no name in every alphabet.
+        let home = if text.trim() == "." { folder.clone() } else { slashed(text.trim()) }
         if is_rooted(home) { return home }
     }
     ""
@@ -99,11 +100,15 @@ pub fn installed_here() -> str needs { std.sys.Fs, std.sys.Process } {
 }
 
 /// Asks where the last version is. GitHub answers with an address, and nothing else is read.
-priv fn ask_github() -> std.sys.Command {
+/// For trials, `ENCRE_FROM` stands for the releases, as it does for the installer.
+priv fn ask_github() -> std.sys.Command needs { std.sys.Env } {
+    let from = std.sys.Env.var("ENCRE_FROM") ?? ""
+    let trial = !from.is_empty()
+    if !trial { from = "$SITE/releases" }
     let cmd = std.sys.command("curl")
     cmd.args = [
-        "--silent", "--head", "--max-time", "10", "--proto", "=https", "--output", if on_windows() { "NUL" } else { "/dev/null" },
-        "--write-out", "%{redirect_url}", "--url", "$SITE/releases/latest",
+        "--silent", "--head", "--max-time", "10", "--proto", if trial { "=http,https" } else { "=https" }, "--output", if on_windows() { "NUL" } else { "/dev/null" },
+        "--write-out", "%{redirect_url}", "--url", "$from/latest",
     ]
     cmd.stderr = .Null
     cmd.timeout_ns = 15_000_000_000
@@ -172,7 +177,7 @@ fn Editor.tell_newer(mut e: Editor) {
 
 /// Moves on what concerns new versions, once a frame. Whether the screen changes, and when to come
 /// back, 0 for never. The first call comes after the first frame, so that nothing here slows it.
-pub fn Editor.pump_news(mut e: Editor, mut c: Courier, now: u64) -> (bool, u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn Editor.pump_news(mut e: Editor, mut c: Courier, now: u64) -> (bool, u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let day = std.sys.Clock.wall().ns / 86_400_000_000_000
     let changed = false
     if c.begun == 0 {
@@ -265,13 +270,15 @@ fn Editor.installed(mut e: Editor, version: str, well: bool, aloud: bool) {
         return
     }
     e.news.newer = ""
+    // It takes the place of the word about its coming.
+    e.note = ""
     e.news.line = e.t("encre $version est installé, pour la prochaine ouverture", "encre $version is installed, for the next time encre opens")
 }
 
 priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") catch { _ => {} } }
 
 /// Looks for a new version and installs it, told in the terminal: `encre --update`.
-pub fn update_now(e: Editor) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn update_now(e: Editor) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
     let out = std.sys.Process.run(ask_github()) catch { _ => {
         std.sys.Stdio.eprintln(e.t("encre: GitHub ne répond pas", "encre: GitHub does not answer"))
         return 1
