@@ -3,6 +3,8 @@ namespace encre_desktop
 
 /// The most bytes taken from the clipboard, or written beside the text.
 priv const MOST_COPIED: u64 = 64 * 1024 * 1024
+/// The most bytes of a TIFF, which is often not compressed: a large screen takes 80 MB.
+priv const MOST_TIFF: u64 = 128 * 1024 * 1024
 /// The largest TIFF turned into a PNG, in pixels.
 priv const MOST_SIDE: i64 = 16384
 priv const MOST_PIXELS: i64 = 67_108_864
@@ -150,7 +152,7 @@ priv fn picture_data() -> Option<MacData> needs { Mac } {
             return if Mac.length(png) <= MOST_COPIED { .Some(png) } else { .None }
         }
         let tiff = Mac.copied(board, Mac.text(Mac.texts(), c"public.tiff")?)?
-        if Mac.length(tiff) > MOST_COPIED { return .None }
+        if Mac.length(tiff) > MOST_TIFF { return .None }
         let bitmap = Mac.bitmap(Mac.bitmaps(), tiff)?
         if !fits(Mac.wide(bitmap), Mac.high(bitmap)) { return .None }
         let png = Mac.encoded(bitmap, AS_PNG, Mac.no_options(Mac.options())?)?
