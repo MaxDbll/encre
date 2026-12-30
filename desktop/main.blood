@@ -23,8 +23,8 @@ struct Face {
     /// The parts of the band last sent to the host.
     sent: Option<Vec<f32>> = .None,
     glide: Glide = Glide {},
-    /// Whether the cursor is on a red ground, where its own red would not show.
-    on_red: bool = false,
+    /// Where the cursor is on the red of a title, which its own red would not show on.
+    ground: Ground = .Plain,
     /// The colours it wears.
     look: encre.Look = .Dark,
     /// The menus and panels over the text, and the words of the menu bar.
@@ -77,7 +77,7 @@ priv fn Face.wear(mut face: Face, mut editor: encre.Editor, look: encre.Look) {
     editor.tints = tints
     face.look = look
     // With its colours, the pane takes back the cursor of the theme.
-    face.on_red = false
+    face.ground = .Plain
     face.top.set_custom_theme(move same, kind)
     face.pane.set_custom_theme(move theme, kind)
 }
@@ -119,7 +119,7 @@ priv fn draw(face: Face, mut view: ui.View<u8>) {
             view.col("cursor", ui.Box.fill()) { mut view =>
                 let _ = view.paint_rect(ui.PaintRect {
                     at: ui.Rect.new(at.x, at.y, BAR, face.pane.metrics.cell_h),
-                    fill: ui.terminal.srgb_to_ui(if face.on_red { face.pane.theme.fg } else { face.pane.theme.cursor }, 1.0),
+                    fill: ui.terminal.srgb_to_ui(ink_on(face.ground, face.pane.theme), 1.0),
                 })
             }
         }
@@ -160,11 +160,10 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     terminal.hide_cursor(mut face.line.grid)
     show(mut face.top, mut face.line, now, mut actions)
     let cell = (face.screen.grid.cursor_col, face.screen.grid.cursor_row)
-    let on_red = is_on_red(face.screen.grid)
-    if on_red != face.on_red {
-        face.on_red = on_red
-        // The colour of the text, or again the theme's own.
-        face.pane.feed_deferred(if on_red { "\x1b]12;${web(face.pane.theme.fg)}\x1b\\" } else { "\x1b]112\x1b\\" }, now, mut actions)
+    let ground = ground_of(face.screen.grid)
+    if ground != face.ground {
+        face.ground = ground
+        face.pane.feed_deferred(if ground == .Plain { "\x1b]112\x1b\\" } else { "\x1b]12;${web(ink_on(ground, face.pane.theme))}\x1b\\" }, now, mut actions)
     }
     if cell != face.cell {
         // One that moves must not blink out on its way.
@@ -188,11 +187,21 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     face.rail.tell(editor.part(), now)
 }
 
-/// Whether the cursor of `g` is on the red ground of a title.
-priv fn is_on_red(g: terminal.Grid) -> bool {
+/// What is under the cursor: the red of a title, the start of that red, or anything else.
+@derive(Copy, Eq)
+enum Ground { Plain, Red, Start }
+
+priv fn ground_of(g: terminal.Grid) -> Ground {
     let (col, row) = (g.cursor_col, g.cursor_row)
-    if col >= g.cols || row >= g.rows { return false }
-    terminal.cell_style(g, col, row).bg == terminal.ansi(terminal.ANSI_RED)
+    let red = terminal.ansi(terminal.ANSI_RED)
+    if col >= g.cols || row >= g.rows || terminal.cell_style(g, col, row).bg != red { return .Plain }
+    if col > 0 && terminal.cell_style(g, col - 1, row).bg == red { .Red } else { .Start }
+}
+
+/// The colour of the cursor: on red, that of the window, as the letters. At the start of the red it
+/// would be lost in the window, so it takes the colour of the text.
+priv fn ink_on(ground: Ground, theme: ui.terminal.Theme) -> vt.Rgb {
+    match ground { .Plain => theme.cursor, .Red => theme.bg, .Start => theme.fg }
 }
 
 /// Sends a drawn screen to its pane.

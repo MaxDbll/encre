@@ -36,13 +36,13 @@ test "the cursor changes its colour on the red ground of a title only" {
         for c in "# Un\n\ndeux".chars() { e.key(if c == '\n' { terminal.KEY_ENTER } else { c }, 0) }
         let g = terminal.new_grid(60, 12)
         e.draw(mut g)
-        assert !is_on_red(g)
+        assert ground_of(g) == .Plain
         e.key(terminal.KEY_UP, 0)
         e.key(terminal.KEY_UP, 0)
-        for key in [terminal.KEY_HOME, terminal.KEY_RIGHT, terminal.KEY_END] {
+        for (key, ground) in [(terminal.KEY_HOME, Ground.Start), (terminal.KEY_RIGHT, Ground.Red), (terminal.KEY_END, Ground.Red)] {
             e.key(key, 0)
             e.draw(mut g)
-            assert is_on_red(g)
+            assert ground_of(g) == ground
         }
     }
 }
