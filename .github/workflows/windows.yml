@@ -2,7 +2,7 @@ name: Windows
 
 on:
   push:
-    branches: [windows, fenetre]
+    branches: [main, windows, fenetre]
   workflow_dispatch:
 
 permissions:
