@@ -39,8 +39,8 @@ pub fn Editor.open(path: str) -> Editor needs { std.sys.Fs } fails { std.sys.IoE
     e
 }
 
-/// Writes a sibling file, then renames it over the target, so a crash never leaves half a file.
-fn write_file(path: str, bytes: [u8], mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Writes a sibling file, ready to take the target’s place.
+priv fn stage_file(path: str, bytes: [u8], mode: u32) -> std.sys.AtomicFile needs { std.sys.Fs } fails { std.sys.IoError } {
     let f = std.sys.AtomicFile.create(path, mode)?
     try { std.sys.AtomicFile.write_all(f, bytes)? } catch {
         std.sys.IoError { path: p, kind } => {
@@ -48,7 +48,30 @@ fn write_file(path: str, bytes: [u8], mode: u32) needs { std.sys.Fs } fails { st
             fail std.sys.IoError { path: p, kind }
         }
     }
+    f
+}
+
+/// Writes a sibling file, then renames it over the target, so a crash never leaves half a file.
+fn write_file(path: str, bytes: [u8], mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = stage_file(path, bytes, mode)?
     std.sys.AtomicFile.commit_durable(move f, .Stable)?
+}
+
+/// Saves both the edits already made and the renamed links, without asking to overwrite.
+fn Editor.write_picture_links(e: Editor, doc: Doc) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let target = std.sys.Fs.resolve(e.path)?
+    let there = std.sys.Fs.exists(target)?
+    let mode: u32 = 0o644
+    if there {
+        let now = std.sys.Fs.stat(target)?
+        if !(e.disk is .Some(d) && d == now) { return false }
+        if now.mode != 0 { mode = now.mode.to_u32() & 0o777 }
+    } else if e.disk.is_some() { return false }
+    let out = doc.to_bytes()
+    let f = stage_file(target, out.view_of(), mode)?
+    // If this fails, the old text must still be on disk so the picture name can be put back.
+    std.sys.AtomicFile.commit(move f)?
+    true
 }
 
 priv fn Editor.write(mut e: Editor) needs { std.sys.Fs } fails { std.sys.IoError } {

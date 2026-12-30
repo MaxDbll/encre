@@ -2,7 +2,7 @@
 namespace encre
 
 /// What the bottom row asks for. Replacing asks what to look for with `Find`, then `With`.
-pub enum Prompt { None, Find, With, Goto, Leave }
+pub enum Prompt { None, Find, With, Goto, RenamePicture { path: str }, Leave }
 
 /// The same as in `package.blood`, which a program cannot read once built. A test compares them.
 pub const VERSION: str = "0.5.0"
@@ -253,7 +253,7 @@ priv fn Editor.go_page(mut e: Editor, down: bool, select: bool) {
     }
 }
 
-priv fn Editor.forget_colours(mut e: Editor, line: u64) {
+fn Editor.forget_colours(mut e: Editor, line: u64) {
     if e.states.len() > line + 1 { e.states.truncate(line + 1) }
 }
 
@@ -714,7 +714,7 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool) nee
         e.replace_all()
         return
     }
-    if code != terminal.KEY_ENTER && !(ctrl && code == 'f') {
+    if code != terminal.KEY_ENTER && !(ctrl && code == 'f' && !(e.prompt is .RenamePicture { .. })) {
         if !ctrl && is_text(code) { e.input.push_scalar(code) }
         return
     }
@@ -726,6 +726,11 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool) nee
             e.prompt = .None
             let line = std.num.parse_u64(input.trim()) ?? 0
             if line > 0 { e.want = 0; e.go_line(line - 1, false) }
+        },
+        .RenamePicture { path } => {
+            let path = path.clone()
+            e.prompt = .None
+            e.rename_picture(path, input)
         },
         .None | .Leave => {},
     }

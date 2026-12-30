@@ -589,3 +589,183 @@ test "the marks can stay, in grey, with the rest formatted, and the choice is ke
         assert !f.prefs.marks
     }
 }
+
+priv fn rename_is_first(e: Editor) -> bool {
+    if e.menu is .Some(m) { return m.list[0].act is .RenamePicture }
+    false
+}
+
+priv fn replace_picture_name(mut e: Editor, name: str) needs { std.sys.Fs } {
+    e.key(' ', CTRL)
+    assert rename_is_first(e)
+    e.key(terminal.KEY_ENTER, 0)
+    assert e.prompt is .RenamePicture { .. }
+    while !e.input.is_empty() { e.key(terminal.KEY_BACKSPACE, 0) }
+    e.key('v', CTRL)
+    assert e.clip_wanted
+    e.paste_clip(.Some(name.clone()))
+    assert e.input == name
+}
+
+test "rename picture is first only for a local picture file in Markdown" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-rename-menu")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let folder = slashed(temp.path())
+        std.sys.write_text("$folder/photo.png", "photo")?
+        std.sys.Fs.make_dir_all("$folder/folder.png")?
+        let text = "![photo](photo.png)\n![missing](missing.png)\n![site](https://example.test/a.png)\n![folder](folder.png)\n```\n![code](photo.png)\n```"
+        let e = Editor.new(text, "$folder/n.md", 80, 24)
+        e.prefs.english = true
+        e.key(' ', CTRL)
+        assert rename_is_first(e)
+        if e.menu is .Some(m) { assert m.list[0].name == "Rename the picture" }
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.input == "photo" && e.prompt is .RenamePicture { .. }
+        e.paste(" changed")
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.prompt is .None && body(e) == text && !e.doc.is_dirty()
+        assert std.sys.Fs.exists("$folder/photo.png")? && !std.sys.Fs.exists("$folder/photo changed.png")?
+        e.prefs.english = false
+        e.key(' ', CTRL)
+        if e.menu is .Some(m) { assert m.list[0].name == "Renommer l'image" }
+        e.key(terminal.KEY_ESCAPE, 0)
+        for line in [1u64, 2, 3, 5] {
+            e.go(Pos { line, col: 0 }, false)
+            e.key(' ', CTRL)
+            assert !rename_is_first(e)
+            e.key(terminal.KEY_ESCAPE, 0)
+        }
+        let other = Editor.new("![photo](photo.png)", "$folder/n.txt", 80, 24)
+        other.key(' ', CTRL)
+        assert other.menu is .None
+    }
+}
+
+test "rename picture updates every link and saves in one undo step" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-rename-links")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let folder = slashed(temp.path())
+        let prefix = if folder.starts_with("/") { "" } else { "/" }
+        let old = "$folder/old photo.png"
+        let png = image.png_encode(image.Image { w: 2, h: 2, pixels: Vec.filled<u8>(16, 255) })?
+        std.sys.Fs.write(old, png.clone())?
+        std.sys.Fs.write("$folder/other.png", png.clone())?
+        std.sys.Fs.make_dir_all("$folder/sub")?
+        let code = "```\r\n![code](old%20photo.png)\r\n```\r\n"
+        let before = "![old photo|300](old%20photo.png)\r\n- ![caption](<$old> \"title\")\r\n![old photo.png](file://$prefix$folder/old%20photo.png)\r\nA [link](sub/../old%20photo.png) and ![old photo](./old%20photo.png).\r\n![old photo](other.png)\r\n`![inline](old%20photo.png)`\r\n$code"
+        let path = "$folder/n.md"
+        std.sys.write_text(path, before)?
+        let e = Editor.open(path)?
+        e.cell_w = 10
+        e.cell_h = 20
+        e.look_for_picture()
+        let _ = rows_of(mut e, 80, 24)
+        while e.wants_picture() { assert e.load_picture() is .Some(_) }
+        assert e.pics[0].state == .Ready
+        replace_picture_name(mut e, "new (é).PNG")
+        e.key(terminal.KEY_ENTER, 0)
+        let leaf = "new%20%28é%29.png"
+        let after = "![new (é)|300]($leaf)\r\n- ![caption](<$folder/$leaf> \"title\")\r\n![new (é).png](file://$prefix$folder/$leaf)\r\nA [link](sub/../$leaf) and ![new (é)](./$leaf).\r\n![old photo](other.png)\r\n`![inline](old%20photo.png)`\r\n$code"
+        assert body(e) == after
+        assert std.sys.Fs.read_text(path)? == after && !e.doc.is_dirty()
+        assert std.sys.Fs.read("$folder/new (é).png")? == png && !std.sys.Fs.exists(old)?
+        let _ = rows_of(mut e, 80, 24)
+        assert e.pics[0].state == .Ready && e.pics[0].src == leaf
+        e.key('z', CTRL)
+        assert body(e) == before && e.doc.is_dirty()
+        e.key('y', CTRL)
+        assert body(e) == after && !e.doc.is_dirty()
+    }
+}
+
+test "rename picture refuses invalid and occupied names and accepts a change of case" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-rename-names")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let folder = slashed(temp.path())
+        let path = "$folder/n.md"
+        let old = "$folder/photo.png"
+        let text = "![photo](photo.png)"
+        std.sys.write_text(path, text)?
+        std.sys.write_text(old, "one")?
+        std.sys.write_text("$folder/other.png", "two")?
+        let e = Editor.open(path)?
+        e.prefs.english = true
+        let too_long = ""
+        for _i in 0..300u64 { too_long.push("x") }
+        for name in ["", " ", ".png", "sub/file", "sub\\file", "other", too_long] {
+            replace_picture_name(mut e, name)
+            e.key(terminal.KEY_ENTER, 0)
+            assert !e.note.is_empty() && body(e) == text && !e.doc.is_dirty()
+            assert std.sys.Fs.read_text(path)? == text && std.sys.Fs.read_text(old)? == "one"
+            assert std.sys.Fs.read_text("$folder/other.png")? == "two"
+        }
+        replace_picture_name(mut e, "photo.png")
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.note.is_empty() && e.doc.undo_step() is .None
+        replace_picture_name(mut e, "Photo")
+        e.key(terminal.KEY_ENTER, 0)
+        assert body(e) == "![Photo](Photo.png)" && std.sys.Fs.read_text("$folder/Photo.png")? == "one"
+        let seen = false
+        for entry in std.sys.Fs.list(folder)? {
+            assert entry.name != "photo.png"
+            if entry.name == "Photo.png" { seen = true }
+        }
+        assert seen
+    }
+}
+
+test "rename picture keeps an unnamed text open without a save question" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-rename-untitled")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let folder = slashed(temp.path())
+        let e = Editor.open("")?
+        e.prefs.english = true
+        e.insert("![picture]($folder/picture.png)", false)
+        std.sys.write_text("$folder/picture.png", "picture")?
+        replace_picture_name(mut e, "renamed")
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.menu is .None && e.prompt is .None
+        assert body(e) == "![renamed]($folder/renamed.png)" && e.doc.is_dirty()
+        assert e.note.contains("does not have a file yet")
+        assert std.sys.Fs.read_text("$folder/renamed.png")? == "picture"
+        assert !std.sys.Fs.exists("$folder/picture.png")?
+    }
+}
+
+test "rename picture rolls the disk name back when saving would fail or overwrite" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-rename-rollback")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let folder = slashed(temp.path())
+        let old = "$folder/picture.png"
+        let text = "![picture]($old)"
+        std.sys.write_text(old, "picture")?
+        // The parent is missing, so the text's sibling cannot be created.
+        let e = Editor.new(text, "$folder/missing/n.md", 80, 24)
+        e.prefs.english = true
+        replace_picture_name(mut e, "renamed")
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.note.contains("could not save") && body(e) == text
+        assert e.doc.undo_step() is .None && !e.doc.is_dirty()
+        assert std.sys.Fs.exists(old)? && !std.sys.Fs.exists("$folder/renamed.png")?
+        let path = "$folder/n.md"
+        std.sys.write_text(path, text)?
+        e = Editor.open(path)?
+        e.prefs.english = true
+        e.go(e.doc.end(), false)
+        e.insert("\nunsaved", false)
+        e.go(Pos { line: 0, col: 0 }, false)
+        replace_picture_name(mut e, "renamed")
+        std.sys.write_text(path, "changed on disk")?
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.note.contains("text changed on disk") && body(e) == "$text\nunsaved"
+        assert e.doc.is_dirty() && std.sys.Fs.read_text(path)? == "changed on disk"
+        assert std.sys.Fs.exists(old)? && !std.sys.Fs.exists("$folder/renamed.png")?
+        e.key('z', CTRL)
+        assert body(e) == text
+    }
+}

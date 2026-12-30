@@ -35,16 +35,22 @@ priv fn link_from(s: [u8], i: u64) -> Option<(u64, u64)> {
     .None
 }
 
-/// The address between the parentheses of a link, without its title.
-priv fn address_in(inside: str) -> str {
-    let t: view str = inside.trim()
+/// The address between the parentheses of a link, without its title or angle brackets.
+priv fn address_range(inside: str) -> (u64, u64) {
+    let a = inside.len() - std.text.trim_start_view(inside).len()
+    let t: view str = inside[a..inside.len()].trim()
     if t.starts_with("<") {
-        match try t.find_from(">", 0) { .Ok(at) => return t[1..at].clone(), .Err(_) => {} }
+        match try t.find_from(">", 0) { .Ok(at) => return (a + 1, a + at), .Err(_) => {} }
     }
     for mark in [" \"", " '", " ("] {
         match try t.find_from(mark, 0) { .Ok(at) => t = t[0..at].trim(), .Err(_) => {} }
     }
-    t.to_owned()
+    (a, a + t.len())
+}
+
+priv fn address_in(inside: str) -> str {
+    let (a, b) = address_range(inside)
+    inside[a..b].clone()
 }
 
 /// Where the link at byte `col` of a line leads: one written `[text](address)`, or a bare address.

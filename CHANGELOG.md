@@ -16,6 +16,7 @@ In the window:
 
 Everywhere:
 
+- **Rename a local picture** with Ctrl+Space on its line. Encre updates its links and saves the open file.
 - **Room under a new table** at the end of a text, to go on writing.
 
 ## 0.5.0 (2026-12-30)
