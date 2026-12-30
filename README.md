@@ -19,6 +19,18 @@ encre opens before you notice, shows your Markdown formatted while you write it,
 
 ![In a terminal, encre opens weekend.md; Ctrl+Space inserts a picture picked from a folder, then Ctrl+E hides the Markdown marks](docs/demo.gif)
 
+## Contents
+
+- [Why encre](#why-encre)
+- [What encre is not](#what-encre-is-not)
+- [Speed](#speed)
+- [Install](#install): [the window](#the-window), [updates](#updates), [remove it](#remove-it), [from the source](#from-the-source), [what some features need](#what-some-features-need)
+- [Menus](#menus)
+- [Shortcuts](#shortcuts): [files](#files), [editing](#editing), [Markdown](#markdown), [mouse](#mouse)
+- [Settings](#settings)
+- [Development](#development)
+- [License](#license)
+
 ## Why encre
 
 - **Instant.** 2.3 ms from launch to text on screen, against 3.3 ms for `nano` and 3.4 ms for `vi`; [its window](#speed) opens before those of GNOME Text Editor, Zed, Obsidian and VS Code.
