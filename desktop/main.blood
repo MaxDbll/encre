@@ -196,7 +196,11 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     editor.cols = size.cols
     editor.rows = size.rows
     editor.hint = true
-    if !headless { editor.find_place() }
+    let keeper = encre.Keeper.new()
+    if !headless {
+        editor.find_place()
+        let _ = keeper.recover(mut editor)
+    }
     draw_editor(mut editor, mut face, now, mut actions)
 
     let status: u8 = 0
@@ -216,10 +220,11 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     } else {
         render(mut face, editor, mut scene, mut window, false)
         editor.remember()
-        encre.Courier.leave(std.mem.replace(mut courier, edit(mut editor, mut face, mut window, mut scene)))
+        encre.Courier.leave(std.mem.replace(mut courier, edit(mut editor, mut keeper, mut face, mut window, mut scene)))
         editor.keep_place()
         editor.keep_size()
     }
+    encre.Keeper.leave(move keeper, editor)
     face.pane.release_gpu_media(mut window)
     scene.close()
     window.close()
@@ -228,7 +233,7 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     status
 }
 
-priv fn edit(mut editor: encre.Editor, mut face: Face, mut window: ui.Window, mut scene: ui.Scene<u8>) -> encre.Courier needs { ui.WindowHost, TitleBar, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut face: Face, mut window: ui.Window, mut scene: ui.Scene<u8>) -> encre.Courier needs { ui.WindowHost, TitleBar, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let events = Vec.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let actions: Vec<ui.terminal.PaneAction> = []
     let mouse = Mouse {}
@@ -285,8 +290,9 @@ priv fn edit(mut editor: encre.Editor, mut face: Face, mut window: ui.Window, mu
         let (data, changed) = encre.pump_pictures(mut editor, mut coming)
         if data is .Some(bytes) { face.pane.feed_deferred(bytes.view_of(), now, mut actions) }
         let (told, next) = editor.pump_news(mut courier, now)
-        back = next
-        if told { changed = true }
+        let (found, copy) = editor.pump_copy(mut keeper, now)
+        back = if next == 0 || (copy != 0 && copy < next) { copy } else { next }
+        if told || found { changed = true }
         if face.lit != 0 && now >= face.lit {
             face.lit = 0
             face.pane.feed_deferred("\x1b[5 q", now, mut actions)

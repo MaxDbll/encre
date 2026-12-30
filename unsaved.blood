@@ -1,0 +1,217 @@
+/// Copies of the text that is not saved yet, so that a crash or a power cut does not lose it. They
+/// stay beside the list of recent files, readable by their owner only, and go away with a save.
+namespace encre
+
+/// A copy is made after this long without a change, or this long after the first one.
+const COPY_REST_NS: u64 = 2_000_000_000
+const COPY_MOST_NS: u64 = 10_000_000_000
+
+/// How many copies may be left behind for one file before the older ones are ignored.
+const COPIES_MOST: u64 = 100
+
+/// Keeps the copy of the text of this window. Its lock tells the other windows that someone still
+/// uses it: the system frees it when encre stops, however that happens.
+pub linear struct Keeper {
+    /// The copy, empty as long as there is none, and its lock.
+    file: str = "",
+    lock: Option<std.sys.Fs.Lock> = .None,
+    /// The text it follows, how many changes the copy has, and how many were seen.
+    era: u64 = 0,
+    kept: u64 = 0,
+    seen: u64 = 0,
+    /// When the first change since the copy came, 0 for none, and the last one.
+    first: u64 = 0,
+    last: u64 = 0,
+    /// How long the last copy took: a huge text gets fewer of them.
+    took: u64 = 0,
+}
+
+pub fn Keeper.new() -> Keeper { Keeper {} }
+
+/// Where the copies are, `None` when there is nowhere to keep them.
+priv fn Editor.copies(e: Editor) -> Option<str> {
+    if e.recents_file.is_empty() { return .None }
+    let folder = above(e.recents_file) catch { _ => return .None }
+    .Some("$folder/unsaved")
+}
+
+/// What the names of the copies of a file start with. A text without a name has its own.
+fn copy_of(path: str) -> str {
+    let hash: u64 = 0xcbf2_9ce4_8422_2325
+    let bytes: [u8] = path
+    for b in bytes { hash = (hash ^ b.to_u64()).wrapping_mul(0x100_0000_01b3) }
+    "$hash-"
+}
+
+/// A copy: where the cursor was, the file as it was on disk, its path, then the text.
+priv struct Copy { at: Pos, modified: i64, len: u64, ext: str, path: str, text: str }
+
+priv fn Editor.copy_head(e: Editor) -> str {
+    let (modified, len) = if e.disk is .Some(d) { (d.modified.ns, d.len) } else { (0i64, 0u64) }
+    "encre 1\n${e.cur.line} ${e.cur.col} $modified $len ${e.full.len()}\n${e.ext}\n${e.full}\n"
+}
+
+priv fn read_copy(file: str) -> Option<Copy> needs { std.sys.Fs } {
+    let all = std.sys.Fs.read_text(file) catch { _ => return .None }
+    let ends: Vec<u64> = []
+    let from: u64 = 0
+    for _k in 0..3u64 {
+        let end = std.text.find_byte_in(all, from, all.len(), '\n')
+        if end >= all.len() { return .None }
+        ends.push(end)
+        from = end + 1
+    }
+    if all[0..ends[0]] != "encre 1" { return .None }
+    let line: str = all[ends[0] + 1..ends[1]].clone()
+    let numbers = line.split(" ")
+    if numbers.len() != 5 { return .None }
+    let size = std.num.parse_u64(numbers[4]) ?? all.len()
+    // Its length tells where the path ends, whatever is in it.
+    if size >= all.len() - from || all.byte(from + size) != '\n' { return .None }
+    .Some(Copy {
+        at: Pos { line: std.num.parse_u64(numbers[0]) ?? 0, col: std.num.parse_u64(numbers[1]) ?? 0 },
+        modified: std.num.parse_i64(numbers[2]) ?? 0,
+        len: std.num.parse_u64(numbers[3]) ?? 0,
+        ext: all[ends[1] + 1..ends[2]].clone(),
+        path: all[from..from + size].clone(),
+        text: all[from + size + 1..all.len()].clone(),
+    })
+}
+
+/// Removes the copy and gives its lock back.
+priv fn Keeper.drop(mut k: Keeper) needs { std.sys.Fs } {
+    if !k.file.is_empty() { std.sys.Fs.remove(k.file) catch { _ => {} } }
+    k.free()
+    k.first = 0
+}
+
+/// Lets go of the copy, which stays.
+fn Keeper.free(mut k: Keeper) needs { std.sys.Fs } {
+    let file = std.mem.take(mut k.file)
+    if std.mem.replace(mut k.lock, Option<std.sys.Fs.Lock>.None) is .Some(lock) {
+        std.sys.Fs.Lock.release(move lock)
+        std.sys.Fs.remove(lock_of(file)) catch { _ => {} }
+    }
+}
+
+/// Takes `file` for this window. False when another one has it.
+priv fn Keeper.hold(mut k: Keeper, file: str) -> bool needs { std.sys.Fs } {
+    let got = std.sys.Fs.try_lock_path(file) catch { _ => return false }
+    match move got {
+        .Some(lock) => {
+            k.free()
+            if std.mem.replace(mut k.lock, Option.Some(move lock)) is .Some(old) { std.sys.Fs.Lock.release(move old) }
+            k.file = file.clone()
+            true
+        },
+        .None => false,
+    }
+}
+
+/// The file that `Fs.lock_path` makes beside `file`.
+priv fn lock_of(file: str) -> str {
+    let name = std.path.file_name(file) catch { _ => return "" }
+    "${above(file) catch { _ => return "" }}/.$name.lock"
+}
+
+/// Writes the copy. Without a place for it, encre goes on as before.
+priv fn Keeper.write(mut k: Keeper, e: Editor) needs { std.sys.Fs, std.sys.Clock } {
+    let began = std.sys.Clock.now()
+    k.kept = e.doc.changes
+    k.first = 0
+    if k.file.is_empty() {
+        let .Some(folder) = e.copies() else { return }
+        std.sys.Fs.make_dir_all(folder) catch { _ => return }
+        let file = "$folder/${copy_of(e.full)}${std.sys.Clock.wall().ns}"
+        if !k.hold(file) { return }
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str(e.copy_head())
+    out.push_bytes(e.doc.to_bytes().view_of())
+    write_file(k.file, out.view_of(), 0o600) catch { _ => {} }
+    k.took = std.sys.Clock.now().saturating_sub(began)
+}
+
+/// Takes back what an encre that stopped too soon had of this text. It counts as one change, so
+/// that Ctrl+Z goes back to the file. Whether there was something.
+pub fn Keeper.recover(mut k: Keeper, mut e: Editor) -> bool needs { std.sys.Fs } {
+    k.era = e.era
+    let .Some(folder) = e.copies() else { return false }
+    let names: Vec<str> = []
+    let mine = copy_of(e.full)
+    for d in std.sys.Fs.list(folder) catch { _ => return false } {
+        if d.name.starts_with(mine) && names.len() < COPIES_MOST { names.push(d.name.clone()) }
+    }
+    // The newest first: the rest of the name is a time.
+    names.sort()
+    for i in 0..names.len() {
+        let name = names[names.len() - 1 - i].clone()
+        let file = "$folder/$name"
+        // Another window still has it.
+        if !k.hold(file) { continue }
+        let .Some(copy) = read_copy(file) else { k.free(); continue }
+        if copy.path != e.full { k.free(); continue }
+        // Saved after all, by something else.
+        let lost: [u8] = copy.text
+        if e.doc.to_bytes().view_of() == lost { k.drop(); continue }
+        e.take_copy(copy)
+        k.kept = e.doc.changes
+        k.seen = k.kept
+        return true
+    }
+    false
+}
+
+priv fn Editor.take_copy(mut e: Editor, copy: Copy) {
+    if e.path.is_empty() {
+        e.ext = copy.ext.clone()
+        e.doc.crlf = copy.text.contains("\r\n")
+    }
+    let end = e.doc.end()
+    e.change(Pos { line: 0, col: 0 }, end, if e.doc.crlf { copy.text.replace("\r\n", "\n") } else { copy.text.clone() }, false)
+    e.go(copy.at, false)
+    let moved = if e.disk is .Some(d) { d.modified.ns != copy.modified || d.len != copy.len } else { false }
+    e.note = if e.path.is_empty() { e.t("Texte non enregistré retrouvé. Ctrl+Z l'enlève", "Unsaved text is back. Ctrl+Z takes it away") }
+        else if moved { e.t("Texte non enregistré retrouvé, mais le fichier a changé depuis. Ctrl+Z revient au fichier", "Unsaved text is back, but the file has changed since. Ctrl+Z goes back to the file") }
+        else { e.t("Texte non enregistré retrouvé. Ctrl+Z revient au fichier", "Unsaved text is back. Ctrl+Z goes back to the file") }
+}
+
+/// Moves on what concerns the copy, once a frame. Whether the screen changes, and when to come back,
+/// 0 for never.
+pub fn Editor.pump_copy(mut e: Editor, mut k: Keeper, now: u64) -> (bool, u64) needs { std.sys.Fs, std.sys.Clock } {
+    if e.era != k.era {
+        // Another text: the one before was saved or given up.
+        k.drop()
+        k.era = e.era
+        k.kept = 0
+        k.seen = 0
+        if !e.path.is_empty() && k.recover(mut e) { return (true, 0) }
+    }
+    if !e.is_unsaved() {
+        k.drop()
+        k.kept = e.doc.changes
+        k.seen = k.kept
+        return (false, 0)
+    }
+    if e.doc.changes == k.kept { return (false, 0) }
+    if e.doc.changes != k.seen {
+        k.seen = e.doc.changes
+        k.last = now
+        if k.first == 0 { k.first = now }
+    }
+    let due = std.num.min(k.last + COPY_REST_NS + k.took * 20, k.first + COPY_MOST_NS + k.took * 200)
+    if now < due { return (false, due) }
+    k.write(e)
+    (false, 0)
+}
+
+/// Ends it. A text that was saved or given up leaves nothing; one that lost its terminal stays.
+pub fn Keeper.leave(move k: Keeper, e: Editor) needs { std.sys.Fs, std.sys.Clock } {
+    if e.done || !e.is_unsaved() { k.drop() }
+    else {
+        if e.doc.changes != k.kept { k.write(e) }
+        k.free()
+    }
+    let Keeper { lock, .. } = move k
+    if move lock is .Some(left) { std.sys.Fs.Lock.release(move left) }
+}

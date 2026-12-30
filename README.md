@@ -27,7 +27,7 @@ encre opens before you notice, shows your Markdown formatted while you write it,
 - [Install](#install): [the window](#the-window), [updates](#updates), [remove it](#remove-it), [from the source](#from-the-source), [what some features need](#what-some-features-need)
 - [Menus](#menus)
 - [Shortcuts](#shortcuts): [files](#files), [editing](#editing), [Markdown](#markdown), [mouse](#mouse)
-- [Settings](#settings)
+- [Settings](#settings): [unsaved text](#unsaved-text)
 - [Development](#development)
 - [License](#license)
 
@@ -37,6 +37,7 @@ encre opens before you notice, shows your Markdown formatted while you write it,
 - **Nothing to learn.** Ctrl+S, Ctrl+Z, Shift to select, a mouse that works, and a menu bar when you want one.
 - **Markdown as you mean it.** Headings, bold, code and pictures show formatted, with the marks in grey. Ctrl+E hides the marks and draws the tables and to-do boxes; only the line you are on then shows its own.
 - **Your files stay yours.** Plain text, no account. Pictures from the web load only when you click, and all encre asks by itself is [the number of its last version](#updates), once a day, if you let it.
+- **A crash loses little.** encre keeps a copy of what you have not saved, and [brings it back](#unsaved-text) the next time.
 - **Code too.** Syntax colours for more than twenty languages.
 
 With the marks hidden:
@@ -250,6 +251,12 @@ updates = tell
 
 The last 10 files, with the place of the cursor, are kept in `~/.local/state/encre/recents` (on Windows, `%LOCALAPPDATA%\encre\recents`). "Clear this list" in the recent files (Ctrl+R) empties it.
 
+### Unsaved text
+
+encre copies the text you have not saved two seconds after your last key, and every ten seconds while you keep typing (less often for a text of tens of megabytes). After a crash or a power cut, open the same file again: the text is back, and Ctrl+Z returns to the file as it was. A text without a name comes back when you open encre without a file.
+
+The copies are in `~/.local/state/encre/unsaved` (on Windows, `%LOCALAPPDATA%\encre\unsaved`), readable by you alone on Linux and macOS. A copy goes away when you save, or when you choose not to.
+
 The colours of `encre-window` are in `window/kitty.conf`, after blood-lang.org. In any other terminal, encre uses the colours of that terminal.
 
 ## Development
@@ -272,6 +279,7 @@ To release a version, change its number in `package.blood`, `desktop/package.blo
 | `editor.blood` | the state, edits, keys and mouse |
 | `screen.blood` | cutting lines into rows, and drawing |
 | `files.blood` | opening, saving, folders and recent files |
+| `unsaved.blood` | the copies of what is not saved |
 | `menus.blood` | the menu bar, the lists and the page of shortcuts |
 | `settings.blood` | what the menus choose, and its file |
 | `update.blood` | new versions |

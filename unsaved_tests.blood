@@ -1,0 +1,168 @@
+namespace encre
+
+const SECOND: u64 = 1_000_000_000
+
+/// The copies there are, without their locks.
+priv fn copies_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for d in std.sys.Fs.list(folder) catch { _ => return out } { if !d.name.starts_with(".") { out.push(d.name.clone()) } }
+    out
+}
+
+priv fn started(path: str) -> Editor needs { std.sys.Fs } {
+    let e = open_at(path)
+    e.recents_file = "/h/state/recents"
+    e
+}
+
+/// Types, then lets the time pass that makes a copy.
+priv fn typed(mut e: Editor, mut k: Keeper, text: str) needs { std.sys.Fs, std.sys.Clock } {
+    for c in text.chars() { e.key(c, 0) }
+    let _ = e.pump_copy(mut k, 100 * SECOND)
+    let _ = e.pump_copy(mut k, 103 * SECOND)
+}
+
+/// What a crash does: the lock is free again, and the copy stays.
+priv fn crash(move k: Keeper) needs { std.sys.Fs } {
+    k.free()
+    let Keeper { lock, .. } = move k
+    if move lock is .Some(left) { std.sys.Fs.Lock.release(move left) }
+}
+
+test "a text that was not saved comes back after a crash, and Ctrl+Z goes back to the file" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        put("/h/a.md", "un\r\ndeux")
+        let e = started("/h/a.md")
+        let k = Keeper.new()
+        assert !k.recover(mut e)
+        typed(mut e, mut k, "très ")
+        assert copies_in("/h/state/unsaved").len() == 1
+        crash(move k)
+        let f = started("/h/a.md")
+        let l = Keeper.new()
+        assert l.recover(mut f)
+        assert (f.doc.to_bytes().to_str() ?? "?") == "très un\r\ndeux" && f.cur == (Pos { line: 0, col: 6 })
+        assert f.is_unsaved() && f.note.starts_with("Texte non enregistré retrouvé. Ctrl+Z revient")
+        // Another window with the same file leaves it alone.
+        let g = started("/h/a.md")
+        let m = Keeper.new()
+        assert !m.recover(mut g) && body(g) == "un\r\ndeux"
+        Keeper.leave(move m, g)
+        assert copies_in("/h/state/unsaved").len() == 1
+        f.key('z', terminal.MOD_CTRL)
+        assert body(f) == "un\r\ndeux" && !f.is_unsaved()
+        let _ = f.pump_copy(mut l, 200 * SECOND)
+        assert copies_in("/h/state/unsaved").is_empty() && (std.sys.Fs.list("/h/state/unsaved") catch { _ => [] }).is_empty()
+        Keeper.leave(move l, f)
+    }
+}
+
+test "a text without a name comes back in the next empty window, with its kind" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let e = started("")
+        e.ext = "py"
+        let k = Keeper.new()
+        let _ = k.recover(mut e)
+        typed(mut e, mut k, "été")
+        crash(move k)
+        // Not in a file's window.
+        put("/h/b.md", "b")
+        let f = started("/h/b.md")
+        let l = Keeper.new()
+        assert !l.recover(mut f)
+        Keeper.leave(move l, f)
+        let g = started("")
+        let m = Keeper.new()
+        assert m.recover(mut g) && body(g) == "été" && g.ext == "py" && g.note.ends_with("Ctrl+Z l'enlève")
+        // Once saved, nothing stays.
+        g.path = "/h/c.py"
+        g.full = "/h/c.py"
+        g.save()
+        let _ = g.pump_copy(mut m, 300 * SECOND)
+        assert !g.is_unsaved() && copies_in("/h/state/unsaved").is_empty()
+        Keeper.leave(move m, g)
+    }
+}
+
+test "copies wait for a rest, but not for ever, and follow the text of the window" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        put("/h/a.md", "un")
+        put("/h/b.md", "deux")
+        let e = started("/h/a.md")
+        let k = Keeper.new()
+        let _ = k.recover(mut e)
+        assert e.pump_copy(mut k, SECOND) == (false, 0)
+        let at: u64 = 10
+        // Never two seconds without a key.
+        while at < 19 {
+            e.key('x', 0)
+            assert e.pump_copy(mut k, at * SECOND).1 > at * SECOND && copies_in("/h/state/unsaved").is_empty()
+            at += 1
+        }
+        e.key('x', 0)
+        assert e.pump_copy(mut k, 20 * SECOND) == (false, 0) && copies_in("/h/state/unsaved").len() == 1
+        // Given up for another file: gone.
+        e.leave(.Open { path: "/h/b.md", heading: "" })
+        e.key('n', 0)
+        assert body(e) == "deux"
+        let _ = e.pump_copy(mut k, 21 * SECOND)
+        assert copies_in("/h/state/unsaved").is_empty()
+        // Quitting without saving, too.
+        typed(mut e, mut k, "y")
+        assert copies_in("/h/state/unsaved").len() == 1
+        e.key('q', terminal.MOD_CTRL)
+        e.key('n', 0)
+        assert e.done
+        Keeper.leave(move k, e)
+        assert copies_in("/h/state/unsaved").is_empty()
+        // A terminal that goes away keeps the last keys.
+        let f = started("/h/b.md")
+        let l = Keeper.new()
+        let _ = l.recover(mut f)
+        f.key('z', 0)
+        Keeper.leave(move l, f)
+        let g = started("/h/a.md")
+        let m = Keeper.new()
+        let _ = m.recover(mut g)
+        // Opened from inside, it comes back as well.
+        g.leave(.Open { path: "/h/b.md", heading: "" })
+        assert g.pump_copy(mut m, 30 * SECOND) == (true, 0) && body(g) == "zdeux"
+        g.done = true
+        Keeper.leave(move m, g)
+    }
+}
+
+test "a file changed since is told, one saved elsewhere is not, and a broken copy does nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        put("/h/a.md", "un")
+        let e = started("/h/a.md")
+        let k = Keeper.new()
+        let _ = k.recover(mut e)
+        typed(mut e, mut k, "x")
+        crash(move k)
+        put("/h/a.md", "un autre")
+        let f = started("/h/a.md")
+        let l = Keeper.new()
+        assert l.recover(mut f) && f.note.contains("le fichier a changé depuis") && body(f) == "xun"
+        crash(move l)
+        put("/h/a.md", "xun")
+        let g = started("/h/a.md")
+        let m = Keeper.new()
+        assert !m.recover(mut g) && copies_in("/h/state/unsaved").is_empty() && g.note.is_empty()
+        Keeper.leave(move m, g)
+        for bad in ["", "encre 1\n", "encre 1\n0 0 0 0 7\nmd\n/h/a.m", "encre 1\n0 0 0 0 999\nmd\n/h/a.md\nx", "encre 1\nx\nmd\n/h/a.md\nx", "encre 2\n0 0 0 0 7\nmd\n/h/a.md\nx", "encre 1\n0 0 0 0 7\nmd\n/h/b.md\nx"] {
+            put("/h/state/unsaved/${copy_of("/h/a.md")}1", bad)
+            let b = started("/h/a.md")
+            let n = Keeper.new()
+            assert !n.recover(mut b) && body(b) == "xun"
+            Keeper.leave(move n, b)
+        }
+        // A cursor past the end of the text stays inside it.
+        put("/h/state/unsaved/${copy_of("/h/a.md")}2", "encre 1\n99 99 0 0 7\nmd\n/h/a.md\na\nbc")
+        let c = started("/h/a.md")
+        let o = Keeper.new()
+        assert o.recover(mut c) && c.cur == (Pos { line: 1, col: 2 })
+        c.done = true
+        Keeper.leave(move o, c)
+    }
+}

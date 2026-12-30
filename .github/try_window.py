@@ -141,3 +141,31 @@ click(-69, 20)
 wait("comes back", lambda: not user.IsZoomed(handle) and bounds()[2] - bounds()[0] == before[2] - before[0])
 click(-23, 20)
 wait("closes", lambda: encre.poll() == 0)
+
+# Stopped at once, as a crash or a power cut would, with text that is not saved.
+def again():
+    global handle
+    program = subprocess.Popen([app, note], env=env)
+    handle = ctypes.c_void_p(wait("opens again", lambda: program.poll() is None and user.FindWindowW(None, "encre")))
+    time.sleep(1.5)
+    user.SetForegroundWindow(handle)
+    time.sleep(0.5)
+    return program
+
+
+saved = note.read_bytes()
+copies = root / "local" / "encre" / "unsaved"
+encre = again()
+press(END)
+press(ord("X"))
+wait("keeps a copy of what is not saved", lambda: any(not c.name.startswith(".") for c in copies.glob("*")))
+time.sleep(0.5)
+encre.kill()
+encre.wait()
+assert note.read_bytes() == saved
+encre = again()
+look("recovered")
+press(CTRL, ord("S"))
+wait("brings it back after a crash", lambda: note.read_bytes() == saved.replace("collé@".encode(), "collé@x".encode()))
+wait("and keeps nothing once saved", lambda: not list(copies.glob("*")))
+encre.kill()
