@@ -210,12 +210,14 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | Ctrl+Space | insert a table, to-do box, code block, quote, heading, link… |
 | Ctrl+Space, then `link` | type or paste the address, then press Enter to use the selection or the address as the link text |
 | Tab, Shift+Tab in a link or picture | Tab selects the address, then moves after the link. Shift+Tab from the address selects the text |
+| Alt+Shift+F, or Edit → Format | format the whole text: tables lined up, one empty line around titles, no stray blanks. What the text means stays, and one Ctrl+Z gives it back |
 | Ctrl+B, Ctrl+I | bold, italic |
 | Ctrl+T, or a click on the box | tick a to-do |
 | Enter, Tab in a list | continue the list (an empty item ends it), make a sub-item |
 | Tab, Shift+Tab in a table | next and previous cell; columns line up again, and a row is added after the last |
 | Ctrl+Space, then `image` | pick a picture from your folders; type `~/` or `/` to jump |
 | Ctrl+Space then Enter on a local picture | rename the file, update its links, and save the text if it already has a file |
+| Ctrl+Space or a right click on a picture from another folder | `Copy next to the file`: a copy goes beside the text under a free name, and the link leads there. The first picture stays |
 | Ctrl+V (Cmd+V on macOS) with a copied picture, or drop a picture file | insert the picture. A clipboard paste takes text first, or saves the picture as a PNG beside the Markdown file. Without a file yet, encre keeps the picture [until you save](#unsaved-text) |
 | Ctrl+Space then Enter in a table, or a right click | add, delete, move or align its rows and columns, or format it |
 | Alt+←/→ (Option on a Mac) on a picture | make it smaller or larger; the width is kept in the text, as `![name\|400](photo.png)` |
@@ -302,6 +304,7 @@ To release a version, change its number in `package.blood`, `desktop/package.blo
 | `settings.blood` | what the menus choose, and its file |
 | `update.blood` | new versions |
 | `markdown.blood` | help with writing Markdown, and the insert menu |
+| `format.blood` | formatting a whole Markdown text |
 | `links.blood` | following links, and the list of headings |
 | `pictures.blood` | pictures under the text |
 | `colours.blood` | syntax colours, Markdown included |
