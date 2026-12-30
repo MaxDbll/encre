@@ -138,8 +138,7 @@ priv fn respond(mut editor: encre.Editor, window: ui.Window) needs { std.sys.Fs,
         let text = window.clipboard_read()
         let picture: Option<Vec<u8>> = if !editor.takes_picture() { .None }
             else if std.os.macos() { mac_picture(text) }
-            else if text.is_none() { encre.copied_picture() }
-            else { .None }
+            else { encre.copied_picture() }
         if move picture is .Some(png) { editor.paste_png(png) }
         else { editor.paste_clip(text) }
     }

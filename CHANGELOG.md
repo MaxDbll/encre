@@ -4,7 +4,7 @@ What each version brings. The programs are on the [releases page](https://github
 
 ## Next
 
-- **Ctrl+V pastes copied pictures in the window on macOS and Windows**, with Cmd+V also supported on macOS. Text takes priority when the clipboard has both.
+- **Ctrl+V inserts a copied picture** in the window on macOS (Cmd+V too) and Windows, as on Linux.
 
 ## 0.6.0 (2026-12-30)
 
