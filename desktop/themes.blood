@@ -6,6 +6,18 @@ priv struct Paint { theme: ui.terminal.Theme, tints: encre.Tints, light: bool = 
 
 priv fn hex(c: u32) -> vt.Rgb { vt.Rgb { r: (c >> 16 & 255).to_u8(), g: (c >> 8 & 255).to_u8(), b: (c & 255).to_u8() } }
 
+/// A colour as `#rrggbb`.
+priv fn web(c: vt.Rgb) -> str {
+    let digits = "0123456789abcdef"
+    let out = "#"
+    for v in [c.r, c.g, c.b] {
+        let (a, b) = ((v / 16).to_u64(), (v % 16).to_u64())
+        out.push(digits[a..a + 1])
+        out.push(digits[b..b + 1])
+    }
+    out
+}
+
 priv fn tint(c: u32) -> terminal.Color {
     let c = hex(c)
     terminal.rgb(c.r, c.g, c.b)

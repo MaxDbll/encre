@@ -10,6 +10,7 @@ In the window:
 - **Line spacing**: tight, airy or very airy (View → Line spacing).
 - **Menus that float**, with round corners, over the text.
 - **A scroll bar** that shows while the text moves.
+- **A cursor you can see** on the red of a title.
 - **Colours as your system goes**, light or dark (View → Colours).
 
 ## 0.5.0 (2026-12-30)
