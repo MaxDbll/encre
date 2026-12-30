@@ -1,0 +1,88 @@
+namespace encre
+
+test "the files of the system go to the free window first, then each to its own" {
+    provide { std.sys.MemFs } {
+        for name in ["/n/a.md", "/n/deux mots é #.md", "/n/c.txt"] { put(name, "texte") }
+        let all: Vec<str> = ["/n/a.md", "/n", "/n/deux mots é #.md", "/n/perdu.md", "/n/c.txt"]
+        let s = share(all, true)
+        assert s.here == .Some("/n/a.md") && s.apart == ["/n/deux mots é #.md", "/n/c.txt"] && s.gone == ["/n/perdu.md"] && s.left == 0
+        let s = share(all, false)
+        assert s.here is .None && s.apart == ["/n/a.md", "/n/deux mots é #.md", "/n/c.txt"] && s.gone == ["/n/perdu.md"]
+        let s = share(["/n"], true)
+        assert s.here is .None && s.apart.is_empty() && s.gone.is_empty()
+    }
+}
+
+test "at most twenty files open at once" {
+    provide { std.sys.MemFs } {
+        let all: Vec<str> = []
+        for i in 0..23u64 {
+            put("/n/$i.md", "$i")
+            all.push("/n/$i.md")
+        }
+        let s = share(all, true)
+        assert s.here == .Some("/n/0.md") && s.apart.len() == 19 && s.apart[18] == "/n/19.md" && s.left == 3
+        let s = share(all, false)
+        assert s.apart.len() == 20 && s.apart[19] == "/n/19.md" && s.left == 3
+        let e = Editor.open("")?
+        assert e.receive(all).len() == 19
+        assert e.path == "/n/0.md" && e.note == "Les 20 premiers fichiers sur 23 sont ouverts"
+        e.prefs.english = true
+        assert e.receive(all).len() == 20
+        assert e.path == "/n/0.md" && e.note == "Only the first 20 of 23 files are open"
+    }
+}
+
+test "a file takes an empty window and keeps what belongs to it" {
+    provide { std.sys.MemFs } {
+        put("/n/a.md", "bonjour")
+        let e = Editor.open("")?
+        e.in_window = true
+        e.floating = true
+        assert e.is_free()
+        assert e.receive(["/n/a.md"]).is_empty()
+        assert e.path == "/n/a.md" && e.doc.lines[0] == "bonjour" && e.note.is_empty()
+        assert e.in_window && e.floating && !e.is_free()
+    }
+}
+
+test "a window in use keeps its text" {
+    provide { std.sys.MemFs } {
+        put("/n/a.md", "bonjour")
+        let e = Editor.open("")?
+        e.insert("en cours", true)
+        assert !e.is_free()
+        assert e.receive(["/n/a.md"]) == ["/n/a.md"]
+        assert e.path.is_empty() && e.doc.lines[0] == "en cours" && e.prompt is .None && e.note.is_empty()
+        // Empty again, but someone wrote in it.
+        let _ = e.doc.undo_step()
+        assert e.is_blank() && !e.is_free()
+        // A menu, a question or a page over the text.
+        let f = Editor.open("")?
+        f.ask(.Find)
+        assert !f.is_free()
+        let g = Editor.open("")?
+        g.panel = .Keys
+        assert !g.is_free()
+        let h = Editor.open("")?
+        h.ask_open()
+        assert h.menu.is_some() && !h.is_free()
+    }
+}
+
+test "a file that is gone or is not text is told, and never made" {
+    provide { std.sys.MemFs } {
+        let e = Editor.open("")?
+        e.prefs.english = true
+        assert e.receive(["/n/perdu.md"]).is_empty()
+        assert e.is_free() && e.note == "/n/perdu.md is no longer there" && !is_there("/n/perdu.md")
+        std.sys.Fs.make_dir_all("/n")?
+        let odd: [u8] = b"\xff\xfe\x00"
+        write_file("/n/image.md", odd, 0o644)?
+        assert e.receive(["/n/image.md"]).is_empty()
+        assert e.is_free() && e.note == "/n/image.md is not text"
+        e.insert("x", true)
+        assert e.receive(["/n/image.md", "/n/perdu.md"]).is_empty()
+        assert e.note == "/n/image.md is not text. /n/perdu.md is no longer there"
+    }
+}

@@ -238,6 +238,7 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     let daylight = Daylight {}
     daylight.recall(editor)
     let look = daylight.look(editor.prefs.look)
+    if !headless { mac_listen() }
     let window = ui.Window.open(WIDTH, HEIGHT, "encre", side(look), mode)
     if !window.is_open() {
         std.sys.Stdio.eprintln("encre-desktop: cannot open window")
@@ -257,6 +258,16 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     face.top.feed_deferred("\x1b[?1049h", now, mut actions)
     editor.cols = size.cols
     editor.rows = size.rows
+    let events = Vec.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let early: u64 = 0
+    if std.os.macos() && !headless {
+        // The file that launches encre shows at once, without the welcome before it. A window that
+        // was given its file has nothing more to take yet: the system could only name it again.
+        early = window.poll(0, mut events.view_of_mut())
+        let given = !editor.path.is_empty()
+        let paths = mac_paths()
+        if !given { open_paths(mut editor, paths) }
+    }
     editor.hint = true
     let keeper = encre.Keeper.new()
     if !headless {
@@ -281,8 +292,10 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
         }
     } else {
         render(mut face, editor, mut scene, mut window, false)
+        // macOS forgets to show a window whose program is given a file before its first draw.
+        if std.os.macos() { window.set_visible(true) }
         editor.remember()
-        encre.Courier.leave(std.mem.replace(mut courier, edit(mut editor, mut keeper, mut daylight, mut face, mut window, mut scene)))
+        encre.Courier.leave(std.mem.replace(mut courier, edit(mut editor, mut keeper, mut daylight, mut face, mut window, mut scene, move events, early)))
         editor.keep_place()
         editor.keep_size()
     }
@@ -296,8 +309,9 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     status
 }
 
-priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: Daylight, mut face: Face, mut window: ui.Window, mut scene: ui.Scene<u8>) -> encre.Courier needs { ui.WindowHost, encre.Win, TitleBar, Mac, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
-    let events = Vec.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: Daylight, mut face: Face, mut window: ui.Window, mut scene: ui.Scene<u8>, move events: Vec<ui.engine.HostEvent>, early: u64) -> encre.Courier needs { ui.WindowHost, encre.Win, TitleBar, Mac, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    // What came before the first draw.
+    let waiting = early
     let actions: Vec<ui.terminal.PaneAction> = []
     let mouse = Mouse {}
     let coming: Option<encre.Fetch> = .None
@@ -313,7 +327,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         if face.lit != 0 { wait = std.num.min(wait, (face.lit.saturating_sub(now) + 999_999) / 1_000_000) }
         if face.moving.is_some() { wait = std.num.min(wait, GLIDE_FRAME) }
         if face.rail.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
-        let count = window.poll(wait, mut events.view_of_mut())
+        let count = if waiting > 0 { std.mem.take(mut waiting) } else { window.poll(wait, mut events.view_of_mut()) }
         now = std.sys.Clock.now()
         let redraw = false
         for index in 0..count {
@@ -339,6 +353,10 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
             if editor.done { break }
         }
         if editor.done { break }
+        if std.os.macos() {
+            let paths = mac_paths()
+            if !paths.is_empty() { open_paths(mut editor, paths); redraw = true }
+        }
         if count == 0 { editor.keep_size() }
         let old_size = face.pane.term.size()
         if editor.prefs.size != face.size || editor.prefs.spacing != face.spacing {
@@ -390,6 +408,18 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
     }
     encre.stop_fetch(move coming)
     courier
+}
+
+/// Opens the files from the Finder: here when the window is free, else each in a window of its own.
+priv fn open_paths(mut editor: encre.Editor, paths: Vec<str>) needs { Mac, std.sys.Fs, std.sys.Process } {
+    let apart = editor.receive(paths)
+    if apart.is_empty() { return }
+    let program = mac_program() ?? ""
+    for path in apart {
+        if program.is_empty() || !encre.run_apart(program, path) {
+            editor.note = if editor.prefs.english { "Cannot open a window for $path" } else { "Impossible d'ouvrir une fenêtre pour $path" }
+        }
+    }
 }
 
 pub fn main() -> u8 {

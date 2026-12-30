@@ -6,6 +6,8 @@ What each version brings. The programs are on the [releases page](https://github
 
 - **Paste a picture before you save**: Ctrl+V shows it at once in a text without a file. The first save puts it beside the file, and it comes back with the text after a crash.
 - **A save that was refused** because the file exists no longer hides the unsaved text after a crash: open that file to get it back.
+- **Open a text from the Finder** on macOS, with "Open With" or a drop on the icon of encre in the Dock. It takes an empty window, or gets a new one: a text in progress stays where it is.
+- **Menus go on floating** in the window after you open another file.
 
 ## 0.6.1 (2026-12-30)
 

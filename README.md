@@ -105,6 +105,8 @@ encre notes.md     # in the terminal you are in
 encreui notes.md   # in its own window
 ```
 
+On macOS, a text also opens from the Finder: right-click it, then **Open With → encre**, or drop it on the icon of encre in the Dock. It takes the window when that one is empty, else a new one. encre does not make itself the default for any file; to choose it for a double click, use **Get Info → Open with** in the Finder.
+
 | | Needs | Where the icon is |
 |---|---|---|
 | Linux | a 64-bit PC (x86-64); for the window, a system from 2022 or later (glibc 2.35) | the applications menu |
@@ -303,10 +305,10 @@ To release a version, change its number in `package.blood`, `desktop/package.blo
 | `links.blood` | following links, and the list of headings |
 | `pictures.blood` | pictures under the text |
 | `colours.blood` | syntax colours, Markdown included |
-| `session.blood` | what goes on beside the keys: pictures from the web, other programs |
+| `session.blood` | what goes on beside the keys: pictures from the web, other programs, files from the Finder |
 | `paths.blood`, `windows.blood` | paths, and what is particular to Windows |
 | `main.blood` | the terminal loop |
-| `desktop/` | the window; its colours are in `themes.blood`, its menus in `sheets.blood` |
+| `desktop/` | the window; its colours are in `themes.blood`, its menus in `sheets.blood`, what is particular to macOS in `mac.blood` |
 | `install.sh`, `install.ps1` | the installers |
 
 </details>

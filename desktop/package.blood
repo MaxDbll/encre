@@ -25,6 +25,10 @@ Package {
             "generalPasteboard", "stringWithUTF8String:", "dataForType:", "data", "setData:", "length",
             "getBytes:length:", "imageRepWithData:", "pixelsWide", "pixelsHigh", "dictionary",
             "representationUsingType:properties:",
+            "objc_getClass", "sel_registerName", "class_addMethod", "objc_setAssociatedObject", "objc_getAssociatedObject",
+            "encre_open_addresses", "encre_queue_addresses", "encre_write_paths",
+            "NSMutableArray", "NSBundle", "array", "count", "objectAtIndex:", "addObjectsFromArray:", "removeAllObjects",
+            "isFileURL", "path", "dataUsingEncoding:", "appendData:", "increaseLengthBy:", "mainBundle", "executablePath",
         ]
         windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }

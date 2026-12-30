@@ -15,3 +15,14 @@ test "copied text comes before a copied picture" {
         if !std.os.macos() { assert mac_picture(.None) is .None }
     }
 }
+
+test "the paths from the Finder end with a zero" {
+    assert split_paths(b"").is_empty()
+    assert split_paths(b"/n/a b.md\0/n/\xc3\xa9 #.txt\0") == ["/n/a b.md", "/n/é #.txt"]
+    // Without its end, it is not a whole path.
+    assert split_paths(b"/n/a.md\0\0/n/b") == ["/n/a.md"]
+}
+
+test "nothing comes from the Finder without asking" {
+    provide { Mac } { assert mac_paths().is_empty() }
+}

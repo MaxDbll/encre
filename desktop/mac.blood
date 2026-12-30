@@ -1,4 +1,5 @@
-/// The copied picture on macOS, which the system gives as a PNG or turns into one from a TIFF.
+/// What encre asks macOS itself: the copied picture, which the system gives as a PNG or turns into one
+/// from a TIFF, and the files opened from the Finder, which come as a message to the program.
 namespace encre_desktop
 
 /// The most bytes taken from the clipboard, or written beside the text.
@@ -10,6 +11,9 @@ priv const MOST_SIDE: i64 = 16384
 priv const MOST_PIXELS: i64 = 67_108_864
 /// `NSBitmapImageFileTypePNG`.
 priv const AS_PNG: u64 = 4
+/// `NSUTF8StringEncoding`, and `OBJC_ASSOCIATION_RETAIN_NONATOMIC`.
+priv const AS_UTF8: u64 = 4
+priv const KEPT: u64 = 1
 
 @derive(Copy)
 @repr(transparent)
@@ -42,6 +46,22 @@ struct MacOptions { priv raw: u64 }
 @derive(Copy)
 @repr(transparent)
 struct MacThrown { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+struct MacObject { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+struct MacSelector { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+struct MacList { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+struct MacAddress { priv raw: u64 }
 
 /// Every object it gives belongs to the pool, except what was thrown, which is ours to release.
 extern service Mac {
@@ -108,6 +128,69 @@ extern service Mac {
     @target(os: "macos")
     @objc("representationUsingType:properties:")
     priv fn encoded(bitmap: MacBitmap, kind: u64, options: MacOptions) -> Option<MacData>
+    @target(os: "macos")
+    priv fn class_named(name: std.ffi.CStr) -> Option<MacClass> = "objc_getClass"
+    @target(os: "macos")
+    priv fn selector(name: std.ffi.CStr) -> MacSelector = "sel_registerName"
+    @target(os: "macos")
+    priv fn add_method(class: MacClass, name: MacSelector, body: std.ffi.CFn<fn(MacObject, MacSelector, MacObject, Option<MacList>) -> ()>, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    @target(os: "macos")
+    priv fn keep(owner: MacClass, key: MacSelector, list: MacList, how: u64) = "objc_setAssociatedObject"
+    @target(os: "macos")
+    priv fn kept(owner: MacClass, key: MacSelector) -> Option<MacList> = "objc_getAssociatedObject"
+    @target(os: "macos")
+    priv fn guarded_list(body: std.ffi.CFn<fn(Option<MacList>) -> ()>, to: Option<MacList>, mut thrown: Option<MacThrown>) -> i32 = "blood_objc_try"
+    @target(os: "macos")
+    @c_symbol("encre_open_addresses")
+    priv fn opener() -> std.ffi.CFn<fn(MacObject, MacSelector, MacObject, Option<MacList>) -> ()>
+    @target(os: "macos")
+    @c_symbol("encre_queue_addresses")
+    priv fn queuer() -> std.ffi.CFn<fn(Option<MacList>) -> ()>
+    @target(os: "macos")
+    @c_symbol("encre_write_paths")
+    priv fn writer() -> std.ffi.CFn<fn(Option<MacData>) -> ()>
+    @target(os: "macos")
+    @objc_class("NSMutableArray")
+    priv fn lists() -> MacClass
+    @target(os: "macos")
+    @objc_class("NSBundle")
+    priv fn bundles() -> MacClass
+    @target(os: "macos")
+    @objc("array")
+    priv fn no_list(class: MacClass) -> Option<MacList>
+    @target(os: "macos")
+    @objc("count")
+    priv fn count(list: MacList) -> u64
+    @target(os: "macos")
+    @objc("objectAtIndex:")
+    priv fn address(list: MacList, index: u64) -> Option<MacAddress>
+    @target(os: "macos")
+    @objc("addObjectsFromArray:")
+    priv fn add(list: MacList, from: MacList)
+    @target(os: "macos")
+    @objc("removeAllObjects")
+    priv fn empty(list: MacList)
+    @target(os: "macos")
+    @objc("isFileURL")
+    priv fn is_file(address: MacAddress) -> bool
+    @target(os: "macos")
+    @objc("path")
+    priv fn path(address: MacAddress) -> Option<MacText>
+    @target(os: "macos")
+    @objc("dataUsingEncoding:")
+    priv fn bytes(text: MacText, how: u64) -> Option<MacData>
+    @target(os: "macos")
+    @objc("appendData:")
+    priv fn append(to: MacData, from: MacData)
+    @target(os: "macos")
+    @objc("increaseLengthBy:")
+    priv fn add_zeros(to: MacData, count: u64)
+    @target(os: "macos")
+    @objc("mainBundle")
+    priv fn bundle(class: MacClass) -> Option<MacObject>
+    @target(os: "macos")
+    @objc("executablePath")
+    priv fn program(bundle: MacObject) -> Option<MacText>
 }
 
 /// Whether a TIFF of this size may be turned into a PNG.
@@ -157,6 +240,117 @@ priv fn picture_data() -> Option<MacData> needs { Mac } {
         if !fits(Mac.wide(bitmap), Mac.high(bitmap)) { return .None }
         let png = Mac.encoded(bitmap, AS_PNG, Mac.no_options(Mac.options())?)?
         return if Mac.length(png) <= MOST_COPIED { .Some(png) } else { .None }
+    }
+    .None
+}
+
+/// Asks to be told of the files opened from the Finder, before the window opens: the one that
+/// launches encre comes with the first events. When something is not as expected, encre starts
+/// without it.
+fn mac_listen() needs { Mac } {
+    if std.os.target() == .MacOs {
+        let .Some(pool) = Mac.open_pool() else { return }
+        defer Mac.close_pool(pool)
+        // The one that `ui` makes for the program.
+        let .Some(delegate) = Mac.class_named(c"UiAppDelegate") else { return }
+        let .Some(queue) = Mac.no_list(Mac.lists()) else { return }
+        let name = Mac.selector(c"application:openURLs:")
+        if Mac.add_method(delegate, name, Mac.opener(), c"v@:@@") != 0 { Mac.keep(delegate, name, queue, KEPT) }
+    }
+}
+
+/// Where the addresses wait for the window: beside the method that receives them.
+priv fn mac_queue() -> Option<MacList> needs { Mac } {
+    if std.os.target() == .MacOs { return Mac.kept(Mac.class_named(c"UiAppDelegate")?, Mac.selector(c"application:openURLs:")) }
+    .None
+}
+
+/// macOS calls it amid its own events: the addresses only wait here.
+@target(os: "macos")
+@c_fn("encre_open_addresses")
+pub fn open_addresses(_self: MacObject, _name: MacSelector, _program: MacObject, list: Option<MacList>) needs { Mac } {
+    if std.os.target() == .MacOs {
+        let .Some(pool) = Mac.open_pool() else { return }
+        defer Mac.close_pool(pool)
+        let thrown: Option<MacThrown> = .None
+        let _ = Mac.guarded_list(Mac.queuer(), list, mut thrown)
+        if thrown is .Some(object) { Mac.release(object) }
+    }
+}
+
+/// Under the guard, as `read_picture`.
+@target(os: "macos")
+@c_fn("encre_queue_addresses")
+pub fn queue_addresses(list: Option<MacList>) needs { Mac } {
+    if std.os.target() == .MacOs {
+        if list is .Some(list) && mac_queue() is .Some(queue) { Mac.add(queue, list) }
+    }
+}
+
+/// The paths of the files opened from the Finder since the last call.
+fn mac_paths() -> Vec<str> needs { Mac } {
+    if std.os.target() == .MacOs {
+        let .Some(pool) = Mac.open_pool() else { return [] }
+        defer Mac.close_pool(pool)
+        let .Some(queue) = mac_queue() else { return [] }
+        if Mac.count(queue) == 0 { return [] }
+        let .Some(paths) = Mac.no_data(Mac.datas()) else { return [] }
+        let thrown: Option<MacThrown> = .None
+        let _ = Mac.guarded(Mac.writer(), .Some(paths), mut thrown)
+        if thrown is .Some(object) { Mac.release(object) }
+        Mac.empty(queue)
+        return split_paths(bytes_of(paths).view_of())
+    }
+    []
+}
+
+/// Writes in `to` the path of each file that waits, with a zero after it. Under the guard, as
+/// `read_picture`.
+@target(os: "macos")
+@c_fn("encre_write_paths")
+pub fn write_paths(to: Option<MacData>) needs { Mac } {
+    if std.os.target() == .MacOs {
+        let .Some(to) = to else { return }
+        let .Some(queue) = mac_queue() else { return }
+        for i in 0..Mac.count(queue) {
+            if Mac.address(queue, i) is .Some(address) && Mac.is_file(address) &&
+                Mac.path(address) is .Some(path) && Mac.bytes(path, AS_UTF8) is .Some(bytes) {
+                Mac.append(to, bytes)
+                Mac.add_zeros(to, 1)
+            }
+        }
+    }
+}
+
+priv fn bytes_of(data: MacData) -> Vec<u8> needs { Mac } {
+    if std.os.target() == .MacOs {
+        let size = Mac.length(data)
+        let bytes = Vec.filled<u8>(size, 0)
+        if size > 0 { Mac.copy_bytes(data, mut bytes.view_of_mut(), size) }
+        return bytes
+    }
+    []
+}
+
+/// Each path that a zero ends.
+fn split_paths(bytes: [u8]) -> Vec<str> {
+    let paths: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..bytes.len {
+        if bytes[i] != 0 { continue }
+        if i > from { paths.push(std.text.from_utf8_lossy(bytes[from..i])) }
+        from = i + 1
+    }
+    paths
+}
+
+/// The program of the app, to open another window with.
+fn mac_program() -> Option<str> needs { Mac } {
+    if std.os.target() == .MacOs {
+        let pool = Mac.open_pool()?
+        defer Mac.close_pool(pool)
+        let path = Mac.program(Mac.bundle(Mac.bundles())?)?
+        return .Some(std.text.from_utf8_lossy(bytes_of(Mac.bytes(path, AS_UTF8)?).view_of()))
     }
     .None
 }

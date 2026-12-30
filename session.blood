@@ -71,7 +71,12 @@ pub fn copied_picture() -> Option<Vec<u8>> needs { Win, std.sys.Env, std.sys.Pro
 /// Passes the editor's target to the system opener without a shell.
 pub fn open_in_desktop(what: str) -> bool needs { std.sys.Process } {
     if on_windows() { return open_with_system(what) }
-    let cmd = std.sys.command(if std.os.macos() { "open" } else { "xdg-open" })
+    run_apart(if std.os.macos() { "open" } else { "xdg-open" }, what)
+}
+
+/// Runs `program` on `what` without a shell, and lets it live its own life.
+pub fn run_apart(program: str, what: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
     cmd.args = [what.clone()]
     let how = std.sys.SpawnOptions.piped()
     how.stdin = .Null
@@ -88,6 +93,58 @@ pub fn open_in_desktop(what: str) -> bool needs { std.sys.Process } {
             false
         },
     }
+}
+
+/// The most files opened at once.
+const MOST_AT_ONCE: u64 = 20
+
+/// Where the files that the system gives go: one in this window, the others each in their own.
+struct Shares { here: Option<str> = .None, apart: Vec<str> = [], gone: Vec<str> = [], left: u64 = 0 }
+
+/// `free` tells whether this window can take one. Folders are left out.
+fn share(paths: Vec<str>, free: bool) -> Shares needs { std.sys.Fs } {
+    let s = Shares {}
+    let opened: u64 = 0
+    for path in paths {
+        if is_folder(path) { continue }
+        if !is_there(path) { s.gone.push(path.clone()); continue }
+        if opened == MOST_AT_ONCE { s.left += 1; continue }
+        if free && opened == 0 { s.here = .Some(path.clone()) } else { s.apart.push(path.clone()) }
+        opened += 1
+    }
+    s
+}
+
+/// Whether this window holds nothing: a file can take it without disturbing anyone.
+fn Editor.is_free(e: Editor) -> bool {
+    e.is_blank() && e.doc.changes == 0 && e.prompt is .None && e.menu is .None && e.panel == .None
+}
+
+/// Opens the files that the system gives, in this window when it is free, and tells what is wrong
+/// with them. The answer is those that need a window of their own.
+pub fn Editor.receive(mut e: Editor, paths: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    let Shares { here, apart, gone, left } = share(paths, e.is_free())
+    let told: Vec<str> = []
+    if here is .Some(path) {
+        e.note = ""
+        e.leave(.Open { path, heading: "" })
+        if !e.note.is_empty() { told.push(e.note.clone()) }
+    }
+    if left > 0 {
+        let all = MOST_AT_ONCE + left
+        told.push(e.t("Les $MOST_AT_ONCE premiers fichiers sur $all sont ouverts", "Only the first $MOST_AT_ONCE of $all files are open"))
+    }
+    // A window that cannot read its file does not open, and tells nobody.
+    let good: Vec<str> = []
+    for path in apart {
+        try { let _ = std.sys.Fs.read_text(path)?; good.push(path.clone()) } catch {
+            std.Malformed { .. } => told.push(e.t("${e.short(path)} n'est pas du texte", "${e.short(path)} is not text")),
+            std.sys.IoError { .. } => told.push(e.t("Impossible d'ouvrir ${e.short(path)}", "Cannot open ${e.short(path)}")),
+        }
+    }
+    for path in gone { told.push(e.t("${e.short(path)} n'existe plus", "${e.short(path)} is no longer there")) }
+    if !told.is_empty() { e.note = std.text.join(told, ". ") }
+    good
 }
 
 /// Gives up requests from a closed text and takes at most one completed picture.
