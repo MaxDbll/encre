@@ -1,6 +1,6 @@
 Package {
     name: "encre"
-    version: "0.4.0"
+    version: "0.5.0"
     entry: "encre.main"
     windows: Windows {
         // The same as desktop/encre.ico: a package only takes its own files.
