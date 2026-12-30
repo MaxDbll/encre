@@ -32,7 +32,8 @@ priv fn dark(bg: u32, fg: u32, grey: u32, soft: u32, ink: [u32; 6], over: [u32; 
 
 priv fn paint_of(look: encre.Look) -> Paint {
     match look {
-        .Dark | .Light => {
+        // `Daylight` has already turned the system's into one of these.
+        .System | .Dark | .Light => {
             let light = look == .Light
             let theme = if light { ui.terminal.Theme.light() } else { ui.terminal.Theme.dark() }
             // As deep as the background: encre writes with it over its red.

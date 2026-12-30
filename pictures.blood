@@ -173,7 +173,7 @@ fn Editor.resize_picture(mut e: Editor, up: bool) -> bool {
     let wide = if up { (now / step + 1) * step } else { std.num.max((now + step - 1) / step, 2) * step - step }
     if up {
         let gut = e.gutter() + e.hang + 1
-        let room = (if e.cols > gut { e.cols - gut } else { 1u64 }) * e.cell_w
+        let room = (if e.text_end() > gut { e.text_end() - gut } else { 1u64 }) * e.cell_w
         if wide > room { wide = std.num.max(room, 1) }
     }
     let (from, to) = match width_in(line) {
@@ -205,7 +205,7 @@ pub fn Editor.look_for_picture(mut e: Editor) needs { std.sys.Fs } {
 /// Pixels picture `i` takes: the size asked for or its own, shrunk to fit the window.
 priv fn Editor.pic_pixels(e: Editor, i: u64) -> (u64, u64) {
     let gut = e.gutter() + e.hang + 1
-    let wide = std.num.clamp(if e.cols > gut { e.cols - gut } else { 1u64 }, 1, MOST_COLS) * e.cell_w
+    let wide = std.num.clamp(if e.text_end() > gut { e.text_end() - gut } else { 1u64 }, 1, MOST_COLS) * e.cell_w
     let tall = std.num.clamp((e.rows - e.head()) * 2 / 3, 1, MOST_COLS) * e.cell_h
     let w = std.num.max(e.pics[i].w, 1)
     let h = std.num.max(e.pics[i].h, 1)
@@ -249,7 +249,7 @@ fn Editor.draw_picture(mut e: Editor, mut g: terminal.Grid, row: u64, r: u64) {
     let left = e.gutter() + e.hang
     if e.pics[i].state != .Ready {
         let faint = grey()
-        let room = if e.cols > left { e.cols - left } else { 0u64 }
+        let room = if e.text_end() > left { e.text_end() - left } else { 0u64 }
         let why: view str = e.pics[i].why
         let _ = terminal.put_str_range(mut g, left, row, room, why, 0, why.len(), faint)
         return
@@ -264,7 +264,7 @@ fn Editor.draw_picture(mut e: Editor, mut g: terminal.Grid, row: u64, r: u64) {
     let style = terminal.default_style()
     style.fg = terminal.palette((FIRST_ID + i).to_u8())
     for c in 0..cols {
-        if left + c >= e.cols { break }
+        if left + c >= e.text_end() { break }
         let cell: str = ""
         cell.push_scalar(PLACEHOLDER)
         cell.push_scalar(e.marks[r])
@@ -428,7 +428,7 @@ pub fn Editor.place_pictures(mut e: Editor) -> str {
     let out: str = ""
     for i in 0..e.pics.len() {
         if e.pics[i].state != .Ready || e.pics[i].placed || e.pics[i].cols == 0 { continue }
-        out.push("\x1b_Ga=p,U=1,q=2,i=${FIRST_ID + i},p=1,c=${e.pics[i].cols},r=${e.pics[i].rows}\x1b\\")
+        out.push("\x1b_Ga=p,U=1,q=2,${if e.floating { "z=-1," } else { "" }}i=${FIRST_ID + i},p=1,c=${e.pics[i].cols},r=${e.pics[i].rows}\x1b\\")
         e.pics[i].placed = true
     }
     out

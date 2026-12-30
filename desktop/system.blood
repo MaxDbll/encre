@@ -1,0 +1,89 @@
+/// Whether the system is light or dark, for a window that goes with it. Its own tools tell, beside
+/// encre and after the first frame, so that nothing waits for them: until then, the window wears
+/// what they said the last time.
+namespace encre_desktop
+
+/// How often it is asked again while the window is used.
+priv const ASK_NS: u64 = 60_000_000_000
+/// The time between two looks at an answer on its way.
+priv const HEAR_NS: u64 = 10_000_000
+
+priv struct Question { child: std.sys.IoChild, got: std.bytes.Bytes }
+
+pub struct Daylight { light: bool = false, asked: Option<Question> = .None, next: u64 = 0, file: str = "" }
+
+/// What to ask on this system.
+priv fn question() -> std.sys.Command {
+    let (tool, args): (str, Vec<str>) = match std.os.target() {
+        .Windows => ("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "/v", "AppsUseLightTheme"]),
+        .Linux => ("gdbus", ["call", "--session", "--timeout", "2", "--dest", "org.freedesktop.portal.Desktop", "--object-path", "/org/freedesktop/portal/desktop",
+            "--method", "org.freedesktop.portal.Settings.Read", "org.freedesktop.appearance", "color-scheme"]),
+        _ => ("defaults", ["read", "-g", "AppleInterfaceStyle"]),
+    }
+    let cmd = std.sys.command(tool)
+    cmd.args = args
+    cmd.stderr = .Null
+    cmd.timeout_ns = 5_000_000_000
+    cmd
+}
+
+/// Whether `answer` says light, `None` when it says nothing.
+priv fn says_light(answer: str, target: std.os.Os) -> Option<bool> {
+    match target {
+        .Windows => if answer.contains("0x1") { .Some(true) } else if answer.contains("0x0") { .Some(false) } else { .None },
+        // 1 is dark, 2 is light, and 0 is no wish, which desktops show as light.
+        .Linux => if answer.contains("uint32 1") { .Some(false) } else if answer.contains("uint32") { .Some(true) } else { .None },
+        // A light Mac has no such setting, and `defaults` says nothing.
+        _ => .Some(!answer.contains("Dark")),
+    }
+}
+
+/// Reads what the system said the last time, when the window goes with it.
+fn Daylight.recall(mut d: Daylight, editor: encre.Editor) needs { std.sys.Fs } {
+    d.file = editor.beside_recents("daylight")
+    if editor.prefs.look == .System && !d.file.is_empty() {
+        d.light = (std.sys.Fs.read_text(d.file) catch { _ => "" }).trim() == "light"
+    }
+}
+
+/// The colours to wear for `look`.
+fn Daylight.look(d: Daylight, look: encre.Look) -> encre.Look { if look != .System { look } else if d.light { .Light } else { .Dark } }
+
+/// Asks when it is time, and hears the answer. When to come back, 0 for never.
+fn Daylight.pump(mut d: Daylight, look: encre.Look, now: u64) -> u64 needs { std.sys.Fs, std.sys.Process } {
+    if std.mem.take(mut d.asked) is .Some(q) {
+        let ended = false
+        for _k in 0..8u64 {
+            let n = q.child.read_stdout_within(mut q.got, 0) catch { std.sys.IoError { kind, .. } => { ended = kind != .TimedOut; break } }
+            if n == 0 || q.got.len() > 4096 { ended = true; break }
+        }
+        if !ended { let_go(std.mem.replace(mut d.asked, .Some(move q))); return now + HEAR_NS }
+        let Question { child, got } = move q
+        std.sys.IoChild.abort(move child)
+        if says_light(std.text.from_utf8_lossy(got.view_of()), std.os.target()) is .Some(light) && light != d.light {
+            d.light = light
+            if !d.file.is_empty() { std.sys.write_text(d.file, if light { "light\n" } else { "dark\n" }) catch { _ => {} } }
+        }
+    }
+    if look != .System { d.next = 0; return 0 }
+    if now < d.next { return d.next }
+    d.next = now + ASK_NS
+    let how = std.sys.SpawnOptions.piped()
+    how.stdin = .Null
+    how.stderr = .Null
+    let child = std.sys.spawn_io(question(), how) catch { _ => return d.next }
+    let_go(std.mem.replace(mut d.asked, .Some(Question { child, got: std.bytes.Bytes.new() })))
+    now + HEAR_NS
+}
+
+fn Daylight.leave(move d: Daylight) needs { std.sys.Process } {
+    let Daylight { asked, .. } = move d
+    let_go(move asked)
+}
+
+priv fn let_go(move asked: Option<Question>) needs { std.sys.Process } {
+    if move asked is .Some(q) {
+        let Question { child, .. } = move q
+        std.sys.IoChild.abort(move child)
+    }
+}

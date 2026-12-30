@@ -1,0 +1,45 @@
+namespace encre_desktop
+
+test "the scroll bar shows when the text moves, then fades" {
+    let r = Rail {}
+    let ms: u64 = 1_000_000
+    r.tell(.Some((0.0, 0.5)), 5 * ms)
+    // Not at the start, nor when the text only grows.
+    assert r.light == 0.0 && r.wait(5 * ms) is .None
+    r.tell(.Some((0.0, 0.4)), 6 * ms)
+    assert r.light == 0.0
+    r.tell(.Some((0.1, 0.4)), 10 * ms)
+    assert r.light == 1.0 && r.wait(10 * ms) == .Some(1001)
+    let mid = r.at(10 * ms + BAR_NS + FADE_NS / 2)
+    assert mid > 0.4 && mid < 0.6
+    assert r.at(10 * ms + BAR_NS + FADE_NS) == 0.0
+    r.tell(.None, 11 * ms)
+    assert r.light == 0.0
+}
+
+test "the scroll bar stays in its track, and long enough to be seen" {
+    assert along((0.5, 0.25), 400.0) == (200.0, 100.0)
+    let (at, long) = along((0.9999, 0.0001), 400.0)
+    assert long == BAR_LEAST && at + long <= 400.0
+    assert along((0.0, 1.0), 10.0) == (0.0, 10.0)
+}
+
+test "each sign of another font starts on its own column" {
+    assert pieces("☑ Marqué") == [(0u64, "☑"), (1, " Marqué")]
+    assert pieces("a 漢b") == [(0u64, "a "), (2, "漢"), (4, "b")]
+    assert pieces("") == [] && columns("a 漢b") == 5
+}
+
+test "each system's answer tells light from dark" {
+    assert says_light("(<<uint32 1>>,)", .Linux) == .Some(false) && says_light("(<<uint32 2>>,)", .Linux) == .Some(true) && says_light("(<<uint32 0>>,)", .Linux) == .Some(true)
+    assert says_light("", .Linux) is .None && says_light("", .Windows) is .None
+    assert says_light("    AppsUseLightTheme    REG_DWORD    0x0", .Windows) == .Some(false) && says_light("    AppsUseLightTheme    REG_DWORD    0x1", .Windows) == .Some(true)
+    assert says_light("Dark\n", .MacOs) == .Some(false) && says_light("", .MacOs) == .Some(true)
+    provide { std.sys.Host } {
+        let d = Daylight {}
+        assert d.look(.System) == .Dark && d.look(.Nord) == .Nord
+        d.light = true
+        assert d.look(.System) == .Light && d.look(.Dark) == .Dark
+        Daylight.leave(move d)
+    }
+}

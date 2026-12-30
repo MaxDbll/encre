@@ -71,6 +71,8 @@ pub struct Editor {
     pub config_file: str = "",
     /// Whether encre has a window of its own, rather than a terminal.
     pub in_window: bool = false,
+    /// Whether the window draws the menus itself, over the text.
+    pub floating: bool = false,
     pub news: News = News {},
     /// Commands for the terminal, and how many texts this window had before.
     pub out: str = "",

@@ -9,12 +9,25 @@ pub enum Infos { Top, Bottom, Hidden }
 @derive(Copy, Eq)
 pub enum Info { Line, Total, Column, Lang, Words }
 
-/// The colours of the window. A terminal has its own.
+/// The colours of the window: encre's light or dark ones as the system goes, or chosen. A terminal has its own.
 @derive(Copy, Eq)
-pub enum Look { Dark, Light, Catppuccin, TokyoNight, Nord }
+pub enum Look { System, Dark, Light, Catppuccin, TokyoNight, Nord }
 
 /// Every look, with its name in the file.
-const LOOKS: [(Look, str); 5] = [(.Dark, "dark"), (.Light, "light"), (.Catppuccin, "catppuccin"), (.TokyoNight, "tokyo-night"), (.Nord, "nord")]
+const LOOKS: [(Look, str); 6] = [(.System, "system"), (.Dark, "dark"), (.Light, "light"), (.Catppuccin, "catppuccin"), (.TokyoNight, "tokyo-night"), (.Nord, "nord")]
+
+/// The room between the lines, in the window.
+@derive(Copy, Eq)
+pub enum Spacing { Tight, Airy, Wide }
+
+/// Every spacing, with its name in the file.
+const SPACINGS: [(Spacing, str); 3] = [(.Tight, "tight"), (.Airy, "airy"), (.Wide, "wide")]
+
+/// How many characters a line of Markdown has at most in the window, and those the menu offers.
+const WIDTH_USUAL: u64 = 120
+const WIDTHS: [u64; 5] = [80, 90, 100, 120, 140]
+const WIDTH_LEAST: u64 = 40
+const WIDTH_MOST: u64 = 400
 
 /// What the menus choose, and the file of settings keeps. The same for every text of a window.
 @derive(Copy)
@@ -42,13 +55,16 @@ pub struct Prefs {
     /// The size of the text in the window, in points.
     pub size: u64 = SIZE,
     pub look: Look = .Dark,
+    pub spacing: Spacing = .Airy,
+    /// The most characters on a line of Markdown in the window, 0 for all its width.
+    pub width: u64 = WIDTH_USUAL,
     /// What encre does by itself about a new version.
     pub updates: Updates = .Tell,
 }
 
 /// The settings the file may hold, one a line as `name = value`. The window keeps the place of the
 /// infos apart, as `window-infos`: its own buttons already take the top row.
-const SETTINGS: [str; 11] = ["infos", "show", "words", "numbers", "hint", "marks", "glide", "size", "colours", "language", "updates"]
+const SETTINGS: [str; 13] = ["infos", "show", "words", "numbers", "hint", "marks", "glide", "size", "width", "spacing", "colours", "language", "updates"]
 
 /// The name a line of the file sets, empty when it sets none of `SETTINGS`, then its value. The
 /// place of the infos in the other of the terminal and the `window` is none of them.
@@ -80,6 +96,8 @@ pub fn Editor.read_config(mut e: Editor) needs { std.sys.Fs } {
         else if name == "marks" { e.prefs.marks = v != "off" }
         else if name == "glide" { e.prefs.glide = v != "off" }
         else if name == "size" { e.prefs.size = std.num.clamp(std.num.parse_u64(v) ?? SIZE, SIZE_LEAST, SIZE_MOST) }
+        else if name == "width" { e.prefs.width = if v == "full" { 0 } else { std.num.clamp(std.num.parse_u64(v) ?? WIDTH_USUAL, WIDTH_LEAST, WIDTH_MOST) } }
+        else if name == "spacing" { for (spacing, known) in SPACINGS { if v == known { e.prefs.spacing = spacing } } }
         else if name == "colours" { for (look, known) in LOOKS { if v == known { e.prefs.look = look } } }
         else if name == "updates" { e.prefs.updates = if v == "install" { .Install } else if v == "off" { .Off } else { .Tell } }
         else if name == "language" {
@@ -102,6 +120,8 @@ fn Editor.write_config(mut e: Editor) needs { std.sys.Fs } {
     if p.column { text.push(" column") }
     if p.lang { text.push(" type") }
     text.push("\nwords = ${on_off(p.words)}\nnumbers = ${on_off(p.numbers)}\nhint = ${on_off(p.hint)}\nmarks = ${on_off(p.marks)}\nglide = ${on_off(p.glide)}\nsize = ${p.size}\nupdates = ${match p.updates { .Tell => "tell", .Install => "install", .Off => "off" }}\n")
+    text.push("width = ${if p.width == 0 { "full" } else { "${p.width}" }}\n")
+    for (spacing, known) in SPACINGS { if spacing == p.spacing { text.push("spacing = $known\n") } }
     for (look, known) in LOOKS { if look == p.look { text.push("colours = $known\n") } }
     if p.tongue_set { text.push("language = ${if p.english { "en" } else { "fr" }}\n") }
     for l in old.split("\n") { if !l.is_empty() && setting_in(l, e.in_window).0.is_empty() { text.push("$l\n") } }

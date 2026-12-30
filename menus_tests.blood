@@ -273,7 +273,7 @@ test "the infos go up, down or away, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.read_config()
         assert e.prefs.infos == .Bottom
-        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nwords = on\nnumbers = on\nhint = on\nmarks = on\nglide = on\nsize = 14\nupdates = tell\ncolours = dark\nautre = 1\n"
+        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nwords = on\nnumbers = on\nhint = on\nmarks = on\nglide = on\nsize = 14\nupdates = tell\nwidth = 120\nspacing = airy\ncolours = dark\nautre = 1\n"
         e.prefs.infos = .Hidden
         for l in rows_of(mut e, 80, 10) { assert !l.contains("  Ln 1") && !l.contains("Markdown") }
     }
@@ -856,5 +856,101 @@ test "the words are counted once the text shows, follow the edits and can be hid
         put("/h/a.py", "a = 1")
         let f = open_at("/h/a.py")
         assert !f.pump_words() && f.words_text() == ""
+    }
+}
+
+test "in the window, Markdown stays in a column of the chosen width, in the middle" {
+    provide { std.sys.MemFs } {
+        let long = ""
+        for _k in 0..60u64 { long.push("mot ") }
+        put("/h/a.md", "$long\nfin")
+        let e = open_at("/h/a.md")
+        e.config_file = "/h/c/config"
+        e.prefs.width = 90
+        // A terminal gives all its width.
+        assert rows_of(mut e, 160, 24)[1].trim().len() > 140
+        e.in_window = true
+        let r = rows_of(mut e, 160, 24)
+        assert r[1].trim().ends_with("mot") && wide_of(r[1].trim()) <= 90 + 3
+        // As much room on each side, but for the numbers.
+        assert e.gutter() == 35 && e.text_end() == 126
+        // A click goes where it shows.
+        e.mouse(terminal.MOUSE_PRESS, 39, 1, 0, 1)
+        assert e.cur == Pos { line: 0, col: 4 }
+        e.open_widths()
+        e.key(terminal.KEY_UP, 0)
+        e.key(terminal.KEY_ENTER, 0)
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.prefs.width == 80
+        // One of the user's own shows in the menu too.
+        put("/h/c/config", "width = 66\nspacing = wide\n")
+        e.read_config()
+        assert e.prefs.width == 66 && e.prefs.spacing == .Wide && e.width_items()[0].name == "● 66 caractères"
+        put("/h/c/config", "width = full\n")
+        e.read_config()
+        assert e.prefs.width == 0 && e.text_end() == 160
+        put("/h/c/config", "width = 3\n")
+        e.read_config()
+        assert e.prefs.width == 40
+        // A narrow window has no margins, nor has code.
+        assert rows_of(mut e, 44, 24).len() == 24 && e.gutter() == 5
+        e.ext = "py"
+        assert rows_of(mut e, 160, 24).len() == 24 && e.gutter() == 5
+    }
+}
+
+test "menus that float answer the mouse where the window draws them" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        let e = open_at("/h/a.md")
+        e.config_file = "/h/c/config"
+        e.in_window = true
+        e.floating = true
+        assert e.sheets().is_empty()
+        e.key('P', CTRL | terminal.MOD_SHIFT)
+        write_keys(mut e, "nord")
+        // The text shows alone in the cells.
+        for l in rows_of(mut e, 120, 30) { assert !l.contains("Nord") && !l.contains("Commande") }
+        let s = e.sheets()
+        assert s.len() == 1 && s[0].ask == 2 && s[0].lines[0].bits[0].text == " Commande : nord" && s[0].cursor == .Some(16)
+        assert s[0].lines[1].on && s[0].lines[1].bits[0].text == "Couleurs : Nord"
+        e.mouse(terminal.MOUSE_PRESS, s[0].left + 3, s[0].top + 2, 0, 1)
+        assert e.prefs.look == .Nord && e.menu is .None
+        // The second menu is beside the first, which stays when the mouse crosses the gap.
+        e.open_bar(3)
+        e.open_looks()
+        let two = e.sheets()
+        assert two.len() == 2 && two[1].left == two[0].left + two[0].wide + 2
+        e.hover(two[1].left - 1, two[1].top)
+        assert e.sheets().len() == 2 && e.top_words()[3].2 && !e.top_words()[0].2
+        // Every place and size of the window is drawn without going out of it.
+        for rows in 4..40u64 { for cols in [20u64, 45, 90] {
+            let _ = rows_of(mut e, cols, rows)
+            for x in e.sheets() { assert x.left + x.wide <= cols && x.top + x.lines.len() <= rows }
+        } }
+        e.menu = .None
+        e.panel = .About
+        assert e.sheets()[0].lines[0].bits[0].ink == .Label
+    }
+}
+
+test "the window knows which part of the text shows" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("a", "a.txt", 80, 11)
+        let _ = rows_of(mut e, 80, 11)
+        assert e.part() is .None
+        let many = ""
+        for i in 0..100u64 { many.push("$i\n") }
+        for name in ["a.txt", "a.md"] {
+            let f = Editor.new(many, name, 80, 11)
+            let _ = rows_of(mut f, 80, 11)
+            let .Some((at, size)) = f.part() else { assert false; return }
+            assert at == 0.0 && size > 0.08 && size < 0.12
+            f.mouse(terminal.MOUSE_SCROLL_DOWN, 5, 5, 0, 1)
+            assert f.part() is .Some((to, same)) && to > 0.02 && to < 0.04 && same == size
+            f.key(terminal.KEY_END, terminal.MOD_CTRL)
+            let _ = rows_of(mut f, 80, 11)
+            assert f.part() is .Some((to, rest)) && to + rest > 0.99
+        }
     }
 }

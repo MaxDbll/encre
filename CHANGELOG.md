@@ -2,6 +2,16 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
+## Next
+
+In the window:
+
+- **Text in a column** in the middle for Markdown, 120 characters wide or as you choose (View → Text width).
+- **Line spacing**: tight, airy or very airy (View → Line spacing).
+- **Menus that float**, with round corners, over the text.
+- **A scroll bar** that shows while the text moves.
+- **Colours as your system goes**, light or dark (View → Colours).
+
 ## 0.5.0 (2026-12-30)
 
 - **Unsaved text comes back** after a crash or a power cut: open the same file again.

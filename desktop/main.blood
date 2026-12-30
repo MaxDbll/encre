@@ -18,11 +18,17 @@ struct Face {
     height: f32 = HEIGHT,
     /// The size of the text, in points.
     size: u64,
+    /// The room between its lines.
+    spacing: encre.Spacing = .Airy,
     /// The parts of the band last sent to the host.
     sent: Option<Vec<f32>> = .None,
     glide: Glide = Glide {},
     /// The colours it wears.
     look: encre.Look = .Dark,
+    /// The menus and panels over the text, and the words of the menu bar.
+    sheets: Vec<encre.Sheet> = [],
+    words: Vec<(u64, str, bool)> = [],
+    rail: Rail = Rail {},
     /// Where the cursor is drawn on its way, `None` at rest.
     moving: Option<Place> = .None,
     /// The cell of the cursor, and until when it stays lit, 0 once it blinks.
@@ -60,12 +66,12 @@ priv fn Face.new(metrics: ui.terminal.CellMetrics, points: u64, bold: u8, capped
 }
 
 /// Takes the colours the menus chose, for the next draw.
-priv fn Face.wear(mut face: Face, mut editor: encre.Editor) {
-    let Paint { theme, tints, light } = paint_of(editor.prefs.look)
+priv fn Face.wear(mut face: Face, mut editor: encre.Editor, look: encre.Look) {
+    let Paint { theme, tints, light } = paint_of(look)
     let kind: ui.terminal.ThemeKind = if light { .Light } else { .Dark }
-    let Paint { theme: same, .. } = paint_of(editor.prefs.look)
+    let Paint { theme: same, .. } = paint_of(look)
     editor.tints = tints
-    face.look = editor.prefs.look
+    face.look = look
     face.top.set_custom_theme(move same, kind)
     face.pane.set_custom_theme(move theme, kind)
 }
@@ -80,18 +86,18 @@ priv fn Face.set_metrics(mut face: Face, metrics: ui.terminal.CellMetrics) {
 
 /// Fits the rows and columns to the window and to the size of the text.
 priv fn Face.fit(mut face: Face, window: ui.Window, now: u64, mut actions: Vec<ui.terminal.PaneAction>) needs { ui.WindowHost } {
-    face.set_metrics(measure(window, false, face.size))
+    face.set_metrics(measure(window, false, face.size, face.spacing))
     face.pane.handle_input(.Resize { width_pt: face.width, height_pt: face.height }, now, mut actions)
     face.top.handle_input(.Resize { width_pt: face.width, height_pt: band_of(face.pane.metrics) }, now, mut actions)
 }
 
-priv fn measure(window: ui.Window, headless: bool, points: u64) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+priv fn measure(window: ui.Window, headless: bool, points: u64, spacing: encre.Spacing) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
     let metrics = ui.terminal.CellMetrics.default_mono()
     let size = points.to_f32()
     let width = window.measure_text("MMMMMMMMMM", size, ui.FACE_MONO, "") / 10.0
     if width >= 2.0 { metrics.cell_w = width }
     if window.font_metrics(size, ui.FACE_MONO) is .Some(font) && font.valid() {
-        metrics.cell_h = std.num.max(font.line_h() * 1.12, 8.0)
+        metrics.cell_h = std.num.max(font.line_h() * (match spacing { .Tight => 1.12, .Airy => 1.26, .Wide => 1.38 }), 8.0)
         metrics.ascent = font.ascent
         metrics.descent = font.descent
     }
@@ -114,6 +120,16 @@ priv fn draw(face: Face, mut view: ui.View<u8>) {
         // It has the background of the pane, whose row 0 is blank under it.
         view.col("band", ui.Box { h: .Fixed { pt: band_of(face.pane.metrics) } }) { mut view =>
             ui.terminal.view_pane(face.top, mut view)
+        }
+        // The pictures are above the text: only what is laid on top goes over them.
+        let above = ui.Box.fill().with_style(view.style(ui.Style { overlay: true, blocks_input: false }))
+        if face.rail.light > 0.0 { view.col("rail", above) { mut view => draw_rail(face, mut view) } }
+        if !face.words.is_empty() || !face.sheets.is_empty() {
+            let coat = coat_of(face.pane.theme, face.look == .Light)
+            view.col("words", above) { mut view => draw_words(face, coat, mut view) }
+            for i in 0..face.sheets.len() {
+                view.col("sheet$i", above) { mut view => draw_sheet(face, face.sheets[i], coat, mut view) }
+            }
         }
     }
 }
@@ -153,6 +169,9 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     places.push(editor.place_pictures())
     face.pane.feed_deferred(places, now, mut actions)
     show(mut face.pane, mut face.screen, now, mut actions)
+    face.sheets = editor.sheets()
+    face.words = editor.top_words()
+    face.rail.tell(editor.part(), now)
 }
 
 /// Sends a drawn screen to its pane.
@@ -186,14 +205,19 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     } else {
         .Standard { unified_toolbar: capped, min_w_pt: 240.0, min_h_pt: 140.0 }
     }
-    let window = ui.Window.open(WIDTH, HEIGHT, "encre", side(editor.prefs.look), mode)
+    let daylight = Daylight {}
+    daylight.recall(editor)
+    let look = daylight.look(editor.prefs.look)
+    let window = ui.Window.open(WIDTH, HEIGHT, "encre", side(look), mode)
     if !window.is_open() {
         std.sys.Stdio.eprintln("encre-desktop: cannot open window")
+        Daylight.leave(move daylight)
         return 1
     }
     let bold = bold_of(mut window)
-    let face = Face.new(measure(window, headless, editor.prefs.size), editor.prefs.size, bold, capped)
-    face.wear(mut editor)
+    let face = Face.new(measure(window, headless, editor.prefs.size, editor.prefs.spacing), editor.prefs.size, bold, capped)
+    face.wear(mut editor, look)
+    face.spacing = editor.prefs.spacing
     let size = face.pane.term.size()
     let scene = ui.Scene.open<u8>(64, WIDTH, HEIGHT)
     let actions: Vec<ui.terminal.PaneAction> = []
@@ -228,10 +252,11 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     } else {
         render(mut face, editor, mut scene, mut window, false)
         editor.remember()
-        encre.Courier.leave(std.mem.replace(mut courier, edit(mut editor, mut keeper, mut face, mut window, mut scene)))
+        encre.Courier.leave(std.mem.replace(mut courier, edit(mut editor, mut keeper, mut daylight, mut face, mut window, mut scene)))
         editor.keep_place()
         editor.keep_size()
     }
+    Daylight.leave(move daylight)
     encre.Keeper.leave(move keeper, editor)
     face.pane.release_gpu_media(mut window)
     scene.close()
@@ -241,7 +266,7 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     status
 }
 
-priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut face: Face, mut window: ui.Window, mut scene: ui.Scene<u8>) -> encre.Courier needs { ui.WindowHost, TitleBar, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: Daylight, mut face: Face, mut window: ui.Window, mut scene: ui.Scene<u8>) -> encre.Courier needs { ui.WindowHost, TitleBar, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let events = Vec.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let actions: Vec<ui.terminal.PaneAction> = []
     let mouse = Mouse {}
@@ -257,6 +282,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut face: Face,
         }
         if face.lit != 0 { wait = std.num.min(wait, (face.lit.saturating_sub(now) + 999_999) / 1_000_000) }
         if face.moving.is_some() { wait = std.num.min(wait, GLIDE_FRAME) }
+        if face.rail.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
         let count = window.poll(wait, mut events.view_of_mut())
         now = std.sys.Clock.now()
         let redraw = false
@@ -273,6 +299,8 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut face: Face,
             } else if event.kind == ui.engine.EV_FOCUS || event.kind == ui.engine.EV_BLUR {
                 if event.kind == ui.engine.EV_BLUR { mouse.held = false }
                 face.focused = event.kind == ui.engine.EV_FOCUS
+                // Back from the settings of the system, maybe.
+                if face.focused { daylight.next = 0 }
                 face.pane.handle_input(.Focus(face.focused), now, mut actions)
             } else if input(mut editor, mut mouse, face.pane.metrics, window, event, now) {
                 respond(mut editor, window)
@@ -283,13 +311,15 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut face: Face,
         if editor.done { break }
         if count == 0 { editor.keep_size() }
         let old_size = face.pane.term.size()
-        if editor.prefs.size != face.size {
+        if editor.prefs.size != face.size || editor.prefs.spacing != face.spacing {
             face.size = editor.prefs.size
+            face.spacing = editor.prefs.spacing
             face.fit(window, now, mut actions)
             redraw = true
         }
-        if editor.prefs.look != face.look {
-            face.wear(mut editor)
+        let look = daylight.look(editor.prefs.look)
+        if look != face.look {
+            face.wear(mut editor, look)
             let _ = window.set_theme(side(face.look))
             redraw = true
         }
@@ -305,6 +335,8 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut face: Face,
         let (told, next) = editor.pump_news(mut courier, now)
         let (found, copy) = editor.pump_copy(mut keeper, now)
         back = if next == 0 || (copy != 0 && copy < next) { copy } else { next }
+        let sun = daylight.pump(editor.prefs.look, now)
+        if sun != 0 && (back == 0 || sun < back) { back = sun }
         if editor.pump_words() || told || found { changed = true }
         if face.lit != 0 && now >= face.lit {
             face.lit = 0
@@ -318,7 +350,10 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut face: Face,
             draw_editor(mut editor, mut face, now, mut actions)
             editor.remember()
         } else if glides { face.moving = face.glide.at(now) }
-        if redraw || changed || glides || face.pane.dirty || face.pane.has_pending_media_sync() {
+        let light = face.rail.at(now)
+        let fades = light != face.rail.light
+        face.rail.light = light
+        if redraw || changed || glides || fades || face.pane.dirty || face.pane.has_pending_media_sync() {
             render(mut face, editor, mut scene, mut window, false)
         }
         actions.clear()
@@ -343,6 +378,7 @@ pub fn main() -> u8 {
         }
         // The top row stays light beside the window's buttons, until the menus choose otherwise.
         editor.in_window = true
+        editor.floating = true
         editor.prefs.infos = .Bottom
         encre.set_up(mut editor)
         run(mut editor, if shot { .Some(args[1].clone()) } else { .None })

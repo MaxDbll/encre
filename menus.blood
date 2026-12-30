@@ -183,6 +183,18 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
             e.open_sizes(it.act)
         },
         .Commands => e.list_commands(),
+        .Widths => e.open_widths(),
+        .Width { to } => {
+            e.prefs.width = to
+            e.write_config()
+            e.open_widths()
+        },
+        .Spacings => e.open_spacings(),
+        .Space { spacing } => {
+            e.prefs.spacing = spacing
+            e.write_config()
+            e.open_spacings()
+        },
         .Looks => e.open_looks(),
         .Wear { look } => {
             e.prefs.look = look
@@ -238,7 +250,7 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
     if bar_of(m.kind) is .Some(at) {
         let count = e.bar_words().len()
         if code == terminal.KEY_LEFT { e.open_bar(if at > 0 { at - 1 } else { count - 1 }); return true }
-        if code == terminal.KEY_RIGHT && m.kind is .Bar { .. } && m.pick < n && items[m.pick].act is .Infos | .Sizes | .Looks | .Tongues | .Updates { e.choose(items[m.pick]); return true }
+        if code == terminal.KEY_RIGHT && m.kind is .Bar { .. } && m.pick < n && items[m.pick].act is .Infos | .Sizes | .Widths | .Spacings | .Looks | .Tongues | .Updates { e.choose(items[m.pick]); return true }
         if code == terminal.KEY_RIGHT { e.open_bar(if at + 1 < count { at + 1 } else { 0 }); return true }
         // Nothing to narrow here, and a letter must not end up in the text.
         if code != terminal.KEY_UP && code != terminal.KEY_DOWN {
@@ -351,7 +363,7 @@ fn Editor.list_commands(mut e: Editor) {
         for it in e.bar_items(at) {
             if it.act is .Commands { continue }
             // A row that leads to choices gives each of them.
-            if it.act is .Infos | .Sizes | .Looks | .Tongues | .Updates {
+            if it.act is .Infos | .Sizes | .Widths | .Spacings | .Looks | .Tongues | .Updates {
                 for sub in e.sub_items(it.act) { list.push(command(e.t("${it.name.trim()} :", "${it.name.trim()}:"), sub, words[at])) }
             } else { list.push(command(e.t("${words[at]} :", "${words[at]}:"), it, words[at])) }
         }
@@ -412,6 +424,10 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
         if e.in_window { l.push(Item { name: boxed(e.prefs.glide, e.t("Curseur fluide", "Smooth cursor")), hint: "", words: "", act: .Glide }) }
         l.push(Item { name: boxed(e.prefs.hint, e.t("Aide au départ", "Hint at start")), hint: "", words: "", act: .Hint })
         if e.in_window { l.push(Item { name: under(e.t("Taille du texte", "Text size")), hint: "${e.prefs.size} ▸", words: "", act: .Sizes }) }
+        if e.in_window {
+            l.push(Item { name: under(e.t("Largeur du texte", "Text width")), hint: "${if e.prefs.width == 0 { "" } else { "${e.prefs.width} " }}▸", words: "", act: .Widths })
+            l.push(Item { name: under(e.t("Interligne", "Line spacing")), hint: "▸", words: "", act: .Spacings })
+        }
         if e.in_window { l.push(Item { name: under(e.t("Couleurs", "Colours")), hint: "▸", words: "", act: .Looks }) }
         l.push(Item { name: under(e.t("Infos", "Info")), hint: "▸", words: "", act: .Infos })
         l.push(key_item(under(e.t("Langage…", "File type…")), e.t("^Maj L", "^Shift L"), 'l', s))
@@ -436,6 +452,8 @@ priv fn Editor.sub_items(e: Editor, parent: Act) -> Vec<Item> {
         .Infos => e.info_items(),
         .Sizes => e.size_items(),
         .Looks => e.look_items(),
+        .Widths => e.width_items(),
+        .Spacings => e.spacing_items(),
         .Tongues => e.tongue_items(),
         _ => e.update_items(),
     }
@@ -470,12 +488,38 @@ priv fn Editor.size_items(e: Editor) -> Vec<Item> {
     l
 }
 
+/// Opens the choice of how many characters a line of Markdown may have.
+fn Editor.open_widths(mut e: Editor) { e.open_sub(.Widths, e.width_items(), .Width { to: e.prefs.width }) }
+
+fn Editor.width_items(e: Editor) -> Vec<Item> {
+    let l: Vec<Item> = []
+    let own = e.prefs.width
+    let known = own == 0
+    for to in WIDTHS { if to == own { known = true } }
+    // One written in the file of settings.
+    if !known { l.push(Item { name: e.t("● $own caractères", "● $own characters"), hint: "", words: "", act: .Width { to: own } }) }
+    for to in WIDTHS { l.push(Item { name: "${if own == to { "●" } else { "○" }} ${e.t("$to caractères", "$to characters")}", hint: "", words: "", act: .Width { to } }) }
+    l.push(Item { name: "${if own == 0 { "●" } else { "○" }} ${e.t("Toute la fenêtre", "The whole window")}", hint: "", words: "", act: .Width { to: 0 } })
+    l
+}
+
+/// Opens the choice of the room between the lines.
+priv fn Editor.open_spacings(mut e: Editor) { e.open_sub(.Spacings, e.spacing_items(), .Space { spacing: e.prefs.spacing }) }
+
+priv fn Editor.spacing_items(e: Editor) -> Vec<Item> {
+    let l: Vec<Item> = []
+    for (name, spacing) in [(e.t("Serré", "Tight"), Spacing.Tight), (e.t("Aéré", "Airy"), Spacing.Airy), (e.t("Très aéré", "Very airy"), Spacing.Wide)] {
+        l.push(Item { name: "${if e.prefs.spacing == spacing { "●" } else { "○" }} $name", hint: "", words: "", act: .Space { spacing } })
+    }
+    l
+}
+
 /// Opens the choice of the colours of the window.
-priv fn Editor.open_looks(mut e: Editor) { e.open_sub(.Looks, e.look_items(), .Wear { look: e.prefs.look }) }
+fn Editor.open_looks(mut e: Editor) { e.open_sub(.Looks, e.look_items(), .Wear { look: e.prefs.look }) }
 
 priv fn Editor.look_items(e: Editor) -> Vec<Item> {
     let l: Vec<Item> = []
-    for (name, look) in [(e.t("Encre sombre", "Encre dark"), Look.Dark), (e.t("Encre clair", "Encre light"), Look.Light), ("Catppuccin", Look.Catppuccin), ("Tokyo Night", Look.TokyoNight), ("Nord", Look.Nord)] {
+    for (name, look) in [(e.t("Comme le système", "Same as the system"), Look.System), (e.t("Encre sombre", "Encre dark"), Look.Dark), (e.t("Encre clair", "Encre light"), Look.Light), ("Catppuccin", Look.Catppuccin), ("Tokyo Night", Look.TokyoNight), ("Nord", Look.Nord)] {
         l.push(Item { name: "${if e.prefs.look == look { "●" } else { "○" }} $name", hint: "", words: "", act: .Wear { look } })
     }
     l
@@ -542,7 +586,7 @@ fn Editor.hover(mut e: Editor, col: u64, row: u64) {
     let act: Act = if i < m.list.len() { m.list[i].act } else { .SaveHere }
     e.menu = .Some(m)
     // A row that leads to a list opens it at once.
-    if act is .Infos { e.open_infos(.Place { to: .Top }) } else if act is .Sizes { e.open_sizes(.Larger) } else if act is .Looks { e.open_looks() } else if act is .Tongues { e.open_tongues() } else if act is .Updates { e.open_updates() }
+    if act is .Infos { e.open_infos(.Place { to: .Top }) } else if act is .Sizes { e.open_sizes(.Larger) } else if act is .Looks { e.open_looks() } else if act is .Widths { e.open_widths() } else if act is .Spacings { e.open_spacings() } else if act is .Tongues { e.open_tongues() } else if act is .Updates { e.open_updates() }
 }
 
 /// A press while a menu is open: picks, goes to another word of the bar, or closes.
@@ -576,8 +620,18 @@ fn Editor.bar_press(mut e: Editor, col: u64) -> bool {
     true
 }
 
+/// The words of the bar with their columns, and whether their menu is open. None when it is hidden.
+pub fn Editor.top_words(e: Editor) -> Vec<(u64, str, bool)> {
+    let out: Vec<(u64, str, bool)> = []
+    if !e.shows_bar() { return out }
+    let open: Option<u64> = if e.menu is .Some(m) { bar_of(m.kind) } else { .None }
+    let words = e.bar_words()
+    for i in 0..words.len() { if e.word_at(i + 1) <= e.top_end() { out.push((e.word_at(i), " ${words[i]} ", open == .Some(i))) } }
+    out
+}
+
 fn Editor.draw_top(e: Editor, mut g: terminal.Grid) {
-    if !e.shows_bar() { return }
+    if !e.shows_bar() || e.floating { return }
     let open: Option<u64> = if e.menu is .Some(m) { bar_of(m.kind) } else { .None }
     let words = e.bar_words()
     for i in 0..words.len() {
@@ -604,7 +658,7 @@ priv fn Editor.panel_faint(e: Editor) -> terminal.Style {
     s
 }
 
-/// Where a menu goes. `ask` is 1 when a row above the items shows what is typed.
+/// Where a menu goes. `ask` is how many rows above the items show what is typed.
 @derive(Copy)
 priv struct Box { left: u64, top: u64, wide: u64, ask: u64, shown: u64, first: u64 }
 
@@ -614,7 +668,10 @@ priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
     let wide = std.num.min(if m.kind is .Files | .Pictures | .Recents | .Outline | .SaveTo | .Commands { FILES_WIDTH } else { MENU_WIDTH }, e.cols)
     let most = e.cols - wide
     let room = bottom - head
-    let b = Box { left: 0, top: head, wide, ask: 1, shown: std.num.min(std.num.min(count, 15), std.num.max(room, 1) - 1), first: 0 }
+    // A sheet that floats has more room: a taller first line, and a gap beside the first menu.
+    let ask: u64 = if e.floating { 2 } else { 1 }
+    let gap: u64 = if e.floating { 2 } else { 0 }
+    let b = Box { left: 0, top: head, wide, ask, shown: std.num.min(std.num.min(count, 15), room.saturating_sub(ask)), first: 0 }
     match m.kind {
         .Bar { at } => {
             b.ask = 0
@@ -626,20 +683,23 @@ priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
             b.shown = std.num.min(count, room)
             b.top = std.num.min(head + from, bottom - b.shown)
             // Beside the first menu, or over its right side when the window is narrow.
-            b.left = std.num.min(std.num.min(e.word_at(at), most) + wide, most)
+            b.left = std.num.min(std.num.min(e.word_at(at), most) + wide + gap, most)
         },
         .Langs => {
             b.left = most
-            if e.prefs.infos == .Bottom { b.top = bottom - b.shown - 1 }
+            if e.prefs.infos == .Bottom { b.top = bottom - b.shown - std.num.min(ask, bottom - b.shown) }
         },
-        .Files | .Pictures | .Recents | .Outline | .SaveTo | .Commands => b.left = most / 2,
+        .Files | .Pictures | .Recents | .Outline | .SaveTo | .Commands => {
+            b.left = most / 2
+            if room > b.shown + ask + gap { b.top += gap / 2 }
+        },
         .Insert | .Table => {
             let row = head + (e.screen_row() ?? 0)
             let x = if e.wraps() { e.spot(e.cur.col).1 } else { 0 }
             let below = bottom - row - 1
             let space = std.num.max(below, row)
-            b.shown = std.num.min(std.num.min(count, if m.kind == .Table { TABLE_ROWS } else { MENU_ROWS }), if space > 1 { space - 1 } else { 0 })
-            b.top = if below >= b.shown + 1 || below >= row { row + 1 } else { row - b.shown - 1 }
+            b.shown = std.num.min(std.num.min(count, if m.kind == .Table { TABLE_ROWS } else { MENU_ROWS }), space.saturating_sub(ask))
+            b.top = if below >= b.shown + ask || below >= row { row + 1 } else { row.saturating_sub(b.shown + ask) }
             b.left = std.num.min(e.gutter() + x, most)
         },
     }
@@ -658,18 +718,54 @@ priv fn Editor.menu_row(mut e: Editor, col: u64, row: u64) -> Option<u64> {
     .Some(b.first + row - top)
 }
 
-fn Editor.draw_menu(mut e: Editor, mut g: terminal.Grid) {
-    if e.rows < 4 { return }
+/// How a text of a menu or a panel stands out.
+@derive(Copy, Eq)
+pub enum Ink { Plain, Faint, Red, Label }
+
+/// A text of a menu or a panel, from column `col` of it.
+pub struct Bit { pub col: u64, pub text: str, pub ink: Ink }
+
+/// `on` when it is the one picked.
+pub struct Line { pub bits: Vec<Bit>, pub on: bool = false }
+
+/// A menu or a panel, over the text. A terminal draws it in its cells, and the window as a sheet
+/// that floats over them.
+pub struct Sheet {
+    pub left: u64, pub top: u64, pub wide: u64,
+    /// The rows its first line takes, when it shows what is typed: 0 when it does not.
+    pub ask: u64,
+    pub lines: Vec<Line>,
+    /// The column of the cursor on that first line.
+    pub cursor: Option<u64> = .None,
+}
+
+/// The start of `s` that fits in `room` columns.
+priv fn fitted(s: str, room: u64) -> str { if wide_of(s) <= room { s.clone() } else { s[0..col_at(s, room)].clone() } }
+
+/// What lies over the text now, from the lowest to the highest.
+pub fn Editor.sheets(mut e: Editor) -> Vec<Sheet> {
+    let out: Vec<Sheet> = []
+    if e.rows < 4 { return out }
+    e.add_menu(mut out)
+    match e.panel {
+        .None => {},
+        .Keys => out.push(e.help_sheet()),
+        .Update => out.push(e.update_sheet()),
+        .About => out.push(e.about_sheet()),
+    }
+    out
+}
+
+priv fn Editor.add_menu(mut e: Editor, mut out: Vec<Sheet>) {
     let .Some(m) = std.mem.take(mut e.menu) else { return }
     if m.kind is .Sub { at, from } {
         e.open_bar_on(at, from)
-        e.draw_menu(mut g)
+        e.add_menu(mut out)
     }
     let items = m.items()
     let b = e.menu_box(m, items.len())
-    let base = e.panel()
-    let faint = e.panel_faint()
-    if b.ask == 1 && b.top < e.rows {
+    let sheet = Sheet { left: b.left, top: b.top, wide: b.wide, ask: b.ask, lines: [] }
+    if b.ask > 0 {
         let title: str = match m.kind {
             .Langs => e.t("Langage : ", "File type: "),
             .Files => e.t("Ouvrir ${e.short(e.folder)} : ", "Open ${e.short(e.folder)}: "),
@@ -684,33 +780,44 @@ fn Editor.draw_menu(mut e: Editor, mut g: terminal.Grid) {
         let ask = if items.is_empty() { e.t(" Rien pour : ${m.typed}", " Nothing for: ${m.typed}") } else { " $title${m.typed}" }
         // A deep folder is cut on the left, so that what is typed shows.
         let from: u64 = 0
-        while wide_of(ask) - x_of(ask, from) + 1 > b.wide { from = next_cluster(ask, from) }
-        fill(mut g, b.left, b.top, b.wide, faint)
-        let _ = terminal.put_str_range(mut g, b.left, b.top, b.wide, ask, from, ask.len(), faint)
-        terminal.set_cursor(mut g, std.num.min(b.left + wide_of(ask) - x_of(ask, from), e.cols - 1), b.top, true)
+        while wide_of(ask) - x_of(ask, from) + 1 > b.wide && from < ask.len() { from = next_cluster(ask, from) }
+        sheet.cursor = .Some(wide_of(ask) - x_of(ask, from))
+        sheet.lines.push(Line { bits: [Bit { col: 0, text: ask[from..ask.len()].clone(), ink: .Faint }] })
     }
-    // The text's cursor would show through.
-    if b.ask == 0 { terminal.set_cursor(mut g, 0, 0, false) }
     for r in 0..b.shown {
         let i = b.first + r
-        let row = b.top + b.ask + r
-        let name = base
-        let hint = faint
-        if i == m.pick {
-            name = label()
-            hint = name
-        }
-        fill(mut g, b.left, row, b.wide, name)
-        let text = " ${items[i].name}"
-        let _ = terminal.put_str_range(mut g, b.left, row, b.wide, text, 0, text.len(), name)
+        let bits: Vec<Bit> = [Bit { col: 1, text: fitted(items[i].name, b.wide - std.num.min(1, b.wide)), ink: .Plain }]
         let w = wide_of(items[i].hint)
-        if w > 0 && b.wide > w + 20 { let _ = terminal.put_str(mut g, b.left + b.wide - w - 1, row, items[i].hint, hint) }
+        if w > 0 && b.wide > w + 20 { bits.push(Bit { col: b.wide - w - 1, text: items[i].hint.clone(), ink: .Faint }) }
+        sheet.lines.push(Line { bits, on: i == m.pick })
     }
+    out.push(sheet)
     e.menu = .Some(m)
 }
 
+/// Draws the menus and the panels in the cells of `g`.
+fn Editor.draw_sheets(mut e: Editor, mut g: terminal.Grid) {
+    for s in e.sheets() {
+        for r in 0..s.lines.len() {
+            let row = s.top + r
+            if row >= e.rows { break }
+            let on = s.lines[r].on
+            let faint = e.panel_faint()
+            fill(mut g, s.left, row, s.wide, if on { label() } else if r == 0 && s.ask > 0 { faint } else { e.panel() })
+            for bit in s.lines[r].bits {
+                let style = if on { label() } else { match bit.ink { .Plain => e.panel(), .Faint => faint, .Red => e.panel(), .Label => label() } }
+                if bit.ink == .Red && !on { style.fg = terminal.ansi(terminal.ANSI_RED) }
+                if bit.col < s.wide { let _ = terminal.put_str_range(mut g, s.left + bit.col, row, s.wide - bit.col, bit.text, 0, bit.text.len(), style) }
+            }
+        }
+        // The text's cursor would show through.
+        if s.cursor is .Some(x) { terminal.set_cursor(mut g, std.num.min(s.left + x, e.cols - 1), s.top, true) }
+        else { terminal.set_cursor(mut g, 0, 0, false) }
+    }
+}
+
 /// The page of shortcuts, over the text until a key or a click.
-fn Editor.draw_help(e: Editor, mut g: terminal.Grid) {
+priv fn Editor.help_sheet(e: Editor) -> Sheet {
     let lines: Vec<(str, str)> = [
         (e.t("F2  ^Maj P", "F2  ^Shift P"), e.t("menus (ou souris en haut), commandes", "menus (or mouse at the top), commands")), ("^N  ^O  ^R", e.t("nouveau, ouvrir, récents", "new, open, recent")), ("^Tab", e.t("fichier précédent", "previous file")), (e.t("^S  ^Maj S", "^S  ^Shift S"), e.t("enregistrer, sous un autre nom", "save, under another name")),
         ("^Z  ^Y", e.t("annuler, rétablir", "undo, redo")), ("^X  ^C  ^V", e.t("couper, copier, coller", "cut, copy, paste")), ("^F  F3  ^H", e.t("chercher, suivant (Maj ↑), remplacer", "find, next (Shift back), replace")), ("^G  ^P", e.t("aller à une ligne, à un titre", "go to a line, to a heading")), (e.t("^Clic  Alt ⏎", "^Click Alt ⏎"), e.t("ouvrir le lien", "open the link")),
@@ -719,7 +826,7 @@ fn Editor.draw_help(e: Editor, mut g: terminal.Grid) {
         ("", ""), (e.t("^Espace", "^Space"), e.t("insérer du Markdown, modifier un tableau", "insert Markdown, edit a table")), ("^B  ^I  ^T", e.t("gras, italique, cocher", "bold, italic, tick")), ("Tab", e.t("sous-élément, cellule suivante", "sub-item, next cell")),
         ("Alt ← →", e.t("taille de l'image", "size of the picture")), ("^E", e.t("montrer ou masquer les marques # *", "show or hide the marks # *")), ("^Q", e.t("quitter", "quit")),
     ]
-    e.draw_panel(mut g, e.t(" RACCOURCIS ", " SHORTCUTS "), lines)
+    e.panel_sheet(e.t(" RACCOURCIS ", " SHORTCUTS "), lines)
 }
 
 /// Whether there is a version to install, and it is not on its way.
@@ -730,18 +837,18 @@ fn Editor.take_update(mut e: Editor) needs { std.sys.Fs } {
     if e.news.home.is_empty() { e.follow_link("$SITE/releases/latest") } else { e.news.wish = .Install }
 }
 
-fn Editor.draw_update(e: Editor, mut g: terminal.Grid) {
+priv fn Editor.update_sheet(e: Editor) -> Sheet {
     let lines: Vec<(str, str)> = [
         (e.t("Nouvelle", "New"), e.news.newer.clone()), (e.t("Actuelle", "Current"), VERSION.clone()), ("", ""),
         (e.t("Entrée", "Enter"), if e.news.home.is_empty() { e.t("ouvrir la page de cette version", "open the page of this version") } else { e.t("installer, pour la prochaine ouverture", "install, for the next time encre opens") }),
         (e.t("Échap", "Escape"), e.t("plus tard", "later")),
     ]
-    e.draw_panel(mut g, e.t(" MISE À JOUR ", " UPDATE "), lines)
+    e.panel_sheet(e.t(" MISE À JOUR ", " UPDATE "), lines)
 }
 
 priv fn system_name() -> str { match std.os.target() { .Windows => "Windows", .Linux => "Linux", _ => "macOS" } }
 
-fn Editor.draw_about(e: Editor, mut g: terminal.Grid) {
+priv fn Editor.about_sheet(e: Editor) -> Sheet {
     let lines: Vec<(str, str)> = [
         ("Version", "$VERSION, ${if e.in_window { e.t("dans sa fenêtre", "in its window") } else { e.t("dans le terminal", "in the terminal") }}, ${system_name()}"),
         (e.t("Auteur", "Author"), "Maxence Duboille"),
@@ -751,31 +858,27 @@ fn Editor.draw_about(e: Editor, mut g: terminal.Grid) {
         ("Site", SITE[8..SITE.len()].clone()), ("", ""),
         (e.t("Entrée", "Enter"), e.t("ouvrir le site", "open the site")),
     ]
-    e.draw_panel(mut g, e.t(" À PROPOS ", " ABOUT "), lines)
+    e.panel_sheet(e.t(" À PROPOS ", " ABOUT "), lines)
 }
 
 /// A panel in the middle of the text: a name and what goes with it on each line.
-priv fn Editor.draw_panel(e: Editor, mut g: terminal.Grid, title: str, lines: Vec<(str, str)>) {
-    terminal.set_cursor(mut g, 0, 0, false)
+priv fn Editor.panel_sheet(e: Editor, title: str, lines: Vec<(str, str)>) -> Sheet {
     let wide = std.num.min(56, e.cols)
-    let left = (e.cols - wide) / 2
-    let head = e.head()
     let room = e.text_rows()
     let shown = std.num.min(lines.len() + 2, room)
-    let top = head + (room - shown) / 2
-    let base = e.panel()
-    let key = base
-    key.fg = terminal.ansi(terminal.ANSI_RED)
+    let sheet = Sheet { left: (e.cols - wide) / 2, top: e.head() + (room - shown) / 2, wide, ask: 0, lines: [] }
     for r in 0..shown {
-        fill(mut g, left, top + r, wide, base)
+        let bits: Vec<Bit> = []
         if r == 0 {
-            let _ = terminal.put_str_range(mut g, left, top, wide, title, 0, title.len(), label())
+            bits.push(Bit { col: 0, text: title.clone(), ink: .Label })
             let name = "encre $VERSION"
-            if wide > name.len() + 14 { let _ = terminal.put_str(mut g, left + wide - name.len() - 1, top, name, e.panel_faint()) }
+            if wide > name.len() + 14 { bits.push(Bit { col: wide - name.len() - 1, text: name, ink: .Faint }) }
         } else if r > 1 {
             let (keys, what) = lines[r - 2]
-            let _ = terminal.put_str_range(mut g, left + 2, top + r, std.num.max(wide, 2) - 2, keys, 0, keys.len(), key)
-            if wide > 16 { let _ = terminal.put_str_range(mut g, left + 15, top + r, wide - 16, what, 0, what.len(), base) }
+            if wide > 2 { bits.push(Bit { col: 2, text: fitted(keys, wide - 2), ink: .Red }) }
+            if wide > 16 { bits.push(Bit { col: 15, text: fitted(what, wide - 16), ink: .Plain }) }
         }
+        sheet.lines.push(Line { bits })
     }
+    sheet
 }

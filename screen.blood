@@ -64,7 +64,8 @@ fn Editor.lay(mut e: Editor, line: u64, raw: bool) {
     e.pic = if c.in_fence() { .None } else { e.pic_under(line) }
     let gut = e.gutter()
     // The last column is kept for the cursor.
-    let room = if e.cols > gut + 2 { e.cols - gut - 1 } else { 2u64 }
+    let end = e.text_end()
+    let room = if end > gut + 2 { end - gut - 1 } else { 2u64 }
     let s: view str = e.doc.lines[line]
     let n = s.len()
     let text = if c.in_fence() { blank_len(s) } else { lead_of(s).text }
@@ -257,7 +258,23 @@ priv fn Editor.middle_of(e: Editor, title: str) -> u64 {
 }
 
 /// Columns before the text: the numbers of the lines, or a thin margin.
-fn Editor.gutter(e: Editor) -> u64 {
+fn Editor.gutter(e: Editor) -> u64 { e.margin() + e.numbers_wide() }
+
+/// The columns left free before a text that is narrower than the window, to put it in the middle.
+priv fn Editor.margin(e: Editor) -> u64 {
+    if !e.is_narrow() { return 0 }
+    let free = (e.cols - e.prefs.width) / 2
+    free - std.num.min(e.numbers_wide(), free)
+}
+
+/// Whether the window is wider than the text may be: for Markdown, in encre's own window.
+priv fn Editor.is_narrow(e: Editor) -> bool { e.in_window && e.wraps() && e.prefs.width > 0 && e.cols > e.numbers_wide() + e.prefs.width + 1 }
+
+/// The column after the last one the text may take. That one is kept for the cursor.
+fn Editor.text_end(e: Editor) -> u64 { if e.is_narrow() { e.gutter() + e.prefs.width + 1 } else { e.cols } }
+
+/// The numbers of the lines, with a blank on each side.
+priv fn Editor.numbers_wide(e: Editor) -> u64 {
     if !e.prefs.numbers { return 1 }
     let digits: u64 = 1
     let n = e.doc.lines.len()
@@ -301,6 +318,25 @@ pub struct View { pub era: u64 = 0, pub top: u64 = 0, pub skip: u64 = 0, pub lef
 pub fn Editor.view(e: Editor) -> Option<View> {
     if !(e.menu is .None) || !(e.prompt is .None) || e.panel != .None { return .None }
     .Some(View { era: e.era, top: e.top, skip: e.skip, left: e.left, cols: e.cols, rows: e.rows })
+}
+
+/// Which part of the text shows, as where it starts and how much it is, from 0 to 1. `None` when all
+/// of it does. It counts lines rather than rows, which only the ones on the screen have.
+pub fn Editor.part(mut e: Editor) -> Option<(f32, f32)> {
+    let all = e.doc.lines.len()
+    let rows = e.text_rows()
+    let tall = if e.wraps() { e.height(e.top) } else { 1 }
+    let top = e.top.to_f32() + e.skip.to_f32() / tall.to_f32()
+    let last = if e.wraps() {
+        let line = e.top
+        let row = tall - std.num.min(e.skip, tall)
+        while row < rows && line + 1 < all { line += 1; row += e.height(line) }
+        // The last line that shows may be cut.
+        if row > rows { line } else { line + 1 }
+    } else { std.num.min(e.top + rows, all) }
+    if e.top == 0 && e.skip == 0 && last == all { return .None }
+    let end = std.num.max(last.to_f32(), top)
+    .Some((top / all.to_f32(), (end - top) / all.to_f32()))
 }
 
 /// Scrolls as little as possible to show the cursor.
@@ -372,7 +408,7 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
                 continue
             }
             if r == 0 { e.draw_number(mut g, row, line) }
-            if fenced && e.cols > gut { fill(mut g, gut, row, e.cols - gut, band) }
+            if fenced && e.text_end() > gut { fill(mut g, gut, row, e.text_end() - gut, band) }
             let end = if r + 1 < tall { e.starts[r + 1] } else { e.cells.len() }
             let x = if r == 0 { gut } else { gut + e.hang }
             for i in e.starts[r]..end {
@@ -382,7 +418,7 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
                 let p = Pos { line, col: c.at }
                 if sel is .Some((a, b)) && !p.before(a) && p.before(b) { style = selected(style, e.tints) }
                 if c.swap == .Rule {
-                    for k in x..e.cols { let _ = terminal.put_str(mut g, k, row, c.swap.glyph(), style) }
+                    for k in x..e.text_end() { let _ = terminal.put_str(mut g, k, row, c.swap.glyph(), style) }
                 } else if c.swap != .Keep {
                     let _ = terminal.put_str(mut g, x, row, c.swap.glyph(), style)
                 } else {
@@ -714,12 +750,6 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
         terminal.set_cursor(mut g, std.num.min(gut + x - e.left, e.cols - 1), head + e.cur.line - top, true)
     }
     if e.is_blank() && e.menu is .None { e.draw_welcome(mut g) }
-    e.draw_menu(mut g)
-    match e.panel {
-        .None => {},
-        .Keys => e.draw_help(mut g),
-        .Update => e.draw_update(mut g),
-        .About => e.draw_about(mut g),
-    }
+    if !e.floating { e.draw_sheets(mut g) } else if e.menu.is_some() || e.panel != .None { terminal.set_cursor(mut g, 0, 0, false) }
     if e.foot() == 1 { e.draw_bar(mut g) }
 }

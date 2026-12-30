@@ -224,7 +224,7 @@ Click, drag, double-click for a word, triple-click for a line, Shift+click, whee
 
 ## Settings
 
-Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, the hint at the start, the Markdown marks, the smooth cursor and the text size of the window, the language of the interface (English or French), and what to do about updates. encre follows the language of your system until you choose.
+Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, the hint at the start, the Markdown marks, the smooth cursor, the text size, the text width, the line spacing and the colours of the window, the language of the interface (English or French), and what to do about updates. encre follows the language of your system until you choose.
 
 The choices are kept in `~/.config/encre/config` (on Windows, `%APPDATA%\encre\config`), which you can also edit:
 
@@ -236,6 +236,9 @@ hint = on
 marks = on
 glide = on
 size = 14
+width = 120
+spacing = airy
+colours = dark
 language = en
 updates = tell
 ```
@@ -247,8 +250,10 @@ updates = tell
 - `marks`: `on` keeps `#`, `**` and the others in sight, in grey; with `off`, only the line you are on shows them
 - `glide`: `on` lets the cursor glide to its new place, in the window only; `off` makes it jump
 - `words`: `on` shows how many words the text has, and the selection of it; not for code, nor past 20 MB
-- `colours`: the colours of the window: `dark`, `light`, `catppuccin`, `tokyo-night` or `nord`; a terminal keeps its own
+- `colours`: the colours of the window: `system` for light or dark as your system goes, `dark`, `light`, `catppuccin`, `tokyo-night` or `nord`; a terminal keeps its own
 - `size`: the size of the text in the window, from 8 to 32
+- `width`: how many characters a line of Markdown has at most in the window, from 40 to 400, or `full`; the text is in the middle, and code keeps all the width
+- `spacing`: the room between the lines in the window: `tight`, `airy` or `wide`
 - `language`: `en` or `fr`
 - `updates`: `tell`, `install` or `off`
 
@@ -296,7 +301,7 @@ To release a version, change its number in `package.blood`, `desktop/package.blo
 | `session.blood` | what goes on beside the keys: pictures from the web, other programs |
 | `paths.blood`, `windows.blood` | paths, and what is particular to Windows |
 | `main.blood` | the terminal loop |
-| `desktop/` | the window; its colours are in `themes.blood` |
+| `desktop/` | the window; its colours are in `themes.blood`, its menus in `sheets.blood` |
 | `install.sh`, `install.ps1` | the installers |
 
 </details>

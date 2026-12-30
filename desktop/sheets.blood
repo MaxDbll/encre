@@ -1,0 +1,177 @@
+/// What the window draws over the text: the menus and panels as sheets with round corners, the words
+/// of the menu bar, and the bar that tells where the text is.
+namespace encre_desktop
+
+/// The room around the rows of a sheet, and its corners.
+priv const PAD: f32 = 7.0
+priv const CORNER: f32 = 11.0
+/// How long the bar stays after the text moved, then how long it takes to go.
+priv const BAR_NS: u64 = 1_000_000_000
+priv const FADE_NS: u64 = 300_000_000
+/// The time between two frames of it, in milliseconds.
+priv const FADE_FRAME: u64 = 16
+priv const BAR_WIDTH: f32 = 6.0
+priv const BAR_LEAST: f32 = 28.0
+
+/// The bar at the right of the text: the part it tells, and when that last changed.
+struct Rail { part: Option<(f32, f32)> = .None, since: u64 = 0, light: f32 = 0.0 }
+
+/// Tells it the part of the text on the screen. It shows only once the text moves.
+fn Rail.tell(mut r: Rail, part: Option<(f32, f32)>, now: u64) {
+    if part is .Some((at, _)) && r.part is .Some((was, _)) && at != was { r.since = std.num.max(now, 1) }
+    r.part = part
+    r.light = r.at(now)
+}
+
+/// How much it shows, from 0 to 1.
+fn Rail.at(r: Rail, now: u64) -> f32 {
+    if r.since == 0 || r.part is .None { return 0.0 }
+    let gone = now.saturating_sub(r.since)
+    if gone <= BAR_NS { 1.0 } else if gone >= BAR_NS + FADE_NS { 0.0 } else { 1.0 - (gone - BAR_NS).to_f32() / FADE_NS.to_f32() }
+}
+
+/// In how many milliseconds it changes, `None` at rest.
+fn Rail.wait(r: Rail, now: u64) -> Option<u64> {
+    if r.light <= 0.0 { return .None }
+    let full = r.since + BAR_NS
+    .Some(if now < full { (full - now) / 1_000_000 + 1 } else { FADE_FRAME })
+}
+
+/// Where the bar goes along `tall` points: its start and its length.
+priv fn along(part: (f32, f32), tall: f32) -> (f32, f32) {
+    let long = std.num.min(std.num.max(part.1 * tall, BAR_LEAST), tall)
+    (std.num.min(part.0 * tall, tall - long), long)
+}
+
+/// `s` in pieces that each start on their own column: a sign from another font may have another width.
+priv fn pieces(s: str) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    let run: str = ""
+    let from: u64 = 0
+    let x: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let c = s.cluster_at(at)
+        let text = s[at..c.end]
+        let w = std.num.max(c.width, 1)
+        // Letters of our alphabets take two bytes at most.
+        let plain = w == 1 && text.len() <= 2 && text.byte(0) >= 32
+        if plain {
+            if run.is_empty() { from = x }
+            run.push(text)
+        }
+        if !plain || c.end >= s.len() {
+            if !run.is_empty() { out.push((from, std.mem.take(mut run))) }
+            if !plain && text.byte(0) >= 32 { out.push((x, text.clone())) }
+        }
+        x += w
+        at = c.end
+    }
+    out
+}
+
+/// Writes `s` from the point `x`, in the middle of a row `tall` high that starts at `y`.
+priv fn write(face: Face, mut view: ui.View<u8>, s: str, x: f32, y: f32, tall: f32, color: ui.Color, bold: bool) {
+    let metrics = face.pane.metrics
+    let size = face.size.to_f32()
+    let line = metrics.ascent + metrics.descent
+    let which = if bold { face.pane.bold_face } else { ui.FACE_MONO }
+    for (col, text) in pieces(s) {
+        let _ = view.paint_text(text, ui.PaintText {
+            at: ui.Rect.new(x + col.to_f32() * metrics.cell_w, y + (tall - line) / 2.0, (text.len() + 2).to_f32() * metrics.cell_w * 2.0, line),
+            color, font: ui.Font { size_pt: size, face: which, explicit_face: true },
+        })
+    }
+}
+
+/// The colours of the sheets, from those of the text.
+priv struct Coat { sheet: ui.Color, edge: ui.Color, text: ui.Color, faint: ui.Color, red: ui.Color, on: ui.Color, shade: f32 }
+
+priv fn of(c: vt.Rgb) -> ui.Color { ui.terminal.srgb_to_ui(c, 1.0) }
+
+priv fn coat_of(theme: ui.terminal.Theme, light: bool) -> Coat {
+    let text = of(theme.fg)
+    let bg = of(theme.bg)
+    Coat {
+        sheet: if light { ui.Color.srgb(255, 255, 255, 1.0) } else { ui.Color.mix_srgb(bg, text, 0.07) },
+        edge: ui.Color.mix_srgb(bg, text, if light { 0.16 } else { 0.2 }),
+        text, faint: ui.Color.mix_srgb(bg, text, if light { 0.68 } else { 0.62 }), red: of(theme.ansi[1]), on: bg,
+        shade: if light { 0.03 } else { 0.07 },
+    }
+}
+
+priv fn draw_sheet(face: Face, s: encre.Sheet, coat: Coat, mut view: ui.View<u8>) {
+    let metrics = face.pane.metrics
+    let (w, h) = (metrics.cell_w, metrics.cell_h)
+    let x = metrics.pad_x + s.left.to_f32() * w
+    let y = metrics.pad_y + s.top.to_f32() * h
+    let wide = s.wide.to_f32() * w
+    let first = if s.ask > 0 { s.ask.to_f32() * h } else { h }
+    let tall = if s.lines.is_empty() { 0.0f32 } else { first + (s.lines.len() - 1).to_f32() * h }
+    // A soft shadow, from its edge to the sheet.
+    for k in 0..6u64 {
+        let out = PAD + (12 - 2 * k).to_f32()
+        let _ = view.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(x - out, y - out + 5.0, wide + out * 2.0, tall + out * 2.0), radius: CORNER + (12 - 2 * k).to_f32(),
+            fill: ui.Color.srgb(0, 0, 0, coat.shade),
+        })
+    }
+    let _ = view.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(x - PAD, y - PAD, wide + PAD * 2.0, tall + PAD * 2.0), radius: CORNER,
+        fill: coat.sheet, border_w: 1.0, border_color: coat.edge,
+    })
+    if s.ask > 0 && s.lines.len() > 1 {
+        let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(x - PAD, y + first - 4.0, wide + PAD * 2.0, 1.0), fill: coat.edge })
+    }
+    let row = y
+    for r in 0..s.lines.len() {
+        let asks = r == 0 && s.ask > 0
+        // What is typed is a little above the middle, clear of the line under it.
+        let high = if asks { first - 6.0 } else { h }
+        let on = s.lines[r].on
+        if on { let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(x, row, wide, h), radius: 6.0, fill: coat.red }) }
+        for bit in s.lines[r].bits {
+            let at = x + bit.col.to_f32() * w
+            let label = bit.ink == .Label
+            if label { let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(at, row, columns(bit.text).to_f32() * w, h), radius: 6.0, fill: coat.red }) }
+            let color = if on || label { coat.on } else if asks { coat.text } else { match bit.ink { .Plain => coat.text, .Faint => coat.faint, .Red => coat.red, .Label => coat.on } }
+            write(face, mut view, bit.text, at, row, high, color, on || label)
+        }
+        if asks && s.cursor is .Some(col) {
+            let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(x + col.to_f32() * w, row + (high - h) / 2.0, BAR, h), fill: ui.terminal.srgb_to_ui(face.pane.theme.cursor, 1.0) })
+        }
+        row += if asks { first } else { h }
+    }
+}
+
+/// How many columns `s` takes.
+priv fn columns(s: str) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let c = s.cluster_at(at)
+        n += std.num.max(c.width, 1)
+        at = c.end
+    }
+    n
+}
+
+/// The words of the menus, in the band.
+priv fn draw_words(face: Face, coat: Coat, mut view: ui.View<u8>) {
+    let metrics = face.top.metrics
+    for (col, word, open) in face.words {
+        let x = metrics.pad_x + col.to_f32() * metrics.cell_w
+        if open { let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(x, metrics.pad_y, columns(word).to_f32() * metrics.cell_w, metrics.cell_h), radius: 6.0, fill: coat.red }) }
+        write(face, mut view, word, x, metrics.pad_y, metrics.cell_h, if open { coat.on } else { coat.text }, open)
+    }
+}
+
+priv fn draw_rail(face: Face, mut view: ui.View<u8>) {
+    let .Some(part) = face.rail.part else { return }
+    let from = band_of(face.pane.metrics) + 2.0
+    let (at, long) = along(part, std.num.max(face.height - from - 4.0, 1.0))
+    let _ = view.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(face.width - BAR_WIDTH - 3.0, from + at, BAR_WIDTH, long), radius: BAR_WIDTH / 2.0,
+        fill: ui.terminal.srgb_to_ui(face.pane.theme.fg, 0.35 * face.rail.light),
+    })
+}
