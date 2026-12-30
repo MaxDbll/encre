@@ -39,3 +39,15 @@ test "wheel steps retain their cell and direction" {
     let event = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: 0, a: 0, b: -24 * 16, t_ns: 1 }
     assert mouse_event(mut mouse, event, metrics, size) == .Some((terminal.MOUSE_SCROLL_DOWN, 2u64, 1u64, 0u8))
 }
+
+test "macOS clipboard pictures give way to text and read failures" {
+    provide { ui.desktop.Host.Memory } {
+        assert mac_picture(.None) is .None
+        let png: Vec<u8> = [0x89, 0x50, 0x4e, 0x47]
+        ui.desktop.MemoryDesktopCtrl.set_clipboard_png(.Some(png.clone()))
+        ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(ui.desktop.Error.Failed { message: "clipboard unavailable" }))
+        assert mac_picture(.Some("copied text")) is .None
+        assert mac_picture(.None) is .None
+        assert mac_picture(.None) == .Some(png)
+    }
+}

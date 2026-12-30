@@ -2,6 +2,10 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
+## Next
+
+- **Ctrl+V pastes copied pictures in the window on macOS and Windows**, with Cmd+V also supported on macOS. Text takes priority when the clipboard has both.
+
 ## 0.6.0 (2026-12-30)
 
 In the window:

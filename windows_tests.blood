@@ -1,0 +1,98 @@
+namespace encre
+
+priv fn test_dib(header: u64, w: u32, h: u32, bits: u16, compression: u32) -> Vec<u8> {
+    let dib = Vec.filled<u8>(header, 0)
+    dib.put_u32_le(0, header.to_u32())
+    dib.put_u32_le(4, w)
+    dib.put_u32_le(8, h)
+    dib.put_u16_le(12, 1)
+    dib.put_u16_le(14, bits)
+    dib.put_u32_le(16, compression)
+    dib
+}
+
+test "24-bit clipboard DIB turns bottom-up padded rows into a PNG" {
+    let dib = test_dib(40, 1, 2, 24, 0)
+    dib.push_u32_le(0x0000ff00)
+    dib.push_u32_le(0x00ff0000)
+    let .Some(png) = dib_png(dib.view_of()) else { assert false; return }
+    let picture = image.decode(png.view_of(), CAPS)?
+    assert picture.w == 1 && picture.h == 2
+    assert picture.pixels == [255u8, 0, 0, 255, 0, 255, 0, 255]
+}
+
+test "32-bit BI_RGB clipboard pixels are opaque" {
+    let dib = test_dib(40, 1, 1, 32, 0)
+    dib.push_u32_le(0x00123456)
+    let .Some(png) = dib_png(dib.view_of()) else { assert false; return }
+    let picture = image.decode(png.view_of(), CAPS)?
+    assert picture.pixels == [0x12u8, 0x34, 0x56, 255]
+}
+
+test "40-byte BI_BITFIELDS clipboard DIB has its masks before the palette" {
+    let dib = test_dib(40, 1, 1, 16, 3)
+    dib.put_u32_le(32, 1)
+    dib.push_u32_le(0xf800)
+    dib.push_u32_le(0x07e0)
+    dib.push_u32_le(0x001f)
+    dib.push_u32_le(0)
+    dib.push_u32_le(0x07e0)
+    let .Some(png) = dib_png(dib.view_of()) else { assert false; return }
+    let picture = image.decode(png.view_of(), CAPS)?
+    assert picture.pixels == [0u8, 255, 0, 255]
+}
+
+test "indexed clipboard DIB uses its default palette size" {
+    let dib = test_dib(40, 1, 1, 1, 0)
+    dib.push_u32_le(0)
+    dib.push_u32_le(0x00ff0000)
+    dib.push_u32_le(0x80)
+    let .Some(png) = dib_png(dib.view_of()) else { assert false; return }
+    let picture = image.decode(png.view_of(), CAPS)?
+    assert picture.pixels == [255u8, 0, 0, 255]
+}
+
+test "V4 and V5 clipboard headers contain their own masks and keep alpha" {
+    for header in [108u64, 124u64] {
+        let dib = test_dib(header, 1, 1, 32, 3)
+        dib.put_u32_le(40, 0x00ff0000)
+        dib.put_u32_le(44, 0x0000ff00)
+        dib.put_u32_le(48, 0x000000ff)
+        dib.put_u32_le(52, 0xff000000)
+        dib.push_u32_le(0x80123456)
+        if header == 124 {
+            dib.put_u32_le(56, 0x4d424544)
+            dib.put_u32_le(112, 128)
+            dib.put_u32_le(116, 4)
+            dib.push_u32_le(0)
+        }
+        let .Some(png) = dib_png(dib.view_of()) else { assert false; return }
+        let picture = image.decode(png.view_of(), CAPS)?
+        assert picture.pixels == [0x12u8, 0x34, 0x56, 128]
+    }
+}
+
+test "clipboard DIB refuses truncated and oversized data" {
+    let dib = test_dib(40, 1, 2, 24, 0)
+    dib.push_u32_le(0)
+    assert dib_png(dib.view_of()[0..39]) is .None
+    assert dib_png(dib.view_of()) is .None
+    let bad_palette = test_dib(40, 1, 1, 8, 0)
+    bad_palette.put_u32_le(32, 0xffffffff)
+    assert dib_png(bad_palette.view_of()) is .None
+    let huge = test_dib(40, 0x7fffffff, 0x7fffffff, 32, 0)
+    huge.push_u32_le(0)
+    assert dib_png(huge.view_of()) is .None
+    let oversized = Vec.filled<u8>(MOST_BYTES + 1, 0)
+    assert dib_png(oversized.view_of()) is .None
+}
+
+test "registered clipboard PNG ends before allocation padding" {
+    let dib = test_dib(40, 1, 1, 24, 0)
+    dib.push_u32_le(0)
+    let .Some(png) = dib_png(dib.view_of()) else { assert false; return }
+    let end = png.len()
+    assert clipboard_png_end(png.view_of()[0..end - 1]) is .None
+    png.push_u32_le(0)
+    assert clipboard_png_end(png.view_of()) == .Some(end)
+}

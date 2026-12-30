@@ -5,7 +5,7 @@ Draws a Markdown file and its picture without a window, then opens one, types, s
 uses its top band with the mouse: a menu, moving the window, its buttons. Pictures of all that go in
 the folder OUT. Needs Pillow.
 """
-import ctypes, ctypes.wintypes, os, pathlib, shutil, subprocess, sys, tempfile, time
+import ctypes, ctypes.wintypes, io, os, pathlib, shutil, subprocess, sys, tempfile, time
 from PIL import Image, ImageChops, ImageGrab
 
 user = ctypes.windll.user32
@@ -42,7 +42,7 @@ def blue(image):
 
 def press(*keys):
     # As from a keyboard, where only the extended mark tells AltGr from the left Alt.
-    keys = [(k, user.MapVirtualKeyW(k, 0), 1 if k in (ALTGR, END) else 0) for k in keys]
+    keys = [(k, user.MapVirtualKeyW(k, 0), 1 if k in (ALTGR, END, HOME) else 0) for k in keys]
     for k, code, extended in keys:
         user.keybd_event(k, code, extended, 0)
     for k, code, extended in reversed(keys):
@@ -80,7 +80,48 @@ def look(name):
     return image
 
 
-CTRL, END, ESCAPE, ALTGR = 0x11, 0x23, 0x1B, 0xA5
+def put_picture(owner, format, data):
+    kernel = ctypes.windll.kernel32
+    pointer = ctypes.c_void_p
+    kernel.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+    kernel.GlobalAlloc.restype = pointer
+    kernel.GlobalLock.argtypes = kernel.GlobalUnlock.argtypes = kernel.GlobalFree.argtypes = [pointer]
+    kernel.GlobalLock.restype = kernel.GlobalFree.restype = pointer
+    user.SetClipboardData.argtypes = [ctypes.c_uint, pointer]
+    user.SetClipboardData.restype = pointer
+    memory = kernel.GlobalAlloc(2, len(data))
+    if not memory:
+        raise ctypes.WinError()
+    try:
+        address = kernel.GlobalLock(memory)
+        if not address:
+            raise ctypes.WinError()
+        try:
+            ctypes.memmove(address, data, len(data))
+        finally:
+            kernel.GlobalUnlock(memory)
+        wait("opens the clipboard", lambda: user.OpenClipboard(owner))
+        try:
+            if not user.EmptyClipboard() or not user.SetClipboardData(format, memory):
+                raise ctypes.WinError()
+            memory = None
+        finally:
+            user.CloseClipboard()
+    finally:
+        if memory:
+            kernel.GlobalFree(memory)
+
+
+def pasted_picture(path, size, colour):
+    if not path.exists():
+        return False
+    with Image.open(path) as image:
+        return image.format == "PNG" and image.size == size and image.convert("RGBA").getcolors(1) == [
+            (size[0] * size[1], (*colour, 255))
+        ]
+
+
+CTRL, END, HOME, ESCAPE, ALTGR = 0x11, 0x23, 0x24, 0x1B, 0xA5
 shot = out / "offscreen.png"
 run = subprocess.run([app, "--screenshot", shot, note], env=env, timeout=60, capture_output=True)
 wait(f"draws without a window ({run.returncode} {run.stderr.decode(errors='replace').strip()})", shot.exists, 1)
@@ -119,6 +160,36 @@ time.sleep(0.5)
 press(ALTGR, ord("0"))
 press(CTRL, ord("S"))
 wait("types @ with AltGr", lambda: note.read_bytes() == TEXT.replace("collé", "collé@").encode())
+
+# Give the clipboard one picture format at a time, with a window to own the data.
+user.CreateWindowExW.restype = ctypes.c_void_p
+owner = ctypes.c_void_p(user.CreateWindowExW(0, "STATIC", "", 0, 0, 0, 0, 0, None, None, None, None))
+png = user.RegisterClipboardFormatW("PNG")
+if not owner.value or not png:
+    raise ctypes.WinError()
+try:
+    press(CTRL, END)
+    for k, (format, kind, skip, colour) in enumerate([
+        (8, "BMP", 14, (220, 30, 80)),
+        (png, "PNG", 0, (25, 180, 90)),
+    ], 1):
+        size = (19, 13)
+        data = io.BytesIO()
+        Image.new("RGB", size, colour).save(data, kind)
+        put_picture(owner, format, data.getvalue()[skip:])
+        press(0x0D)
+        press(0x0D)
+        press(CTRL, ord("V"))
+        press(CTRL, ord("S"))
+        pasted = root / f"{note.stem}-image-{k}.png"
+        name = "CF_DIB" if kind == "BMP" else kind
+        wait(f"saves the {name} clipboard picture", lambda: pasted_picture(pasted, size, colour))
+        link = f"![{pasted.stem}]({pasted.name.replace(' ', '%20')})".encode()
+        wait(f"links to the {name} clipboard picture", lambda: link in note.read_bytes().splitlines())
+finally:
+    user.DestroyWindow(owner)
+press(CTRL, HOME)
+press(END)
 
 # The top band, which has no title bar: 40 points high, with three buttons of 46.
 plain = look("plain").crop((0, 34, 260, 200))

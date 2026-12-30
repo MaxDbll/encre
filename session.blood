@@ -62,8 +62,9 @@ pub fn set_up(mut e: Editor) needs { Win, std.sys.Env, std.sys.Fs } {
     e.read_config()
 }
 
-/// The picture copied on a Wayland desktop. The window's own clipboard only gives text.
-pub fn copied_picture() -> Option<Vec<u8>> needs { std.sys.Env, std.sys.Process } {
+/// The copied picture on Windows or Wayland, if the clipboard holds no text.
+pub fn copied_picture() -> Option<Vec<u8>> needs { Win, std.sys.Env, std.sys.Process } {
+    if on_windows() { return win_clip_png() }
     clip_png(std.sys.Env.var("WAYLAND_DISPLAY").is_some())
 }
 

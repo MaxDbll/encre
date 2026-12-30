@@ -127,11 +127,21 @@ priv fn input(mut editor: encre.Editor, mut mouse: Mouse, metrics: ui.terminal.C
     true
 }
 
-priv fn respond(mut editor: encre.Editor, window: ui.Window) needs { std.sys.Fs, std.sys.Env, std.sys.Process, ui.WindowHost } {
+fn mac_picture(text: Option<str>) -> Option<Vec<u8>> needs { ui.desktop.Host } {
+    if text.is_some() { return .None }
+    ui.desktop.clipboard_read_png() catch { _ => .None }
+}
+
+priv fn respond(mut editor: encre.Editor, window: ui.Window) needs { std.sys.Fs, std.sys.Env, std.sys.Process, ui.WindowHost, ui.desktop.Host, encre.Win } {
     if std.mem.take(mut editor.clip_out) is .Some(text) { let _ = window.clipboard_write(text) }
     if editor.clip_wanted {
-        if editor.takes_picture() && encre.copied_picture() is .Some(png) { editor.paste_png(png) }
-        else { editor.paste_clip(window.clipboard_read()) }
+        let text = window.clipboard_read()
+        let picture: Option<Vec<u8>> = if !editor.takes_picture() { .None }
+            else if std.os.macos() { mac_picture(text) }
+            else if text.is_none() { encre.copied_picture() }
+            else { .None }
+        if move picture is .Some(png) { editor.paste_png(png) }
+        else { editor.paste_clip(text) }
     }
     if std.mem.take(mut editor.open_out) is .Some(target) && !encre.open_in_desktop(target) {
         editor.note = if editor.prefs.english { "Nothing to open $target with" } else { "Rien pour ouvrir $target" }

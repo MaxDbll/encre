@@ -12,6 +12,10 @@ pub extern service Win {
     @target(os: "windows")
     priv fn get_clipboard(format: u32) -> u64 = "GetClipboardData"
     @target(os: "windows")
+    priv fn has_clipboard(format: u32) -> i32 = "IsClipboardFormatAvailable"
+    @target(os: "windows")
+    priv fn clipboard_format(name: std.ffi.CStr) -> u32 = "RegisterClipboardFormatA"
+    @target(os: "windows")
     priv fn set_clipboard(format: u32, memory: u64) -> u64 = "SetClipboardData"
     @target(os: "windows")
     priv fn alloc(flags: u32, size: u64) -> u64 = "GlobalAlloc"
@@ -21,6 +25,10 @@ pub extern service Win {
     priv fn lock(memory: u64) -> u64 = "GlobalLock"
     @target(os: "windows")
     priv fn unlock(memory: u64) -> i32 = "GlobalUnlock"
+    @target(os: "windows")
+    priv fn size(memory: u64) -> u64 = "GlobalSize"
+    @target(os: "windows")
+    priv fn copy_bytes(@ptr mut to: [u8], from: u64, size: u64) -> u64 = "memcpy"
     @target(os: "windows")
     priv fn to_wide(page: u32, flags: u32, @ptr from: [u8], len: i32, to: u64, room: i32) -> i32 = "MultiByteToWideChar"
     @target(os: "windows")
@@ -34,6 +42,7 @@ pub extern service Win {
 const UTF8: u32 = 65001
 /// Text in UTF-16, ended by a zero.
 const UNICODE_TEXT: u32 = 13
+const CLIP_DIB: u32 = 8
 /// The most text taken from the clipboard or given to it, in bytes.
 const MOST_CLIP: u64 = 256 * 1024 * 1024
 
@@ -96,6 +105,96 @@ fn win_clip_get() -> Option<str> needs { Win } {
         return .Some(std.text.from_utf8_lossy(out.view_of()).replace("\r\n", "\n"))
     }
     .None
+}
+
+priv fn clipboard_bytes(memory: u64) -> Option<Vec<u8>> needs { Win } {
+    if std.os.target() == .Windows {
+        if memory == 0 { return .None }
+        let size = Win.size(memory)
+        if size == 0 || size > MOST_BYTES { return .None }
+        let bytes = Vec.filled<u8>(size, 0)
+        let from = Win.lock(memory)
+        if from == 0 { return .None }
+        let _ = Win.copy_bytes(mut bytes.view_of_mut(), from, size)
+        let _ = Win.unlock(memory)
+        return .Some(move bytes)
+    }
+    .None
+}
+
+priv fn win_picture_bytes() -> Option<(Vec<u8>, bool)> needs { Win } {
+    if std.os.target() == .Windows {
+        if !hold_clipboard() { return .None }
+        defer { let _ = Win.close_clipboard() }
+        // Windows also offers Unicode text for ANSI and OEM text.
+        if Win.has_clipboard(UNICODE_TEXT) != 0 { return .None }
+        let format = Win.clipboard_format(c"PNG")
+        let png = if format != 0 { Win.get_clipboard(format) } else { 0 }
+        let memory = if png != 0 { png } else { Win.get_clipboard(CLIP_DIB) }
+        let bytes = clipboard_bytes(memory)?
+        return .Some((move bytes, png != 0))
+    }
+    .None
+}
+
+/// Ends at IEND, since GlobalSize can include padding.
+priv fn clipboard_png_end(bytes: [u8]) -> Option<u64> {
+    if bytes.len > MOST_BYTES || bytes.len < 8 || !bytes[0..8].eq(b"\x89PNG\x0d\x0a\x1a\x0a") { return .None }
+    if image.probe(bytes, CAPS).is_none() { return .None }
+    let at: u64 = 8
+    for _i in 0..CAPS.max_chunks {
+        let chunk = image.png_chunk(bytes, at) catch { _ => return .None }
+        let len = std.bytes.load_u32_be(bytes, at).to_u64()
+        let end = at + 12 + len
+        if bytes[at + 4] & 0x20 == 0 { chunk.check_crc(bytes) catch { _ => return .None } }
+        if bytes[at + 4..at + 8].eq(b"IEND") { return if len == 0 { .Some(end) } else { .None } }
+        at = end
+    }
+    .None
+}
+
+/// Puts the file header before a packed DIB. The BMP decoder supplies opaque alpha for BI_RGB.
+fn dib_png(dib: [u8]) -> Option<Vec<u8>> {
+    if dib.len < 40 || dib.len > MOST_BYTES { return .None }
+    let header = std.bytes.load_u32_le(dib, 0).to_u64()
+    if header != 40 && header != 52 && header != 56 && header != 108 && header != 124 { return .None }
+    if header > dib.len { return .None }
+    let bits = std.bytes.load_u16_le(dib, 14).to_u32()
+    let compression = std.bytes.load_u32_le(dib, 16)
+    let used = std.bytes.load_u32_le(dib, 32).to_u64()
+    let colors = if used == 0 && bits <= 8 { 1u64 << bits } else { used }
+    // The 40-byte header stores the three BI_BITFIELDS masks before the palette.
+    let masks = if header == 40 && compression == 3 { 12u64 } else { 0u64 }
+    let pixels = header + masks + colors * 4
+    let end = dib.len
+    // A packed V5 DIB stores its color profile after the pixels.
+    if header == 124 {
+        let color_space = std.bytes.load_u32_le(dib, 56)
+        if color_space == 0x4c494e4b || color_space == 0x4d424544 {
+            let profile = std.bytes.load_u32_le(dib, 112).to_u64()
+            let size = std.bytes.load_u32_le(dib, 116).to_u64()
+            if profile > end || size == 0 || size > end - profile { return .None }
+            end = profile
+        }
+    }
+    if pixels >= end { return .None }
+    let bmp = std.bytes.Bytes.with_capacity(14 + end)
+    bmp.push_bytes(b"BM")
+    bmp.push_u32_le((14 + end).to_u32())
+    bmp.push_u32_le(0)
+    bmp.push_u32_le((14 + pixels).to_u32())
+    bmp.push_bytes(dib[0..end])
+    let picture = image.decode(bmp.view_of(), CAPS) catch { _ => return .None }
+    let png = image.png_encode(picture) catch { _ => return .None }
+    if png.len() <= MOST_BYTES { .Some(move png) } else { .None }
+}
+
+fn win_clip_png() -> Option<Vec<u8>> needs { Win } {
+    let .Some((bytes, png)) = win_picture_bytes() else { return .None }
+    if !png { return dib_png(bytes.view_of()) }
+    let end = clipboard_png_end(bytes.view_of())?
+    bytes.truncate(end)
+    .Some(move bytes)
 }
 
 /// Whether Windows itself is in French.

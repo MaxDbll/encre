@@ -159,7 +159,7 @@ The window is in `desktop`. `release.sh` and `release.ps1` show how to build it 
 
 ### What some features need
 
-In a terminal, pictures need Kitty or Ghostty; the window shows them everywhere. On Wayland, copy and paste in the terminal use `wl-clipboard`; macOS and Windows have what it takes. Pictures from the web and updates use `curl`, which macOS and Windows have.
+In a terminal, pictures need Kitty or Ghostty; the window shows them everywhere. Copy and paste in the terminal use `wl-clipboard` on Wayland and the system clipboard on macOS and Windows. The window can paste copied pictures on macOS, Windows and Wayland (with `wl-clipboard`). Pictures from the web and updates use `curl`, which macOS and Windows have.
 
 ## Menus
 
@@ -214,7 +214,7 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | Tab, Shift+Tab in a table | next and previous cell; columns line up again, and a row is added after the last |
 | Ctrl+Space, then `image` | pick a picture from your folders; type `~/` or `/` to jump |
 | Ctrl+Space then Enter on a local picture | rename the file, update its links, and save the text if it already has a file |
-| Ctrl+V with a picture, or a dropped picture file | insert it; a copied picture is saved beside the text |
+| Ctrl+V (Cmd+V on macOS) with a copied picture, or drop a picture file | insert the picture. A clipboard paste takes text first, or saves the picture as a PNG beside the Markdown file |
 | Ctrl+Space then Enter in a table, or a right click | add, delete, move or align its rows and columns, or format it |
 | Alt+←/→ (Option on a Mac) on a picture | make it smaller or larger; the width is kept in the text, as `![name\|400](photo.png)` |
 | A click under a web picture | load it |
