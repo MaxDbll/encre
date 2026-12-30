@@ -41,10 +41,12 @@ def blue(image):
 
 
 def press(*keys):
-    for k in keys:
-        user.keybd_event(k, 0, 0, 0)
-    for k in reversed(keys):
-        user.keybd_event(k, 0, 2, 0)
+    # As from a keyboard, where only the extended mark tells AltGr from the left Alt.
+    keys = [(k, user.MapVirtualKeyW(k, 0), 1 if k in (ALTGR, END) else 0) for k in keys]
+    for k, code, extended in keys:
+        user.keybd_event(k, code, extended, 0)
+    for k, code, extended in reversed(keys):
+        user.keybd_event(k, code, extended | 2, 0)
     time.sleep(0.2)
 
 
@@ -104,12 +106,12 @@ press(CTRL, ord("S"))
 wait("pastes", lambda: note.read_bytes() == START.replace("ligne", "lignex collé").encode())
 TEXT = START.replace("ligne", "lignex collé")
 
-# @ is AltGr+0 on a French keyboard.
+# @ is AltGr+0 on a French keyboard, and Windows adds the Ctrl of AltGr by itself.
 user.LoadKeyboardLayoutW.restype = ctypes.c_void_p
 french = user.LoadKeyboardLayoutW("0000040C", 1)
 user.PostMessageW(handle, 0x50, 0, ctypes.c_void_p(french))
 time.sleep(0.5)
-press(CTRL, ALTGR, ord("0"))
+press(ALTGR, ord("0"))
 press(CTRL, ord("S"))
 wait("types @ with AltGr", lambda: note.read_bytes() == TEXT.replace("collé", "collé@").encode())
 
