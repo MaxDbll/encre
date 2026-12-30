@@ -3,7 +3,8 @@ Package {
     version: "0.4.0"
     entry: "encre.main"
     windows: Windows {
-        icon: "desktop/encre.ico"
+        // The same as desktop/encre.ico: a package only takes its own files.
+        icon: "window/encre.ico"
         product: "encre"
         description: "encre for the terminal"
         copyright: "Copyright (c) 2026 Maxence Duboille"
