@@ -705,7 +705,7 @@ test "rename picture refuses invalid and occupied names and accepts a change of 
         replace_picture_name(mut e, "photo.png")
         e.key(terminal.KEY_ENTER, 0)
         assert e.note.is_empty() && e.doc.undo_step() is .None
-        replace_picture_name(mut e, "Photo")
+        replace_picture_name(mut e, "  Photo.png  ")
         e.key(terminal.KEY_ENTER, 0)
         assert body(e) == "![Photo](Photo.png)" && std.sys.Fs.read_text("$folder/Photo.png")? == "one"
         let seen = false
@@ -714,6 +714,53 @@ test "rename picture refuses invalid and occupied names and accepts a change of 
             if entry.name == "Photo.png" { seen = true }
         }
         assert seen
+    }
+}
+
+test "rename picture falls back when hard links are unavailable" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-rename-fallback")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let old = temp.join("old.png")?
+        let new = temp.join("new.png")?
+        for kind in [std.sys.IoKind.Other { code: std.os.ENOTSUP }, .Other { code: std.os.ENOSYS }, .NotPermitted, .Denied] {
+            std.sys.write_text(old, "picture")?
+            std.sys.write_text(new, "occupied")?
+            let error = std.sys.io(kind, new)
+            let refused = try rename_after_link_error(old, new, error)
+            assert refused is .Err(err) && err.kind == .Exists
+            assert std.sys.Fs.read_text(old)? == "picture" && std.sys.Fs.read_text(new)? == "occupied"
+            std.sys.Fs.remove(new)?
+            rename_after_link_error(old, new, error)?
+            assert !std.sys.Fs.exists(old)? && std.sys.Fs.read_text(new)? == "picture"
+            std.sys.Fs.remove(new)?
+        }
+        std.sys.write_text(old, "picture")?
+        let failed = try rename_after_link_error(old, new, std.sys.io(.NotFound, old))
+        assert failed is .Err(err) && err.kind == .NotFound
+        assert std.sys.Fs.exists(old)? && !std.sys.Fs.exists(new)?
+    }
+}
+
+test "rename picture keeps new permissions on the saved text" {
+    if on_windows() { return }
+    provide { std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.with_prefix("encre-rename-mode")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let path = temp.join("n.md")?
+        std.sys.write_text(path, "![old](old.png)")?
+        std.sys.write_text(temp.join("old.png")?, "picture")?
+        let e = Editor.open(path)?
+        let before = std.sys.Fs.stat(path)?
+        let file = std.sys.Fs.open(path, .Read)?
+        defer { std.sys.Fs.close(move file) catch { _ => {} } }
+        std.os.fchmod(file.borrow().raw_fd(), 0o700)?
+        let after = std.sys.Fs.stat(path)?
+        assert before.mode != after.mode && before.modified == after.modified && before.len == after.len
+        replace_picture_name(mut e, "new")
+        e.key(terminal.KEY_ENTER, 0)
+        assert !e.doc.is_dirty() && body(e) == "![new](new.png)"
+        assert std.sys.Fs.read_text(path)? == body(e) && std.sys.Fs.stat(path)?.mode == after.mode
     }
 }
 
@@ -726,7 +773,7 @@ test "rename picture keeps an unnamed text open without a save question" {
         e.prefs.english = true
         e.insert("![picture]($folder/picture.png)", false)
         std.sys.write_text("$folder/picture.png", "picture")?
-        replace_picture_name(mut e, "renamed")
+        replace_picture_name(mut e, "renamed ")
         e.key(terminal.KEY_ENTER, 0)
         assert e.menu is .None && e.prompt is .None
         assert body(e) == "![renamed]($folder/renamed.png)" && e.doc.is_dirty()

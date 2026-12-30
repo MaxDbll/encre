@@ -57,6 +57,10 @@ fn write_file(path: str, bytes: [u8], mode: u32) needs { std.sys.Fs } fails { st
     std.sys.AtomicFile.commit_durable(move f, .Stable)?
 }
 
+priv fn Editor.knows_disk(e: Editor, now: std.sys.Stat) -> bool {
+    e.disk is .Some(d) && d.modified == now.modified && d.len == now.len
+}
+
 /// Saves both the edits already made and the renamed links, without asking to overwrite.
 fn Editor.write_picture_links(e: Editor, doc: Doc) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let target = std.sys.Fs.resolve(e.path)?
@@ -64,7 +68,7 @@ fn Editor.write_picture_links(e: Editor, doc: Doc) -> bool needs { std.sys.Fs } 
     let mode: u32 = 0o644
     if there {
         let now = std.sys.Fs.stat(target)?
-        if !(e.disk is .Some(d) && d == now) { return false }
+        if !e.knows_disk(now) { return false }
         if now.mode != 0 { mode = now.mode.to_u32() & 0o777 }
     } else if e.disk.is_some() { return false }
     let out = doc.to_bytes()
@@ -82,8 +86,7 @@ priv fn Editor.write(mut e: Editor) needs { std.sys.Fs } fails { std.sys.IoError
     if there {
         let now = std.sys.Fs.stat(target)?
         if now.mode != 0 { mode = now.mode.to_u32() & 0o777 }
-        let known = e.disk is .Some(d) && d.modified == now.modified && d.len == now.len
-        if !known {
+        if !e.knows_disk(now) {
             let d_known = e.disk.is_some()
             // Asked once: the next save goes through.
             e.disk = .Some(now)
