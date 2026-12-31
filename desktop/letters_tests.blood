@@ -80,6 +80,15 @@ test "a missing sign leaves its cells blank, with their ground, and keeps its st
     assert l.take(mut g, theme)[0].ink == vt.Rgb { r: 1, g: 2, b: 3 }
 }
 
+test "the places of a picture are left alone, whatever marks they have" {
+    let l = informed()
+    // The first two have marks of the Latin and Hebrew alphabets, for the columns 0 and 35.
+    let g = grid_of("\u{10EEEE}\u{305}\u{305}\u{10EEEE}\u{305}\u{592}\u{10EEEE}", terminal.default_style())
+    let was = [terminal.cell_text(g, col, 0) for col in 0..g.cols]
+    assert l.take(mut g, ui.terminal.Theme.dark()).is_empty() && l.wanted.is_empty() && l.signs.len() == 0
+    for col in 0..g.cols { assert terminal.cell_text(g, col, 0) == was[col] }
+}
+
 test "the upright letter serves until the bold one comes" {
     let l = informed()
     l.learn(.Letters { wanted: [0x4eac], bold: false }, answer("CJK", "4e00-9fff"))

@@ -203,6 +203,8 @@ fn Letters.take(mut l: Letters, mut g: terminal.Grid, theme: ui.terminal.Theme) 
             let cells = terminal.unpack_width(a).to_u64()
             if cells == 0 || col + cells > g.cols { continue }
             let text = terminal.cell_text(g, col, row)
+            // The place of a picture: its marks are numbers, not letters.
+            if text.starts_with("\u{10EEEE}") { continue }
             let style = terminal.cell_style(g, col, row)
             let bold = terminal.attr_has(style.attr, terminal.ATTR_BOLD)
             if !l.takes(text, bold) { continue }
