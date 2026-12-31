@@ -47,9 +47,23 @@ priv fn col_at(s: str, want: u64) -> u64 {
 fn Editor.wraps(e: Editor) -> bool { is_markdown(e.ext) }
 
 /// Whether `line` is drawn formatted: Markdown, away from the cursor and the selection.
-fn Editor.formatted(e: Editor, line: u64) -> bool {
-    if e.prefs.marks || !is_markdown(e.ext) || line == e.cur.line { return false }
+fn Editor.formatted(e: Editor, line: u64) -> bool { !e.prefs.marks && is_markdown(e.ext) && e.is_apart(line) }
+
+/// Whether neither the cursor nor the selection is on `line`.
+priv fn Editor.is_apart(e: Editor, line: u64) -> bool {
+    if line == e.cur.line { return false }
     match e.range() { .Some((a, b)) => line < a.line || line > b.line, .None => true }
+}
+
+/// Lays `line` out as it shows. A divider is a line with the marks shown too, and keeps the rows of
+/// its marks, so that the text below stays in place.
+priv fn Editor.lay_shown(mut e: Editor, line: u64) {
+    e.lay(line, !e.formatted(line), true)
+    if !e.prefs.marks || e.one_table_row || !e.is_apart(line) || e.paints.len() != 1 || e.paints[0].swap != .Rule { return }
+    let p: Paint = e.paints[0]
+    e.cells.clear()
+    e.cells.push(Piece { at: p.start, end: p.end, w: 1, style: p.style, swap: .Rule })
+    for r in 1..e.starts.len() { e.starts[r] = 1 }
 }
 
 priv fn Editor.row_room(e: Editor) -> u64 {
@@ -134,8 +148,7 @@ fn Editor.lay(mut e: Editor, line: u64, raw: bool, display: bool = false) {
 /// Rows `line` takes on screen.
 fn Editor.height(mut e: Editor, line: u64) -> u64 {
     if !e.wraps() { return 1 }
-    let raw = !e.formatted(line)
-    e.lay(line, raw, true)
+    e.lay_shown(line)
     e.starts.len() + e.pic_rows()
 }
 
@@ -451,8 +464,7 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
     let line = e.top
     let frames = e.in_window
     while row < bottom && line < e.doc.lines.len() {
-        let raw = !e.formatted(line)
-        e.lay(line, raw, true)
+        e.lay_shown(line)
         if frames && e.table_frame is .Some((table, width)) {
             let to = gut + width - 1
             if line == table.first && skip == 0 { e.table_edges.push(TableEdge { row, from: gut, to, top: true }) }

@@ -994,6 +994,50 @@ test "the marks can stay, in grey, with the rest formatted, and the choice is ke
     }
 }
 
+test "a divider is a line with the marks shown too, away from the cursor and the selection" {
+    let e = md("top\n\n---\n\n* * *\n- a\n```\n---\n```\n> ---\n___\n\nend")
+    e.prefs.marks = true
+    let line = std.text.repeat("─", 40 - e.gutter())
+    let r = rows_of(mut e, 40, 18)
+    assert r[3] == "3  $line" && r[5] == "5  $line" && r[11] == "11  $line"
+    // The rest shows its marks.
+    assert r[6].ends_with("- a") && r[8].ends_with("---") && r[10].ends_with("> ---")
+    e.go(Pos { line: 2, col: 1 }, false)
+    let on = rows_of(mut e, 40, 18)
+    assert on[3].ends_with("  ---") && on[5] == r[5]
+    e.go(Pos { line: 0, col: 0 }, false)
+    e.go(Pos { line: 4, col: 2 }, true)
+    let held = rows_of(mut e, 40, 18)
+    assert held[3].ends_with("  ---") && held[5].ends_with("* * *") && held[11] == r[11]
+    for i in 6..14u64 { assert on[i] == r[i] && held[i] == r[i] }
+}
+
+test "a divider longer than the screen keeps the text below in place" {
+    let e = md("top\n${std.text.repeat("-", 90)}\nend")
+    e.prefs.marks = true
+    let r = rows_of(mut e, 40, 12)
+    assert r[2].ends_with("─") && r[3].is_empty() && r[4].is_empty() && r[5].ends_with("end")
+    assert e.under(4, 2) == Pos { line: 2, col: 2 } && e.under(2, 2).line == 1
+    e.go(Pos { line: 1, col: 0 }, false)
+    let on = rows_of(mut e, 40, 12)
+    assert on[3].ends_with("---") && on[5] == r[5]
+    // With the marks hidden, it takes one row, as before.
+    e.prefs.marks = false
+    e.go(Pos { line: 0, col: 0 }, false)
+    assert rows_of(mut e, 40, 12)[3].ends_with("end")
+}
+
+test "with the marks shown, a divider is what it is with the marks hidden" {
+    // Under a text or at the top too, where Markdown means a heading or settings.
+    for text in ["x\n\n---\nend", "x\ntitle\n---\nend", "---\nname: a\n---\nend", "    ---\nend", "| a |\n|---|\n| b |\nend", "--\nend"] {
+        let e = md(text)
+        e.go(e.doc.end(), false)
+        let hidden = rows_of(mut e, 40, 12)
+        e.prefs.marks = true
+        assert rows_of(mut e, 40, 12) == hidden
+    }
+}
+
 priv fn rename_is_first(e: Editor) -> bool {
     if e.menu is .Some(m) { return m.list[0].act is .RenamePicture }
     false

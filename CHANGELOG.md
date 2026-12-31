@@ -5,6 +5,7 @@ What each version brings. The programs are on the [releases page](https://github
 ## Next
 
 - **Italic leans in the window** with the system's font too, bold or not. The window uses the italic of the font when it has one. On Linux, the letters of a font without italic are made to lean.
+- **A divider is a line** with the Markdown marks shown too. `---` shows when the cursor or the selection is on it.
 
 ## 0.8.0 (2026-12-31)
 
