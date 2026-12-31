@@ -52,6 +52,17 @@ test "the menus, the title and the infos take the mouse, the rest drags" {
     assert clickable((30u64, 50u64, 54u64, 70u64), true, cells(), 880.0) == [0.0f32, 0.0, 742.0, 40.0]
 }
 
+test "the edge of the panel takes the mouse in the band, when enough stays to drag the window by" {
+    let row = (7u64, 60u64, 64u64, 91u64)
+    let rects = clickable(row, false, cells(), 880.0, .Some(240.0))
+    assert rects.len() == 16 && rects[4] == 236.0 && rects[6] == 8.0 && rects[7] == 40.0 && rects[8] == cells().pad_x + 480.0
+    // Up to the title, which may start on it.
+    assert clickable((7u64, 29u64, 40u64, 91u64), false, cells(), 880.0, .Some(cells().pad_x + 232.0))[6] == 4.0
+    for width in [240.0f32, 300.0, 420.0, 880.0] {
+        for title in 7..30u64 { for at in 60..240u64 { assert widest_grip(clickable((7u64, title, title + 12, 91u64), false, cells(), width, .Some(at.to_f32())), width) >= 40.0 } }
+    }
+}
+
 test "the window can always be dragged" {
     for width in [240.0f32, 300.0, 420.0, 560.0, 880.0, 1600.0] {
         let cols = cells().grid_for(width, 600.0).cols

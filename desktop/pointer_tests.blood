@@ -97,10 +97,19 @@ test "the pointer over the panel of the folder, beside the text or over it" {
             e.draw(mut face.screen.grid)
             let .Some(shelf) = e.shelf() else { assert false; return }
             assert pointer_cell(e, face, shelf.wide - 1, 5) == .Default && pointer_cell(e, face, shelf.wide + 8, 5) == .Text
-            // It goes down to the bottom bar, or to the end of the window without one.
+            // It goes from the top of the window to its end, or to the bottom bar when it lies over the text.
             let m = face.pane.metrics
-            let short = shelf_rect(m, shelf, 30, 900.0)
-            assert short.y == band_of(m) && short.y + short.h == (if shelf.top + shelf.tall < 30 { m.pad_y + 29.0 * m.cell_h } else { 900.0 })
+            e.note = ""
+            for infos in [encre.Infos.Bottom, .Hidden] {
+                e.prefs.infos = infos
+                let .Some(tall) = e.shelf() else { return }
+                let place = shelf_rect(m, tall, 30, 900.0)
+                assert place.y == 0.0 && place.y + place.h == (if cols == 60 && infos == .Bottom { m.pad_y + 29.0 * m.cell_h } else { 900.0 })
+            }
+            // It starts under a bar of menus that stays.
+            e.prefs.bar = .Always
+            let .Some(low) = e.shelf() else { return }
+            assert shelf_rect(m, low, 30, 900.0).y == band_of(m)
         }
     }
 }
@@ -127,7 +136,11 @@ test "the edge of the panel is caught near its line, and dragging it does nothin
             for (off, on) in [(-5.0f32, false), (-3.9, true), (0.0, true), (3.9, true), (5.0, false)] {
                 for y in [band_of(m) + 1.0, 300.0] { assert (pointer_at(e, face, line + off, y) == .ResizeEW) == on }
             }
-            assert pointer_at(e, face, line, band_of(m) - 1.0) == .Default
+            // In the band too, but for the words of the menus that go past it.
+            assert pointer_at(e, face, line, 1.0) == .ResizeEW && pointer_at(e, face, line + 9.0, 1.0) == .Default
+            face.words = [(wide - 3, " Fichier ", false)]
+            assert pointer_at(e, face, line, band_of(m) - 1.0) == .Default && pointer_at(e, face, line, band_of(m)) == .ResizeEW
+            face.words = []
             let (cur, rows) = (e.cur, e.side.rows.len())
             let mouse = Mouse {}
             let down = at_point(ui.engine.EV_DOWN, line - 3.0, 300.0)

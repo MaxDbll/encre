@@ -516,3 +516,98 @@ test "the width is kept once the edge is let go, and two presses give the usual 
         assert t.prefs.folder_width == 0 && kept().contains("folder-width = 33\n")
     }
 }
+
+/// The columns `from..to` of a row, without the blanks around.
+priv fn part_of(g: terminal.Grid, row: u64, from: u64, to: u64) -> str {
+    let out = ""
+    for col in from..to { out.push(terminal.cell_text(g, col, row)) }
+    out.trim().clone()
+}
+
+test "beside the text, the panel goes down to the end and the bottom bar starts after it" {
+    provide { std.sys.MemFs } {
+        for i in 100..160u64 { put("/h/n/note $i.md", "$i") }
+        let e = in_window("/h/n/note 130.md")
+        let _ = rows_of(mut e, 100, 24)
+        let g = terminal.new_grid(100, 24)
+        e.draw(mut g)
+        let (bar, title) = (part_of(g, 23, 0, 100), e.title_at(e.title()))
+        assert title == 44
+        e.flip_side(false)
+        e.draw(mut g)
+        assert e.foot_from() == 28 && part_of(g, 23, 0, 28) == "" && part_of(g, 23, 28, 100) == bar
+        // In the middle of the 72 columns that stay.
+        assert e.title_at(e.title()) == 28 + (72 - 11) / 2
+        // The last row is for a file, even while the bottom tells the keys.
+        assert e.shelf() is .Some(s) && s.top == 1 && s.tall == 23 && s.lines.len() == 23 && s.high
+        e.hint = true
+        let last = e.side.rows[e.side_first() + 21].path.clone()
+        e.mouse(terminal.MOUSE_PRESS, 5, 23, 0, 1)
+        assert e.path == last
+        // The infos at the top stay after the title.
+        e.prefs.infos = .Top
+        e.draw(mut g)
+        assert part_of(g, 0, 28, 100).ends_with("Markdown") && part_of(g, 0, 28, 100).starts_with("note")
+        // A bar of menus that stays is over the panel.
+        e.prefs.bar = .Always
+        assert e.shelf() is .Some(s) && !s.high
+        // Hidden, all is as before.
+        e.prefs.bar = .Burger
+        e.prefs.infos = .Bottom
+        e.flip_side(false)
+        assert e.foot_from() == 0
+    }
+}
+
+test "a question or a message too long for the room beside the panel takes the whole row" {
+    provide { std.sys.MemFs } {
+        let ask = "Enregistrer avant ? (o)ui, (n)on, Échap pour rester"
+        for cols in 70..=130u64 {
+            let e = notes(cols)
+            e.flip_side(false)
+            write_keys(mut e, "x")
+            e.leave(.Open { path: "/h/notes/Courses.md", heading: "" })
+            let g = terminal.new_grid(cols, 24)
+            e.draw(mut g)
+            let fits = cols - e.beside() > wide_of(ask)
+            assert part_of(g, 23, e.foot_from(), cols) == ask && e.foot_from() == (if fits { e.beside() } else { 0 })
+            // The panel ends above it, and its row is not a file's.
+            assert e.shelf() is .Some(s) && s.tall == (if fits { 23u64 } else { 22u64 }) && e.on_side(5, 23) == fits
+            e.key(terminal.KEY_ESCAPE, 0)
+            // What is typed goes on to its end, with its cursor.
+            e.key('f', CTRL)
+            for _i in 0..4u64 {
+                write_keys(mut e, "abcdefghij")
+                e.draw(mut g)
+                assert part_of(g, 23, e.foot_from(), cols).contains("Chercher : ${e.input}") && g.cursor_row == 23 && g.cursor_col == e.foot_from() + 11 + e.input.len()
+            }
+            e.key(terminal.KEY_ESCAPE, 0)
+            for note in ["court", "un message bien trop long pour la place qui reste à côté"] {
+                e.note = note.clone()
+                e.draw(mut g)
+                assert part_of(g, 23, e.foot_from(), cols).starts_with(note)
+            }
+            // The keys told at the start stop before the infos.
+            e.note = ""
+            e.hint = true
+            e.draw(mut g)
+            assert e.foot_from() == e.beside() && part_of(g, 23, 0, e.beside()) == "" && part_of(g, 23, e.beside(), cols).starts_with("F2 menus")
+        }
+    }
+}
+
+test "over the text, the panel stops above the bottom bar and the title is after it" {
+    provide { std.sys.MemFs } {
+        for cols in 30..70u64 {
+            let e = notes(cols)
+            e.flip_side(false)
+            for wide in [0u64, 14, 35] {
+                e.prefs.folder_width = wide
+                let g = terminal.new_grid(cols, 24)
+                e.draw(mut g)
+                assert e.foot_from() == 0 && !e.on_side(3, 23) && e.on_side(3, 22) && e.title_at(e.title()) >= e.side_cols()
+                assert e.top_row().1 >= e.side_cols()
+            }
+        }
+    }
+}

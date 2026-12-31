@@ -1029,7 +1029,7 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
     if e.shows_hint() || e.shows_news() {
         e.hint = false
         e.news.line = ""
-        if press && row + 1 == e.rows { return }
+        if press && row + 1 == e.rows && !e.on_side(col, row) { return }
     }
     if press && e.panel != .None { e.panel = .None; return }
     if e.menu.is_some() {

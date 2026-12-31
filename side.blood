@@ -176,14 +176,17 @@ pub fn Editor.side_cols(e: Editor) -> u64 {
 /// The columns it takes from the text: none when it lies over it.
 fn Editor.beside(e: Editor) -> u64 { if e.cols >= SIDE_BESIDE { e.side_cols() } else { 0 } }
 
-/// Whether a cell is on it.
-fn Editor.on_side(e: Editor, col: u64, row: u64) -> bool { col < e.side_cols() && row >= e.head() && row < e.head() + e.text_rows() }
+/// The rows it takes under the top one: down to the end of the window, or to a bottom bar that passes under it.
+fn Editor.side_rows(e: Editor) -> u64 { if e.beside() > 0 && e.foot_from() > 0 { e.rows - e.head() } else { e.text_rows() } }
+
+/// Whether a cell is on it. The top row stays the window's.
+fn Editor.on_side(e: Editor, col: u64, row: u64) -> bool { col < e.side_cols() && row >= e.head() && row < e.head() + e.side_rows() }
 
 /// Whether the keys are for it.
 fn Editor.side_has_keys(e: Editor) -> bool { e.side.keys && e.side_cols() > 0 }
 
 /// The rows for the files, under the name of the folder.
-fn Editor.side_room(e: Editor) -> u64 { std.num.max(e.text_rows(), 2) - 1 }
+fn Editor.side_room(e: Editor) -> u64 { std.num.max(e.side_rows(), 2) - 1 }
 
 /// The first row that shows: the window may have grown since it was scrolled.
 fn Editor.side_first(e: Editor) -> u64 { std.num.min(e.side.first, e.side.rows.len().saturating_sub(e.side_room())) }
@@ -347,6 +350,8 @@ fn Editor.choose_folder(mut e: Editor, move m: Menu) needs { std.sys.Fs } {
 /// The panel as the window draws it: the name of the folder, then the rows that show.
 pub struct Shelf {
     pub wide: u64, pub top: u64, pub tall: u64,
+    /// Whether its ground goes up to the top of the window. A bar of menus that stays goes over it.
+    pub high: bool,
     pub lines: Vec<Line>,
     /// The line picked by the keys, when they are for the panel.
     pub pick: Option<u64> = .None,
@@ -360,7 +365,7 @@ pub fn Editor.shelf(e: Editor) -> Option<Shelf> {
     let from: u64 = 0
     while wide_of(name) - x_of(name, from) + 3 > wide && from < name.len() { from = next_cluster(name, from) }
     let title = if from == 0 { name } else { "…${name[from..name.len()]}" }
-    let shelf = Shelf { wide, top: e.head(), tall: e.text_rows(), lines: [Line { bits: [Bit { col: 1, text: title, ink: .Faint }] }] }
+    let shelf = Shelf { wide, top: e.head(), tall: e.side_rows(), high: e.prefs.bar != .Always, lines: [Line { bits: [Bit { col: 1, text: title, ink: .Faint }] }] }
     let first = e.side_first()
     let last = std.num.min(first + e.side_room(), e.side.rows.len())
     for i in first..last { shelf.lines.push(e.side_line(i, wide)) }
