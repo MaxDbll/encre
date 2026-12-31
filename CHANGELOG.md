@@ -2,6 +2,10 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
+## Next
+
+- **A text pointer** in the window, over the text and while dragging to select it.
+
 ## 0.6.4 (2026-12-31)
 
 - **A bigger ≡** in the window, easier to see. It follows the size of the text.

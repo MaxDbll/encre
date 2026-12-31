@@ -116,7 +116,7 @@ priv fn Face.set_faces(mut face: Face, fonts: Faces) {
     face.top.bold_italic_face = fonts.bold_italic
 }
 
-priv fn Face.new(metrics: ui.terminal.CellMetrics, points: u64, system_bold: u8, fonts: Faces, capped: bool) -> Face {
+fn Face.new(metrics: ui.terminal.CellMetrics, points: u64, system_bold: u8, fonts: Faces, capped: bool) -> Face {
     let size = below_band(metrics).grid_for(WIDTH, HEIGHT)
     let row = vt.GridSize.new(1, size.cols)
     let face = Face {
@@ -410,15 +410,24 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                 scene.input_with(mut face, .Resize { width, height }, draw, on)
                 redraw = true
             } else if event.kind == ui.engine.EV_FOCUS || event.kind == ui.engine.EV_BLUR {
-                if event.kind == ui.engine.EV_BLUR { mouse.held = false }
+                if event.kind == ui.engine.EV_BLUR {
+                    mouse.held = false
+                    mouse.selecting = false
+                }
                 face.focused = event.kind == ui.engine.EV_FOCUS
                 // Back from the settings of the system, maybe.
                 if face.focused { daylight.next = 0 }
                 face.pane.handle_input(.Focus(face.focused), now, mut actions)
-            } else if input(mut editor, mut mouse, mut face.typing, face.pane.metrics, mut window, event, now) {
-                respond(mut editor, mut keeper, window)
-                if editor.wants_fonts() { fill_fonts(mut editor) }
-                redraw = true
+            } else {
+                let selects = selection_press(editor, face, event)
+                if input(mut editor, mut mouse, mut face.typing, face.pane.metrics, mut window, event, now) {
+                    if selects && mouse.held && !editor.ticked && editor.prompt is .None && editor.menu.is_none() {
+                        mouse.selecting = true
+                    }
+                    respond(mut editor, mut keeper, window)
+                    if editor.wants_fonts() { fill_fonts(mut editor) }
+                    redraw = true
+                }
             }
             if editor.done { break }
         }
@@ -482,6 +491,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let light = face.rail.at(now)
         let fades = light != face.rail.light
         face.rail.light = light
+        set_pointer(mut mouse, editor, face, mut window)
         if redraw || changed || glides || fades || face.pane.dirty || face.pane.has_pending_media_sync() {
             render(mut face, editor, mut scene, mut window, false)
         }

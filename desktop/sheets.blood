@@ -183,12 +183,17 @@ priv fn draw_words(face: Face, coat: Coat, mut view: ui.View<u8>) {
     }
 }
 
-priv fn draw_rail(face: Face, mut view: ui.View<u8>) {
-    let .Some(part) = face.rail.part else { return }
+priv fn rail_place(face: Face) -> Option<ui.Rect> {
+    let .Some(part) = face.rail.part else { return .None }
     let from = band_of(face.pane.metrics) + 2.0
     let (at, long) = along(part, std.num.max(face.height - from - 4.0, 1.0))
+    .Some(ui.Rect.new(face.width - BAR_WIDTH - 3.0, from + at, BAR_WIDTH, long))
+}
+
+priv fn draw_rail(face: Face, mut view: ui.View<u8>) {
+    let .Some(at) = rail_place(face) else { return }
     let _ = view.paint_rect(ui.PaintRect {
-        at: ui.Rect.new(face.width - BAR_WIDTH - 3.0, from + at, BAR_WIDTH, long), radius: BAR_WIDTH / 2.0,
+        at, radius: BAR_WIDTH / 2.0,
         fill: ui.terminal.srgb_to_ui(face.pane.theme.fg, 0.35 * face.rail.light),
     })
 }
@@ -233,15 +238,21 @@ priv fn runs(half: u64) -> Vec<(u64, u64)> {
 
 priv fn snap(dots: f32, v: f32) -> f32 { (v * dots).round() / dots }
 
+priv fn drop_rect(metrics: ui.terminal.CellMetrics, place: (u64, u64)) -> ui.Rect {
+    let wide = 16.0 * metrics.cell_w
+    let tall = wide * encre.DROP_SHAPE
+    let left = metrics.pad_x + place.0.to_f32() * metrics.cell_w
+    let top = metrics.pad_y + place.1.to_f32() * metrics.cell_h - tall
+    ui.Rect.new(left, top, wide, tall)
+}
+
 /// The drop of the welcome page, with the shape of the icon rather than that of the cells.
 priv fn draw_drop(face: Face, place: (u64, u64), mut view: ui.View<u8>) {
     let metrics = face.pane.metrics
     let dots = std.num.max(metrics.scale_factor, 1.0)
     // On whole dots of the screen, so that no line shows between two parts.
-    let wide = 16.0 * metrics.cell_w
-    let tall = wide * encre.DROP_SHAPE
-    let left = metrics.pad_x + place.0.to_f32() * metrics.cell_w
-    let top = metrics.pad_y + place.1.to_f32() * metrics.cell_h - tall
+    let rect = drop_rect(metrics, place)
+    let (left, top, tall) = (rect.x, rect.y, rect.h)
     let halves = encre.DROP.len() * 2
     for h in 0..halves {
         let y = snap(dots, top + tall * h.to_f32() / halves.to_f32())

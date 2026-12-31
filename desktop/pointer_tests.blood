@@ -1,0 +1,83 @@
+namespace encre_desktop
+
+priv fn pointer_face() -> Face {
+    let fonts = Faces { mono: ui.FACE_MONO, bold: ui.FACE_MONO, italic: ui.FACE_MONO }
+    Face.new(ui.terminal.CellMetrics.default_mono(), 14, ui.FACE_MONO, fonts, false)
+}
+
+priv fn pointer_cell(editor: encre.Editor, face: Face, col: u64, row: u64) -> ui.PointerCursor {
+    let m = face.pane.metrics
+    pointer_at(editor, face, m.pad_x + (col.to_f32() + 0.5) * m.cell_w, m.pad_y + (row.to_f32() + 0.5) * m.cell_h)
+}
+
+test "the pointer follows the text area, including blanks" {
+    let face = pointer_face()
+    let e = encre.Editor.new("Hello", "a.md", 80, 30)
+    e.in_window = true
+    e.prefs.width = 0
+    e.prefs.numbers = true
+    e.prefs.infos = .Bottom
+    e.prefs.line = true
+    e.draw(mut face.screen.grid)
+    assert pointer_cell(e, face, 4, 0) == .Default
+    assert pointer_cell(e, face, 1, 1) == .Default
+    assert pointer_cell(e, face, 5, 1) == .Text
+    assert pointer_cell(e, face, 20, 1) == .Text
+    assert pointer_cell(e, face, 20, 12) == .Text
+    assert pointer_cell(e, face, 20, e.rows - 1) == .Default
+    terminal.put_grapheme(mut face.screen.grid, 5, 3, "\u{10EEEE}\u{305}\u{305}", terminal.default_style())
+    assert pointer_cell(e, face, 5, 3) == .Default
+    assert pointer_cell(e, face, 6, 3) == .Text
+    face.width -= 20.0
+    face.rail = Rail { part: .Some((0.2, 0.5)), light: 1.0 }
+    let at = rail_place(face) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    assert pointer_at(e, face, at.x + 1.0, at.y + 1.0) == .Default
+    face.rail.light = 0.0
+    assert pointer_at(e, face, at.x + 1.0, at.y + 1.0) == .Text
+}
+
+test "the pointer over a prompt and a typing menu" {
+    provide { std.sys.MemFs } {
+        let face = pointer_face()
+        let e = encre.Editor.new("Hello", "a.md", 80, 30)
+        e.in_window = true
+        e.floating = true
+        e.key('f', terminal.MOD_CTRL)
+        e.key('h', 0)
+        e.draw(mut face.screen.grid)
+        assert pointer_cell(e, face, 0, e.rows - 1) == .Default
+        assert pointer_cell(e, face, face.screen.grid.cursor_col, e.rows - 1) == .Text
+        assert pointer_cell(e, face, 20, 5) == .Default
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.draw(mut face.screen.grid)
+        assert pointer_cell(e, face, 20, 5) == .Text
+        e.key(' ', terminal.MOD_CTRL)
+        face.sheets = e.sheets()
+        let s = face.sheets[face.sheets.len() - 1]
+        assert pointer_cell(e, face, s.left + (s.cursor ?? 0), s.top) == .Text
+        assert pointer_cell(e, face, s.left + 1, s.top + s.ask) == .Default
+        assert pointer_cell(e, face, 20, e.rows - 2) == .Default
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.key(',', terminal.MOD_CTRL)
+        face.sheets = e.sheets()
+        let page = face.sheets[face.sheets.len() - 1]
+        assert pointer_cell(e, face, page.left + (page.cursor ?? 0), page.top) == .Default
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.panel = .About
+        assert pointer_cell(e, face, 20, 5) == .Default
+    }
+}
+
+test "the pointer over the welcome text area and drop" {
+    let face = pointer_face()
+    let e = encre.Editor.new("", "", 80, 30)
+    e.in_window = true
+    e.floating = true
+    e.draw(mut face.screen.grid)
+    face.drop = e.drop_place()
+    let .Some(place) = face.drop else { assert false; return }
+    let drop = drop_rect(face.pane.metrics, place)
+    assert pointer_at(e, face, drop.x + drop.w / 2.0, drop.y + drop.h / 2.0) == .Default
+    assert pointer_cell(e, face, 20, 1) == .Text
+    assert pointer_cell(e, face, 20, 0) == .Default
+}

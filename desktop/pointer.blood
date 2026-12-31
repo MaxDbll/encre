@@ -1,0 +1,41 @@
+namespace encre_desktop
+
+priv fn selection_press(editor: encre.Editor, face: Face, event: ui.engine.HostEvent) -> bool {
+    event.kind == ui.engine.EV_DOWN && ui.engine.button_from_mods(event.mods) == .Left &&
+        editor.prompt is .None && editor.menu.is_none() &&
+        pointer_at(editor, face, event.a.to_f32() / 16.0, event.b.to_f32() / 16.0) == .Text
+}
+
+priv fn set_pointer(mut mouse: Mouse, editor: encre.Editor, face: Face, mut window: ui.Window) needs { ui.WindowHost } {
+    let kind = if mouse.selecting { ui.PointerCursor.Text } else { pointer_at(editor, face, mouse.x, mouse.y) }
+    if kind != mouse.cursor {
+        mouse.cursor = kind
+        let _ = window.set_cursor(kind)
+    }
+}
+
+/// The kind of pointer that belongs at a point of the window.
+priv fn pointer_at(editor: encre.Editor, face: Face, x: f32, y: f32) -> ui.PointerCursor {
+    let metrics = face.pane.metrics
+    if x < 0.0 || x >= face.width || y < band_of(metrics) || y >= face.height { return .Default }
+    if face.rail.light > 0.0 && rail_place(face) is .Some(at) && at.contains(x, y) { return .Default }
+    if editor.panel != .None { return .Default }
+    if editor.menu is .Some(menu) {
+        if menu.kind is .Page | .Choices { .. } | .Fonts || face.sheets.is_empty() { return .Default }
+        let s = face.sheets[face.sheets.len() - 1]
+        if s.ask > 0 && s.cursor is .Some(end) {
+            let start = end.saturating_sub(columns(menu.typed))
+            let left = metrics.pad_x + (s.left + start).to_f32() * metrics.cell_w
+            let top = metrics.pad_y + s.top.to_f32() * metrics.cell_h
+            let field = ui.Rect.new(left, top, (s.wide - start).to_f32() * metrics.cell_w, s.ask.to_f32() * metrics.cell_h)
+            if field.contains(x, y) { return .Text }
+        }
+        return .Default
+    }
+    if face.drop is .Some(place) && drop_rect(metrics, place).contains(x, y) { return .Default }
+    let g = face.screen.grid
+    if x < metrics.pad_x || x >= metrics.pad_x + g.cols.to_f32() * metrics.cell_w ||
+        y >= metrics.pad_y + g.rows.to_f32() * metrics.cell_h { return .Default }
+    let (col, row) = metrics.hit_cell(x, y, vt.GridSize.new(g.rows, g.cols))
+    if editor.text_cell(g, col, row) { .Text } else { .Default }
+}

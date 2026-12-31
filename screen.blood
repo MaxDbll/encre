@@ -274,6 +274,20 @@ priv fn Editor.is_narrow(e: Editor) -> bool { e.in_window && e.wraps() && e.pref
 /// The column after the last one the text may take. That one is kept for the cursor.
 fn Editor.text_end(e: Editor) -> u64 { if e.is_narrow() { e.gutter() + e.prefs.width + 1 } else { e.cols } }
 
+/// Whether this cell is in the text or in what a prompt asks the user to type.
+pub fn Editor.text_cell(e: Editor, g: terminal.Grid, col: u64, row: u64) -> bool {
+    if col >= g.cols || row >= g.rows || row < e.head() { return false }
+    if !(e.prompt is .None) {
+        if e.prompt is .Leave || row + 1 != e.rows { return false }
+        let end = g.cursor_col
+        return col >= end.saturating_sub(wide_of(e.input)) && col <= end
+    }
+    if row >= e.rows - e.foot() || col < e.gutter() || col >= e.text_end() { return false }
+    let glyph = terminal.unpack_glyph(terminal.cell(g, col, row).a)
+    if !terminal.is_pooled_glyph(glyph) { return glyph != PLACEHOLDER }
+    !terminal.cell_text(g, col, row).starts_with("\u{10EEEE}")
+}
+
 /// The numbers of the lines, with a blank on each side.
 priv fn Editor.numbers_wide(e: Editor) -> u64 {
     if !e.prefs.numbers { return 1 }
