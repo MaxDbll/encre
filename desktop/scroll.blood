@@ -101,6 +101,13 @@ fn Roll.is_fine(mut r: Roll, event: ui.engine.HostEvent, system: std.os.Os, now:
     true
 }
 
+/// How many steps an event of the wheel is: several when it was turned fast, or when Windows is set to
+/// go by pages. The library's own count keeps a rest that may swallow the first step the other way.
+fn Roll.steps(r: Roll, b: i32) -> u64 {
+    let size = b.abs()
+    std.num.max(std.num.max(size / 640, if r.notch > 0 { size / r.notch } else { 0 }), 1).to_u64()
+}
+
 /// The rows a touchpad asks for, down when more than 0. Windows counts in lines, 8 points each here.
 fn fine_rows(b: i32, cell: f32, system: std.os.Os) -> f32 { -(b.to_f32()) / 16.0 / if system == .Windows { 8.0 } else { cell } }
 
@@ -166,7 +173,7 @@ fn ends_roll(event: ui.engine.HostEvent) -> bool {
 
 /// What the wheel or a touchpad does to the text: false when the event is not for it, or when it goes by
 /// jumps, as while the button is down.
-fn Face.wheel(mut face: Face, mut editor: encre.Editor, mut mouse: Mouse, event: ui.engine.HostEvent, now: u64) -> bool {
+fn Face.wheel(mut face: Face, mut editor: encre.Editor, mouse: Mouse, event: ui.engine.HostEvent, now: u64) -> bool {
     if event.kind != ui.engine.EV_SCROLL { return false }
     let m = face.pane.metrics
     let momentum = ui.engine.wheel_momentum_phase(event.mods)
@@ -177,7 +184,7 @@ fn Face.wheel(mut face: Face, mut editor: encre.Editor, mut mouse: Mouse, event:
     if !smooth { face.end_roll(mut editor); return false }
     if face.roll.deaf { return true }
     let system = std.os.target()
-    if event.b == 0 && !face.roll.on { return true }
+    if event.b == 0 && (!face.roll.on || !ui.engine.wheel_precise(event.mods)) { return true }
     if face.roll.is_fine(event, system, now) {
         // A step may still be on its way.
         face.roll_on(mut editor, now)
@@ -188,11 +195,8 @@ fn Face.wheel(mut face: Face, mut editor: encre.Editor, mut mouse: Mouse, event:
         if settles { face.roll.settle(now) }
         return true
     }
-    let .Some((kind, _, _, _)) = mouse_event(mut mouse, event, m, vt.GridSize.new(editor.rows, editor.cols)) else { return true }
-    let steps = (mouse.wheel / 3).abs().to_u64()
-    mouse.wheel %= 3
     face.roll_on(mut editor, now)
-    for _step in 0..steps { face.roll.step(kind == terminal.MOUSE_SCROLL_DOWN, now) }
+    for _step in 0..face.roll.steps(event.b) { face.roll.step(event.b < 0, now) }
     face.roll_by(mut editor, 0.0)
     true
 }

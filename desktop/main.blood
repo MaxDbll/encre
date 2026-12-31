@@ -512,7 +512,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                     if editor.reread_side() { redraw = true }
                 }
                 face.pane.handle_input(.Focus(face.focused), now, mut actions)
-            } else if face.wheel(mut editor, mut mouse, event, now) {
+            } else if face.wheel(mut editor, mouse, event, now) {
                 // What moved is drawn below.
             } else if mouse.on_shelf(mut editor, face, event, now) is .Some(changed) {
                 if changed { face.stop_slide(); redraw = true }

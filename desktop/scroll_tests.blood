@@ -145,6 +145,21 @@ test "the first and the last row stop the text" {
     assert height_at(face, mut editor) == end - 0.25
 }
 
+test "no step of the wheel is lost, whichever way it turns" {
+    let (face, editor) = roll_face(60)
+    let mouse = Mouse { x: 200.0, y: 200.0 }
+    let rows: f32 = 0.0
+    for i in 0..40u64 {
+        let down = i % 7 < 4
+        rows += if down { 3.0 } else { -3.0 }
+        assert face.wheel(mut editor, mouse, scroll_event(if down { -384 } else { 384 }, 0), START + i * 1000 * MS)
+        face.roll_on(mut editor, START + (i * 1000 + 500) * MS)
+        assert !face.roll.on && height_at(face, mut editor) == rows
+    }
+    // Two at once, then five lines of a fast wheel on macOS.
+    assert face.roll.steps(768) == 2 && face.roll.steps(-384) == 1 && Roll {}.steps(-3200) == 5 && Roll {}.steps(64) == 1
+}
+
 test "a touchpad moves the text dot for dot, which then settles on the nearest row" {
     let (face, editor) = roll_face(60)
     let mouse = Mouse { x: 200.0, y: 200.0 }
@@ -153,7 +168,7 @@ test "a touchpad moves the text dot for dot, which then settles on the nearest r
     let far: f32 = 0.0
     for (i, points) in [(0u64, 3i32), (1u64, 11i32), (2u64, 40i32), (3u64, -9i32)] {
         far += points.to_f32()
-        assert face.wheel(mut editor, mut mouse, scroll_event(-points * 16, mods), START + i * 8 * MS)
+        assert face.wheel(mut editor, mouse, scroll_event(-points * 16, mods), START + i * 8 * MS)
         assert (height_at(face, mut editor) * cell - far).abs() < 0.01
     }
     let last = START + 24 * MS
@@ -232,9 +247,9 @@ test "momentum that goes on after a key is for nothing" {
     let mouse = Mouse { x: 200.0, y: 200.0 }
     let fling = ui.engine.WHEEL_PRECISE | (ui.engine.WHEEL_PHASE_CHANGED << ui.engine.WHEEL_MOMENTUM_SHIFT)
     face.roll.deaf = true
-    assert face.wheel(mut editor, mut mouse, scroll_event(-320, fling), START) && !face.roll.on
+    assert face.wheel(mut editor, mouse, scroll_event(-320, fling), START) && !face.roll.on
     // New fingers count again.
-    assert face.wheel(mut editor, mut mouse, scroll_event(-320, ui.engine.WHEEL_PRECISE | (ui.engine.WHEEL_PHASE_BEGAN << ui.engine.WHEEL_PHASE_SHIFT)), START)
+    assert face.wheel(mut editor, mouse, scroll_event(-320, ui.engine.WHEEL_PRECISE | (ui.engine.WHEEL_PHASE_BEGAN << ui.engine.WHEEL_PHASE_SHIFT)), START)
     assert face.roll.on
 }
 
@@ -246,7 +261,7 @@ test "the wheel is as before with Ctrl, a held button, a menu, or without the se
             if i == 2 { editor.key(terminal.KEY_F1 + 1, 0) }
             if i == 3 { editor.prefs.glide = false }
             // On the host, Ctrl is 1.
-            assert !face.wheel(mut editor, mut mouse, scroll_event(-384, if i == 0 { if std.os.macos() { 8 } else { 1 } } else { 0 }), START)
+            assert !face.wheel(mut editor, mouse, scroll_event(-384, if i == 0 { if std.os.macos() { 8 } else { 1 } } else { 0 }), START)
             assert !face.roll.on && !editor.rolling
         }
     }

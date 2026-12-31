@@ -117,7 +117,7 @@ The installer checks each download against its SHA-256 sum. The programs are not
 
 ### The window
 
-`encreui` is the same editor without a terminal: same keys, same menus, same settings, and pictures everywhere. It has no title bar, only the buttons of your system; drag its top row to move it. Ctrl++ and Ctrl+- change the size of its text, and so does Ctrl with the wheel; Ctrl+0 goes back to the usual size.
+`encreui` is the same editor without a terminal: same keys, same menus, same settings, and pictures everywhere. It has no title bar, only the buttons of your system; drag its top row to move it. Ctrl++ and Ctrl+- change the size of its text, and so does Ctrl with the wheel; Ctrl+0 goes back to the usual size. The wheel and the touchpad move the text smoothly, and it always stops on a whole row.
 
 In the window on macOS, Cmd does what Ctrl does here, and encre writes its shortcuts the Mac way, as `⇧⌘S`; a few keep the Control key, as `⌃H` and `⌃Space`. Cmd+click opens a link.
 
@@ -266,11 +266,11 @@ Click, drag, double-click for a word, triple-click for a line, Shift+click, whee
 | Group | Settings |
 |---|---|
 | Text | font, text size, text width, line spacing, Markdown marks, line numbers |
-| Appearance | colours, menu bar, folder panel, smooth cursor, full path |
+| Appearance | colours, menu bar, folder panel, smooth motion, full path |
 | Info shown | where the line, column and file type show, and which of them |
 | General | language of the interface (English or French), updates, hint at start |
 
-In a terminal, the font, the size, the width, the line spacing, the colours, the folder panel and the smooth cursor have no row: they are the terminal's, or for the window only. encre follows the language of your system until you choose.
+In a terminal, the font, the size, the width, the line spacing, the colours, the folder panel and the smooth motion have no row: they are the terminal's, or for the window only. encre follows the language of your system until you choose.
 
 A choice applies at once and the page stays open, with some of your text in sight, so that you can change several in a row.
 
@@ -310,7 +310,7 @@ updates = tell
 - `numbers`: `on` or `off`, the line numbers on the left
 - `hint`: `on` shows the main keys at the bottom when encre starts, until the first key or click
 - `marks`: `on` keeps `#`, `**` and the others in sight, in grey; with `off`, only the line you are on shows them, and titles keep their `#`
-- `glide`: `on` lets the cursor glide and the folder panel slide open and shut in the window
+- `glide`: `on` lets the cursor glide, the folder panel slide open and shut, and the text scroll smoothly in the window
 - `words`: `on` shows how many words the text has, and the selection of it; not for code, nor past 20 MB
 - `colours`: the colours of the window: `system` for light or dark as your system goes, `dark`, `light`, `catppuccin`, `tokyo-night` or `nord`; a terminal keeps its own
 - `folder`: `on` shows the panel of the folder when the window opens
