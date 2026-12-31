@@ -1,0 +1,361 @@
+/// The page of settings: all of them in groups. It stays open while several change, with the text beside it.
+namespace encre
+
+/// How wide the page is, at most and at least, and how much of the text it leaves in sight beside it.
+const PAGE_WIDTH: u64 = 52
+const PAGE_LEAST: u64 = 44
+const PAGE_BESIDE: u64 = 28
+const PAGE_BESIDE_LEAST: u64 = 16
+/// The rows one step of the wheel scrolls.
+const PAGE_WHEEL: u64 = 3
+
+/// The groups of the page, in French and in English, with their rows.
+priv fn groups() -> Vec<(str, str, Vec<Act>)> {
+    [
+        ("Texte", "Text", [.Fonts, .Sizes, .Widths, .Spacings, .Marks, .LineNumbers]),
+        ("Apparence", "Appearance", [.Looks, .Bars, .Glide, .FullPath]),
+        ("Infos affichées", "Info shown", [.Infos, .Show { what: .Line }, .Show { what: .Total }, .Show { what: .Column }, .Show { what: .Lang }, .Show { what: .Words }]),
+        ("Général", "General", [.Tongues, .Updates, .Hint]),
+    ]
+}
+
+/// The name of a setting in French and in English, and other words that find it.
+priv fn setting_name(act: Act) -> (str, str, str) {
+    match act {
+        .Fonts => ("Police", "Font", "typeface"),
+        .Sizes => ("Taille du texte", "Text size", "zoom"),
+        .Widths => ("Largeur du texte", "Text width", ""),
+        .Spacings => ("Interligne", "Line spacing", ""),
+        .Marks => ("Marques # *", "Marks # *", "markdown"),
+        .LineNumbers => ("Numéros de ligne", "Line numbers", ""),
+        .Looks => ("Couleurs", "Colours", "colors thème theme"),
+        .Bars => ("Barre de menus", "Menu bar", ""),
+        .Glide => ("Curseur fluide", "Smooth cursor", ""),
+        .FullPath => ("Chemin complet", "Full path", "titre title"),
+        .Infos => ("Emplacement", "Position", "infos info place"),
+        .Show { what } => match what {
+            .Line => ("Ligne", "Line", "infos info"),
+            .Total => ("Total de lignes", "Line count", "infos info"),
+            .Column => ("Colonne", "Column", "infos info"),
+            .Lang => ("Langage", "File type", "infos info"),
+            .Words => ("Mots", "Words", "infos info"),
+        },
+        .Tongues => ("Langue de l'interface", "Interface language", ""),
+        .Updates => ("Mises à jour", "Updates", "version"),
+        .Hint => ("Aide au départ", "Hint at start", ""),
+        _ => ("", "", ""),
+    }
+}
+
+/// Whether a setting exists here. In a terminal, the font, the size, the colours and the cursor are the terminal's.
+priv fn Editor.has_setting(e: Editor, act: Act) -> bool {
+    match act {
+        .Fonts | .Sizes | .Widths | .Spacings | .Looks | .Glide => e.in_window,
+        .Show { what } => e.prefs.infos != .Hidden && (what != .Total || e.prefs.line),
+        _ => true,
+    }
+}
+
+/// Whether a setting that is a box is ticked, `None` for one that is a choice.
+priv fn Editor.is_on(e: Editor, act: Act) -> Option<bool> {
+    match act {
+        .Marks => .Some(e.prefs.marks),
+        .LineNumbers => .Some(e.prefs.numbers),
+        .Glide => .Some(e.prefs.glide),
+        .FullPath => .Some(e.title_full),
+        .Hint => .Some(e.prefs.hint),
+        .Show { what } => .Some(match what {
+            .Line => e.prefs.line,
+            .Total => e.prefs.total,
+            .Column => e.prefs.column,
+            .Lang => e.prefs.lang,
+            .Words => e.prefs.words,
+        }),
+        _ => .None,
+    }
+}
+
+/// The value of a choice: the one of its list that has the dot.
+priv fn Editor.chosen(e: Editor, act: Act) -> str {
+    if act is .Sizes { return "${e.prefs.size}" }
+    if act is .Fonts { return if e.prefs.font.is_empty() { e.t("Celle du système", "The system's") } else { e.prefs.font.clone() } }
+    for it in e.sub_items(act) { if it.name.starts_with("●") { return it.name[4..it.name.len()].clone() } }
+    ""
+}
+
+/// A setting as a row of the page: its box or its value goes to the right.
+priv fn Editor.setting(e: Editor, act: Act) -> Item {
+    let (fr, en, more) = setting_name(act)
+    let hint = if e.is_on(act) is .Some(on) { box_of(on) } else { e.chosen(act) }
+    Item { name: e.t(fr, en), hint, words: "$fr $en $more", act }
+}
+
+/// The same as a row of the View menu, which has its box on the left. `hint` goes to the right.
+fn Editor.view_item(e: Editor, act: Act, hint: str) -> Item {
+    let (fr, en, more) = setting_name(act)
+    let name = e.t(fr, en)
+    Item { name: if e.is_on(act) is .Some(on) { boxed(on, name) } else { under(name) }, hint: hint.clone(), words: "$fr $en $more", act }
+}
+
+/// The rows of the page, with the title of each group before its own.
+fn Editor.page_items(e: Editor) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for (fr, en, acts) in groups() {
+        let rows: Vec<Item> = []
+        for act in acts { if e.has_setting(act) { rows.push(e.setting(act)) } }
+        if rows.is_empty() { continue }
+        out.push(Item { name: e.t(fr, en), hint: "", words: "", act: .Group })
+        out.append_move(rows)
+    }
+    out
+}
+
+/// The rows that have every word typed, in their order, and the titles of the groups that have one.
+fn Menu.page_rows(m: Menu) -> Vec<Item> {
+    let out: Vec<Item> = []
+    let typed = bare(m.typed)
+    let title: Option<Item> = .None
+    for it in move m.list.clone() {
+        if it.act is .Group { title = .Some(it); continue }
+        if !has_words(it, typed) { continue }
+        if std.mem.take(mut title) is .Some(name) { out.push(name.clone()) }
+        out.push(it)
+    }
+    out
+}
+
+/// The first row that is not a title.
+fn first_row(items: Vec<Item>) -> u64 { if items.len() > 1 && items[0].act is .Group { 1 } else { 0 } }
+
+/// What the picked row does.
+fn Menu.act_on(m: Menu) -> Act {
+    let items = m.items()
+    if m.pick < items.len() { items[m.pick].act } else { .Group }
+}
+
+// --- Opening ---
+
+fn Editor.open_settings(mut e: Editor) { e.menu = .Some(e.page_on(.Group)) }
+
+/// The page with the row that does `act` picked.
+fn Editor.page_on(e: Editor, act: Act) -> Menu {
+    let list = e.page_items()
+    let pick = std.num.max(row_of(list, act), first_row(list))
+    Menu { kind: .Page, list, typed: "", pick }
+}
+
+/// Opens the list of a choice over the page, which keeps its row and what was typed.
+fn Editor.open_list(mut e: Editor, move page: Menu, act: Act) {
+    // The window supplies the fonts once their list is open.
+    let list: Vec<Item> = if act is .Fonts { [] } else { e.sub_items(act) }
+    let pick: u64 = 0
+    for i in 0..list.len() { if list[i].name.starts_with("●") { pick = i } }
+    e.menu = .Some(Menu { kind: if act is .Fonts { .Fonts } else { .Choices { of: act } }, list, typed: "", pick, under: [page] })
+}
+
+// --- Keys ---
+
+/// A key while the page is open. False closes it and lets the key do its usual work.
+fn Editor.page_key(mut e: Editor, move m: Menu, code: u32, mods: u8) -> bool needs { std.sys.Fs } {
+    let items = m.items()
+    let n = items.len()
+    let shortcut = mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0
+    m.first = e.menu_box(m, n).first
+    if code == terminal.KEY_ESCAPE {
+        if m.typed.is_empty() { return true }
+        // The first Escape only gives the other rows back.
+        let act = m.act_on()
+        m.typed = ""
+        let all = m.items()
+        m.pick = std.num.max(row_of(all, act), first_row(all))
+    } else if code == terminal.KEY_ENTER || code == terminal.KEY_TAB || (code == ' ' && !shortcut && m.typed.is_empty()) {
+        // Once something is typed, a space goes on with it.
+        if m.pick < n { let i = m.pick; e.take_row(move m, i); return true }
+    } else if code == terminal.KEY_UP || code == terminal.KEY_DOWN {
+        m.step(items, code == terminal.KEY_DOWN)
+    } else if (code == terminal.KEY_LEFT || code == terminal.KEY_RIGHT) && !shortcut {
+        let act = m.act_on()
+        if act is .Fonts {
+            // Too many to go through one by one.
+            if code == terminal.KEY_RIGHT { e.open_list(move m, act); return true }
+        } else {
+            e.turn(act, code == terminal.KEY_RIGHT)
+            e.refresh(mut m, act)
+        }
+    } else if code == terminal.KEY_BACKSPACE {
+        m.narrow(shorter(m.typed))
+    } else if code == 'v' && mods & terminal.MOD_CTRL != 0 {
+        e.clip_wanted = true
+    } else if is_text(code) && !shortcut {
+        let typed = m.typed.clone()
+        typed.push_scalar(code)
+        m.narrow(typed)
+    } else if shortcut || (code >= terminal.KEY_F1 && code <= 0xF8FF) {
+        return false
+    }
+    e.menu = .Some(m)
+    true
+}
+
+/// Narrows the list to `typed`, on its first row.
+fn Menu.narrow(mut m: Menu, typed: str) {
+    m.typed = typed.clone()
+    m.pick = first_row(m.items())
+    m.first = 0
+}
+
+/// Goes to the next row or the one before, over the titles, round the page.
+priv fn Menu.step(mut m: Menu, items: Vec<Item>, down: bool) {
+    let n = items.len()
+    if n == 0 { return }
+    for _k in 0..n {
+        m.pick = if down { if m.pick + 1 < n { m.pick + 1 } else { 0 } } else if m.pick > 0 { m.pick - 1 } else { n - 1 }
+        if !(items[m.pick].act is .Group) { break }
+    }
+    // The title of its group shows with the first row.
+    if m.pick > 0 && items[m.pick - 1].act is .Group { m.first = std.num.min(m.first, m.pick - 1) }
+}
+
+/// Takes the next value of a setting or the one before: from the last to the first, but for the size.
+priv fn Editor.turn(mut e: Editor, act: Act, next: bool) needs { std.sys.Fs } {
+    if !leads(act) { let _ = e.apply(e.setting(act)); return }
+    let list = e.sub_items(act)
+    let n = list.len()
+    let to: u64 = if act is .Sizes { row_of(list, if next { .Larger } else { .Smaller }) } else {
+        let at: u64 = 0
+        for i in 0..n { if list[i].name.starts_with("●") { at = i } }
+        if next { (at + 1) % n } else { (at + n - 1) % n }
+    }
+    let _ = e.apply(list[to])
+}
+
+// --- Mouse ---
+
+/// A press while the page or one of its lists is open: picks, goes back to the page, or closes it all.
+fn Editor.page_press(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
+    let .Some(m) = std.mem.take(mut e.menu) else { return }
+    let items = m.items()
+    let b = e.menu_box(m, items.len())
+    if b.has(col, row) {
+        m.first = b.first
+        // A title or the search does nothing.
+        if b.row_at(col, row) is .Some(i) && i < items.len() && !(items[i].act is .Group) { e.take_row(move m, i) } else { e.menu = .Some(m) }
+        return
+    }
+    let .Some(page) = m.below() else { return }
+    let p = e.menu_box(page, page.items().len())
+    if !p.has(col, row) { return }
+    // A click on its own row only closes the list.
+    let same = p.row_at(col, row) == .Some(page.pick)
+    e.menu = .Some(page)
+    if !same { e.page_press(col, row) }
+}
+
+/// The mouse over the page or one of its lists.
+fn Editor.page_hover(mut e: Editor, col: u64, row: u64) {
+    let .Some(m) = std.mem.take(mut e.menu) else { return }
+    let items = m.items()
+    let b = e.menu_box(m, items.len())
+    if b.row_at(col, row) is .Some(i) && i < items.len() && !(items[i].act is .Group) {
+        m.first = b.first
+        m.pick = i
+    }
+    e.menu = .Some(m)
+}
+
+/// The wheel scrolls the page, and the row under the mouse is picked.
+fn Editor.page_wheel(mut e: Editor, col: u64, row: u64, down: bool) {
+    let .Some(m) = std.mem.take(mut e.menu) else { return }
+    let items = m.items()
+    let n = items.len()
+    let b = e.menu_box(m, n)
+    if b.shown > 0 && b.shown < n {
+        b.first = if down { std.num.min(b.first + PAGE_WHEEL, n - b.shown) } else { b.first.saturating_sub(PAGE_WHEEL) }
+        let last = b.first + b.shown - 1
+        let on = std.num.clamp(b.row_at(col, row) ?? m.pick, b.first, last)
+        // Never on a title: the row under it, or the one above at the end.
+        if items[on].act is .Group { on = if on < last { on + 1 } else { std.num.max(on, 1) - 1 } }
+        m.first = b.first
+        m.pick = on
+    }
+    e.menu = .Some(m)
+}
+
+// --- Drawing ---
+
+/// Puts the page at the right, so that the text shows beside it. When there is no room for both, it goes
+/// under the first lines of the text.
+fn Editor.place_page(e: Editor, m: Menu, count: u64, mut b: Frame) {
+    // The edge of a sheet that floats takes some of the next row, where the infos may be.
+    let rows = e.text_rows()
+    let room = if e.floating && rows > 6 { rows - 1 } else { rows }
+    let gap: u64 = if e.floating { 2 } else { 0 }
+    b.wide = std.num.min(std.num.clamp(e.cols.saturating_sub(PAGE_BESIDE), PAGE_LEAST, PAGE_WIDTH), e.cols)
+    if e.cols - b.wide >= PAGE_BESIDE_LEAST {
+        b.left = e.cols - b.wide - gap
+        b.shown = std.num.min(count, room.saturating_sub(b.ask))
+        // From all its rows, not to move while one types.
+        if room > m.list.len() + b.ask + gap { b.top += gap / 2 }
+        return
+    }
+    b.wide = std.num.min(PAGE_WIDTH, e.cols)
+    b.left = (e.cols - b.wide) / 2
+    let tall = std.num.min(m.list.len() + b.ask, std.num.max(room * 2 / 3, std.num.min(room, b.ask + 3)))
+    b.top = e.head() + room - tall
+    b.shown = std.num.min(count, tall.saturating_sub(b.ask))
+}
+
+/// Puts a list over the right of its row of the page, whose name stays in sight.
+fn Editor.place_list(mut e: Editor, m: Menu, count: u64, mut b: Frame) {
+    let bottom = e.head() + e.text_rows()
+    let room = e.text_rows()
+    b.ask = if m.kind is .Fonts { std.num.min(b.ask, room) } else { 0 }
+    b.shown = std.num.min(if m.kind is .Fonts { std.num.min(count, 15) } else { count }, room - b.ask)
+    if m.under.is_empty() { return }
+    let p = e.menu_box(m.under[0], m.under[0].items().len())
+    b.left = p.left + p.wide - std.num.min(b.wide, p.wide)
+    b.top = std.num.min(p.top + p.ask + m.under[0].pick - p.first, bottom - b.shown - b.ask)
+}
+
+/// `s` in `room` columns, with an ellipsis when it is cut.
+priv fn cut_to(s: str, room: u64) -> str { if wide_of(s) <= room { s.clone() } else if room == 0 { "" } else { "${fitted(s, room - 1)}…" } }
+
+/// Tells on the first line which way the page goes on, when it does not all show.
+fn page_more(b: Frame, count: u64, mut line: Line) {
+    let sign = "${if b.first > 0 { "▴" } else { " " }}${if b.first + b.shown < count { "▾" } else { " " }}"
+    if b.shown < count && b.wide > 30 { line.bits.push(Bit { col: b.wide - 3, text: sign, ink: .Faint }) }
+}
+
+/// What a row of the page shows: a name, then a box, or a value and the sign of a list.
+fn page_bits(it: Item, wide: u64) -> Vec<Bit> {
+    if it.act is .Group { return [Bit { col: 1, text: fitted(it.name, wide.saturating_sub(1)), ink: .Red }] }
+    let name = fitted(it.name, wide.saturating_sub(6))
+    let end = 3 + wide_of(name)
+    let bits: Vec<Bit> = [Bit { col: 3, text: name, ink: .Plain }]
+    if wide <= 6 { return bits }
+    if !leads(it.act) { bits.push(Bit { col: wide - 2, text: it.hint.clone(), ink: .Plain }); return bits }
+    bits.push(Bit { col: wide - 2, text: "▸", ink: .Faint })
+    let value = cut_to(it.hint, wide.saturating_sub(end + 5))
+    // Not for an ellipsis alone.
+    if !value.is_empty() && value != "…" { bits.push(Bit { col: wide - 3 - wide_of(value), text: value, ink: .Faint }) }
+    bits
+}
+
+// --- The list of all the commands ---
+
+/// Adds the settings that the View menu does not have, each choice under the name of its setting.
+fn Editor.add_settings(e: Editor, mut list: Vec<Item>, view: Vec<Item>) {
+    let page = e.t("Réglages", "Settings")
+    for it in e.page_items() {
+        if it.act is .Group || view.any(|v| v.act == it.act) { continue }
+        let info = it.act is .Infos | .Show { .. }
+        let group = if info { e.t("Infos :", "Info:") } else { e.t("$page :", "$page:") }
+        if leads(it.act) && !(it.act is .Fonts) { e.add_choices(mut list, it, if info { group } else { e.t("${it.name} :", "${it.name}:") }, page) }
+        else { list.push(command(group, it, page)) }
+    }
+}
+
+/// Adds each choice of the setting `it`, which the name of the setting finds too.
+fn Editor.add_choices(e: Editor, mut list: Vec<Item>, it: Item, group: str, word: str) {
+    for sub in e.sub_items(it.act) { list.push(command(group, sub, "${it.words} $word")) }
+}

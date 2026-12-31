@@ -22,21 +22,35 @@ pub enum MenuKind {
     Bar { at: u64 },
     /// Beside row `from` of the menu under word `at`.
     Sub { at: u64, from: u64 },
-    /// The searchable list beside the Font row.
-    Fonts { at: u64, from: u64 },
+    /// The page of settings.
+    Page,
+    /// Over it, the choices of its row that does `of`.
+    Choices { of: Act },
+    /// The same for the fonts, which one can search.
+    Fonts,
 }
 
 /// The word of the top bar a menu belongs to.
 priv fn bar_of(kind: MenuKind) -> Option<u64> {
-    match kind { .Bar { at } => .Some(at), .Sub { at, .. } | .Fonts { at, .. } => .Some(at), _ => .None }
+    match kind { .Bar { at } => .Some(at), .Sub { at, .. } => .Some(at), _ => .None }
 }
 
 priv fn beside(kind: MenuKind) -> Option<(u64, u64)> {
-    match kind { .Sub { at, from } | .Fonts { at, from } => .Some((at, from)), _ => .None }
+    match kind { .Sub { at, from } => .Some((at, from)), _ => .None }
 }
 
-/// An open menu: its items, what was typed to narrow them, and the picked row.
-pub struct Menu { pub kind: MenuKind, pub list: Vec<Item>, pub typed: str, pub pick: u64, pub first: u64 = 0 }
+/// Whether a menu is the page of settings or one of its lists.
+fn in_page(kind: MenuKind) -> bool { kind is .Page | .Choices { .. } | .Fonts }
+
+/// An open menu: its items, what was typed to narrow them, and the picked row. A list of the page of
+/// settings has the page `under` it, to go back to.
+pub struct Menu { pub kind: MenuKind, pub list: Vec<Item>, pub typed: str, pub pick: u64, pub first: u64 = 0, pub under: Vec<Menu> = [] }
+
+/// Takes the page of settings from under one of its lists.
+fn Menu.below(mut m: Menu) -> Option<Menu> {
+    let page = m.under.pop() catch { _ => return .None }
+    .Some(page)
+}
 
 const MENU_WIDTH: u64 = 30
 const FILES_WIDTH: u64 = 64
@@ -47,6 +61,7 @@ const TABLE_ROWS: u64 = 14
 pub fn Menu.items(m: Menu) -> Vec<Item> {
     if m.kind == .SaveTo { return m.save_items() }
     if m.kind == .Commands { return m.commands() }
+    if m.kind == .Page { return m.page_rows() }
     let first: Vec<Item> = []
     let rest: Vec<Item> = []
     let hidden = m.kind is .Files | .Pictures && !m.typed.starts_with(".")
@@ -70,17 +85,21 @@ priv fn Menu.commands(m: Menu) -> Vec<Item> {
     let rest: Vec<Item> = []
     let typed = bare(m.typed)
     for it in move m.list.clone() {
+        if !has_words(it, typed) { continue }
         let name = bare(it.name)
-        let all = "$name ${bare(it.words)}"
-        let has = true
-        for word in typed.split(" ") { if !all.contains(word) { has = false } }
-        if !has { continue }
         let own = name.clone()
         for part in name.split(": ") { own = part.clone() }
         if own.starts_with(typed) || name.starts_with(typed) { first.push(it) } else { rest.push(it) }
     }
     first.append_move(rest)
     first
+}
+
+/// Whether an item has every word of `typed`, which is `bare`.
+fn has_words(it: Item, typed: str) -> bool {
+    let all = "${bare(it.name)} ${bare(it.words)}"
+    for word in typed.split(" ") { if !all.contains(word) { return false } }
+    true
 }
 
 /// `text` in small letters without accents, as one types in a hurry.
@@ -131,9 +150,14 @@ fn Editor.open_menu(mut e: Editor, kind: MenuKind, move list: Vec<Item>, pick: u
 
 /// Runs row `i` of the menu `m`, just closed. One that changes a setting opens it again on the same
 /// row, to change several; the list of all the commands stays closed.
-priv fn Editor.take_row(mut e: Editor, move m: Menu, i: u64) needs { std.sys.Fs } {
+fn Editor.take_row(mut e: Editor, move m: Menu, i: u64) needs { std.sys.Fs } {
     let items = m.items()
     if i >= items.len() { return }
+    if m.kind == .Page && leads(items[i].act) {
+        m.pick = i
+        e.open_list(move m, items[i].act)
+        return
+    }
     if m.kind == .Commands || !e.apply(items[i]) { e.choose(items[i]); return }
     m.pick = i
     e.refresh(mut m, items[i].act)
@@ -141,8 +165,9 @@ priv fn Editor.take_row(mut e: Editor, move m: Menu, i: u64) needs { std.sys.Fs 
 }
 
 /// Brings the boxes, the dots and the values of `m` up to date, and stays on the row that does `act`.
-priv fn Editor.refresh(e: Editor, mut m: Menu, act: Act) {
-    if m.kind is .Fonts { .. } {
+fn Editor.refresh(e: Editor, mut m: Menu, act: Act) {
+    for page in mut m.under { let on = page.act_on(); e.refresh(mut page, on) }
+    if m.kind is .Fonts {
         // Its families came from the window, and what was typed still narrows them.
         for i in 0..m.list.len() {
             let it = m.list[i].clone()
@@ -153,13 +178,24 @@ priv fn Editor.refresh(e: Editor, mut m: Menu, act: Act) {
     m.list = match m.kind {
         .Bar { at } => e.bar_items(at),
         .Sub { at, from } => e.sub_items(e.bar_items(at)[from].act),
+        .Page => e.page_items(),
+        .Choices { of } => e.sub_items(of),
         _ => return,
     }
-    m.pick = row_of(m.list, act)
+    let rows = m.items()
+    m.pick = std.num.max(row_of(rows, act), first_row(rows))
+}
+
+/// The same for the open menu, when a setting changed beside it.
+fn Editor.refresh_menu(mut e: Editor) {
+    let .Some(m) = std.mem.take(mut e.menu) else { return }
+    let act = m.act_on()
+    e.refresh(mut m, act)
+    e.menu = .Some(m)
 }
 
 /// Changes the setting an item stands for. False when it stands for something else.
-priv fn Editor.apply(mut e: Editor, it: Item) -> bool needs { std.sys.Fs } {
+fn Editor.apply(mut e: Editor, it: Item) -> bool needs { std.sys.Fs } {
     match it.act {
         .Marks => e.prefs.marks = !e.prefs.marks,
         .LineNumbers => e.prefs.numbers = !e.prefs.numbers,
@@ -205,7 +241,7 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
     match it.act {
         .Key { code, mods } => e.key(code, mods),
         // As its key, which tells what it did: no box shows it here.
-        .Marks => e.key('e', terminal.MOD_CTRL),
+        .Marks if is_markdown(e.ext) => e.key('e', terminal.MOD_CTRL),
         .Report => {
             // A new issue that already tells the version. Nothing is sent before its writer does.
             e.open_out = .Some("$SITE/issues/new?body=%0A%0Aencre%20$VERSION,%20${if e.in_window { "window" } else { "terminal" }},%20${system_name()}")
@@ -219,6 +255,7 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
             e.note = e.t("Recherche d'une mise à jour…", "Looking for an update…")
         },
         .Commands => e.list_commands(),
+        .Settings => e.open_settings(),
         .Folder => { let _ = e.list_files(it.path, false) },
         .PictureFolder => { let _ = e.list_files(it.path, true) },
         .Pictures => e.ask_picture_file(),
@@ -240,6 +277,11 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
 /// A key while a menu is open. False closes it and lets the key do its usual work.
 fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.Fs } {
     let .Some(m) = std.mem.take(mut e.menu) else { return false }
+    if m.kind == .Page { return e.page_key(move m, code, mods) }
+    if in_page(m.kind) && (code == terminal.KEY_ESCAPE || code == terminal.KEY_LEFT) {
+        e.menu = m.below()
+        return true
+    }
     let items = m.items()
     let n = items.len()
     if beside(m.kind) is .Some((at, from)) && (code == terminal.KEY_ESCAPE || code == terminal.KEY_LEFT) {
@@ -263,12 +305,14 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
         if code == terminal.KEY_LEFT { e.open_bar(if at > 0 { at - 1 } else { count - 1 }); return true }
         if code == terminal.KEY_RIGHT && m.kind is .Bar { .. } && m.pick < n && leads(items[m.pick].act) { e.choose(items[m.pick]); return true }
         if code == terminal.KEY_RIGHT { e.open_bar(if at + 1 < count { at + 1 } else { 0 }); return true }
-        // Nothing to narrow here, and a letter must not end up in the text.
-        if !(m.kind is .Fonts { .. }) && code != terminal.KEY_UP && code != terminal.KEY_DOWN {
-            let shortcut = mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0
-            if !shortcut { e.menu = .Some(m) }
-            return !shortcut
-        }
+    }
+    // Nothing to narrow there, and a letter must not end up in the text.
+    let arrow = code == terminal.KEY_UP || code == terminal.KEY_DOWN
+    let types = m.kind is .Fonts && (code == terminal.KEY_BACKSPACE || is_text(code))
+    if (bar_of(m.kind).is_some() || in_page(m.kind)) && !arrow && !types {
+        let shortcut = mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0
+        if !shortcut { e.menu = .Some(m); return true }
+        if !(m.kind is .Fonts) { return false }
     }
     if code == terminal.KEY_UP {
         m.pick = if m.pick > 0 { m.pick - 1 } else if n > 0 { n - 1 } else { 0 }
@@ -306,10 +350,10 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
 /// has nothing to narrow, then closes.
 fn Editor.paste_in_list(mut e: Editor, text: str) -> bool needs { std.sys.Fs } {
     let .Some(m) = std.mem.take(mut e.menu) else { return false }
-    if bar_of(m.kind).is_some() && !(m.kind is .Fonts { .. }) { return false }
-    m.typed.push(slashed(text.trim().replace("\n", " ")))
-    m.pick = 0
-    m.first = 0
+    if bar_of(m.kind).is_some() || m.kind is .Choices { .. } { return false }
+    let typed = m.typed.clone()
+    typed.push(slashed(text.trim().replace("\n", " ")))
+    m.narrow(typed)
     if m.kind is .Files | .Pictures && m.typed.contains("/") {
         // A whole path leads to its folder, then narrows it to the file.
         let path = e.from_folder(m.typed)
@@ -376,8 +420,10 @@ priv fn key_item(name: str, hint: str, code: u32, mods: u8) -> Item {
     Item { name: name.clone(), hint: hint.clone(), words: "", act: .Key { code, mods } }
 }
 
+priv fn box_of(on: bool) -> str { if on { "☑" } else { "☐" } }
+
 /// A row of the view menu with its box, ticked when `on`. The others line up with `under`.
-priv fn boxed(on: bool, name: str) -> str { "${if on { "☑" } else { "☐" }} $name" }
+priv fn boxed(on: bool, name: str) -> str { "${box_of(on)} $name" }
 priv fn under(name: str) -> str { "  $name" }
 
 fn Editor.open_bar(mut e: Editor, at: u64) { e.open_bar_on(at, 0) }
@@ -393,9 +439,9 @@ fn Editor.list_commands(mut e: Editor) {
         for it in e.bar_items(at) {
             if it.act is .Commands { continue }
             // A row that leads to choices gives each of them.
-            if leads(it.act) && !(it.act is .Fonts) {
-                for sub in e.sub_items(it.act) { list.push(command(e.t("${it.name.trim()} :", "${it.name.trim()}:"), sub, words[at])) }
-            } else { list.push(command(e.t("${words[at]} :", "${words[at]}:"), it, words[at])) }
+            if leads(it.act) { e.add_choices(mut list, it, e.t("${it.name.trim()} :", "${it.name.trim()}:"), words[at]) }
+            else { list.push(command(e.t("${words[at]} :", "${words[at]}:"), it, words[at])) }
+            if it.act is .Settings { e.add_settings(mut list, e.bar_items(at)) }
         }
     }
     e.open_menu(.Commands, move list, 0)
@@ -452,25 +498,19 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
     } else if at + 2 < e.bar_words().len() {
         e.all_items()
     } else if at + 2 == e.bar_words().len() {
+        // What changes often. The rest is in the page of settings.
         let l: Vec<Item> = []
-        if is_markdown(e.ext) { l.push(Item { name: boxed(e.prefs.marks, e.t("Marques # *", "Marks # *")), hint: "^E", words: "", act: .Marks }) }
-        l.push(Item { name: boxed(e.title_full, e.t("Chemin complet", "Full path")), hint: "", words: "", act: .FullPath })
-        l.push(Item { name: boxed(e.prefs.numbers, e.t("Numéros de ligne", "Line numbers")), hint: "", words: "", act: .LineNumbers })
-        // In a terminal, the cursor and the size of the text are the terminal's.
-        if e.in_window { l.push(Item { name: boxed(e.prefs.glide, e.t("Curseur fluide", "Smooth cursor")), hint: "", words: "", act: .Glide }) }
-        l.push(Item { name: boxed(e.prefs.hint, e.t("Aide au départ", "Hint at start")), hint: "", words: "", act: .Hint })
-        if e.in_window { l.push(Item { name: under(e.t("Taille du texte", "Text size")), hint: "${e.prefs.size} ▸", words: "", act: .Sizes }) }
-        if e.in_window { l.push(Item { name: under(e.t("Police", "Font")), hint: "▸", words: "", act: .Fonts }) }
+        if is_markdown(e.ext) { l.push(e.view_item(.Marks, "^E")) }
+        l.push(e.view_item(.LineNumbers, ""))
+        l.push(e.view_item(.FullPath, ""))
+        // In a terminal, the size of the text and its colours are the terminal's.
         if e.in_window {
-            l.push(Item { name: under(e.t("Largeur du texte", "Text width")), hint: "${if e.prefs.width == 0 { "" } else { "${e.prefs.width} " }}▸", words: "", act: .Widths })
-            l.push(Item { name: under(e.t("Interligne", "Line spacing")), hint: "▸", words: "", act: .Spacings })
+            l.push(e.view_item(.Sizes, "${e.prefs.size} ▸"))
+            l.push(e.view_item(.Looks, "▸"))
         }
-        if e.in_window { l.push(Item { name: under(e.t("Couleurs", "Colours")), hint: "▸", words: "", act: .Looks }) }
-        l.push(Item { name: under(e.t("Infos", "Info")), hint: "▸", words: "", act: .Infos })
-        l.push(Item { name: under(e.t("Barre de menus", "Menu bar")), hint: "▸", words: "", act: .Bars })
         l.push(key_item(under(e.t("Langage…", "File type…")), e.t("^Maj L", "^Shift L"), 'l', s))
-        l.push(Item { name: under(e.t("Langue de l'interface", "Interface language")), hint: "▸", words: "", act: .Tongues })
-        l.push(Item { name: under(e.t("Mises à jour", "Updates")), hint: "▸", words: "", act: .Updates })
+        // Many terminals cannot tell this key.
+        l.push(Item { name: under(e.t("Réglages…", "Settings…")), hint: if e.in_window { "^," } else { "" }, words: "réglages settings préférences preferences options config configuration", act: .Settings })
         l
     } else {
         [
@@ -488,25 +528,19 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
 /// Whether a row leads to a list of choices.
 priv fn leads(act: Act) -> bool { act is .Infos | .Fonts | .Sizes | .Widths | .Spacings | .Looks | .Bars | .Tongues | .Updates }
 
-/// Opens the list that the row `parent` leads to.
+/// Opens the list that the setting `parent` leads to: beside its row of the view menu, or over the page.
 fn Editor.open_choices(mut e: Editor, parent: Act) {
     match parent {
-        .Infos => e.open_sub(.Infos, .Place { to: .Top }),
-        .Fonts => e.open_fonts(),
         .Sizes => e.open_sub(.Sizes, .Larger),
-        .Widths => e.open_widths(),
-        .Spacings => e.open_sub(.Spacings, .Space { spacing: e.prefs.spacing }),
-        .Looks => e.open_looks(),
-        .Bars => e.open_sub(.Bars, .BarAs { bar: e.prefs.bar }),
-        .Tongues => e.open_sub(.Tongues, .Tongue { english: e.prefs.english }),
-        _ => e.open_updates(),
+        .Looks => e.open_sub(.Looks, .Wear { look: e.prefs.look }),
+        _ => e.open_list(e.page_on(parent), parent),
     }
 }
 
-/// The choices beside a row of the view menu.
-priv fn Editor.sub_items(e: Editor, parent: Act) -> Vec<Item> {
+/// The choices of a setting. The one that is on has a dot.
+fn Editor.sub_items(e: Editor, parent: Act) -> Vec<Item> {
     match parent {
-        .Infos => e.info_items(),
+        .Infos => e.place_items(),
         .Sizes => e.size_items(),
         .Looks => e.look_items(),
         .Widths => e.width_items(),
@@ -517,32 +551,18 @@ priv fn Editor.sub_items(e: Editor, parent: Act) -> Vec<Item> {
     }
 }
 
-/// The choices of the infos: one place, then what shows.
-priv fn Editor.info_items(e: Editor) -> Vec<Item> {
+/// The choice of where the infos show.
+priv fn Editor.place_items(e: Editor) -> Vec<Item> {
     let l: Vec<Item> = []
     for (name, to) in [(e.t("En haut", "At the top"), Infos.Top), (e.t("En bas", "At the bottom"), Infos.Bottom), (e.t("Cachées", "Hidden"), Infos.Hidden)] {
         l.push(Item { name: "${if e.prefs.infos == to { "●" } else { "○" }} $name", hint: "", words: "", act: .Place { to } })
     }
-    if e.prefs.infos != .Hidden {
-        for (name, on, what) in [(e.t("Ligne", "Line"), e.prefs.line, Info.Line), (e.t("Total de lignes", "Line count"), e.prefs.total, Info.Total), (e.t("Colonne", "Column"), e.prefs.column, Info.Column), (e.t("Langage", "File type"), e.prefs.lang, Info.Lang), (e.t("Mots", "Words"), e.prefs.words, Info.Words)] {
-            if what == .Total && !e.prefs.line { continue }
-            l.push(Item { name: "${if on { "☑" } else { "☐" }} $name", hint: "", words: "", act: .Show { what } })
-        }
-    }
     l
-}
-
-/// Opens the fixed-width choices beside their row in the view menu.
-priv fn Editor.open_fonts(mut e: Editor) {
-    if !e.in_window { return }
-    let at = e.bar_words().len() - 2
-    let from = row_of(e.bar_items(at), .Fonts)
-    e.open_menu(.Fonts { at, from }, [], 0)
 }
 
 /// The window supplies the families only when this list opens.
 pub fn Editor.wants_fonts(e: Editor) -> bool {
-    e.menu is .Some(m) && m.kind is .Fonts { .. } && m.list.is_empty()
+    e.menu is .Some(m) && m.kind is .Fonts && m.list.is_empty()
 }
 
 pub fn Editor.show_fonts(mut e: Editor, families: Vec<str>) {
@@ -570,9 +590,7 @@ priv fn Editor.size_items(e: Editor) -> Vec<Item> {
     l
 }
 
-/// Opens the choice of how many characters a line of Markdown may have.
-fn Editor.open_widths(mut e: Editor) { e.open_sub(.Widths, .Width { to: e.prefs.width }) }
-
+/// The choice of how many characters a line of Markdown may have.
 fn Editor.width_items(e: Editor) -> Vec<Item> {
     let l: Vec<Item> = []
     let own = e.prefs.width
@@ -594,9 +612,7 @@ priv fn Editor.spacing_items(e: Editor) -> Vec<Item> {
     l
 }
 
-/// Opens the choice of the colours of the window.
-fn Editor.open_looks(mut e: Editor) { e.open_sub(.Looks, .Wear { look: e.prefs.look }) }
-
+/// The choice of the colours of the window.
 priv fn Editor.look_items(e: Editor) -> Vec<Item> {
     let l: Vec<Item> = []
     for (name, look) in [(e.t("Comme le système", "Same as the system"), Look.System), (e.t("Encre sombre", "Encre dark"), Look.Dark), (e.t("Encre clair", "Encre light"), Look.Light), ("Catppuccin", Look.Catppuccin), ("Tokyo Night", Look.TokyoNight), ("Nord", Look.Nord)] {
@@ -623,9 +639,7 @@ priv fn Editor.tongue_items(e: Editor) -> Vec<Item> {
     l
 }
 
-/// Opens the choice of what encre does by itself about a new version.
-fn Editor.open_updates(mut e: Editor) { e.open_sub(.Updates, .Updating { how: e.prefs.updates }) }
-
+/// The choice of what encre does by itself about a new version.
 priv fn Editor.update_items(e: Editor) -> Vec<Item> {
     let l: Vec<Item> = []
     for (name, how) in [(e.t("Prévenir", "Tell me"), Updates.Tell), (e.t("Installer", "Install them"), Updates.Install), (e.t("Ne rien faire", "Do nothing"), Updates.Off)] {
@@ -653,6 +667,7 @@ priv fn Editor.open_sub(mut e: Editor, parent: Act, pick: Act) {
 /// Where the mouse is, without a button. The bar may show while it is on the top row.
 fn Editor.hover(mut e: Editor, col: u64, row: u64) {
     e.over_top = row == 0
+    if e.menu is .Some(m) && in_page(m.kind) { e.page_hover(col, row); return }
     let .Some(m) = std.mem.take(mut e.menu) else { return }
     let kind = m.kind
     if bar_of(kind) is .Some(at) && row == 0 && e.bar_at(col) is .Some(i) && i != at {
@@ -672,7 +687,6 @@ fn Editor.hover(mut e: Editor, col: u64, row: u64) {
     let .Some(m) = std.mem.take(mut e.menu) else { return }
     m.first = e.menu_box(m, m.items().len()).first
     m.pick = i
-    if m.kind is .Fonts { .. } { e.menu = .Some(m); return }
     let act: Act = if i < m.list.len() { m.list[i].act } else { .SaveHere }
     e.menu = .Some(m)
     // A row that leads to a list opens it at once.
@@ -681,6 +695,7 @@ fn Editor.hover(mut e: Editor, col: u64, row: u64) {
 
 /// A press while a menu is open: picks, goes to another word of the bar, or closes.
 fn Editor.menu_press(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
+    if e.menu is .Some(m) && in_page(m.kind) { e.page_press(col, row); return }
     let picked = e.menu_row(col, row)
     if picked is .None && row > 0 && e.menu is .Some(m) && beside(m.kind) is .Some((at, from)) {
         e.open_bar_on(at, from)
@@ -759,9 +774,14 @@ priv fn Editor.panel_faint(e: Editor) -> terminal.Style {
 
 /// Where a menu goes. `ask` is how many rows above the items show what is typed.
 @derive(Copy)
-priv struct Box { left: u64, top: u64, wide: u64, ask: u64, shown: u64, first: u64 }
+struct Frame { left: u64, top: u64, wide: u64, ask: u64, shown: u64, first: u64 }
 
-priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
+fn Frame.has(b: Frame, col: u64, row: u64) -> bool { col >= b.left && col < b.left + b.wide && row >= b.top && row < b.top + b.ask + b.shown }
+
+/// The item drawn at a cell.
+fn Frame.row_at(b: Frame, col: u64, row: u64) -> Option<u64> { if b.has(col, row) && row >= b.top + b.ask { .Some(b.first + row - b.top - b.ask) } else { .None } }
+
+fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Frame {
     let head = e.head()
     let bottom = head + e.text_rows()
     let wide = std.num.min(if m.kind is .Files | .Pictures | .Recents | .Outline | .SaveTo | .Commands { FILES_WIDTH } else { MENU_WIDTH }, e.cols)
@@ -770,21 +790,19 @@ priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
     // A sheet that floats has more room: a taller first line, and a gap beside the first menu.
     let ask: u64 = if e.floating { 2 } else { 1 }
     let gap: u64 = if e.floating { 2 } else { 0 }
-    let b = Box { left: 0, top: head, wide, ask, shown: std.num.min(std.num.min(count, 15), room.saturating_sub(ask)), first: m.first }
+    let b = Frame { left: 0, top: head, wide, ask, shown: std.num.min(std.num.min(count, 15), room.saturating_sub(ask)), first: m.first }
     match m.kind {
         .Bar { at } => {
             b.ask = 0
             b.shown = std.num.min(count, room)
             b.left = std.num.min(e.word_at(at), most)
         },
-        .Sub { at, from } | .Fonts { at, from } => {
-            if m.kind is .Sub { .. } {
-                b.ask = 0
-                b.shown = std.num.min(count, room)
-            } else {
-                b.ask = std.num.min(b.ask, room)
-            }
-            b.top = std.num.min(head + from, bottom - b.shown - b.ask)
+        .Page => e.place_page(m, count, mut b),
+        .Choices { .. } | .Fonts => e.place_list(m, count, mut b),
+        .Sub { at, from } => {
+            b.ask = 0
+            b.shown = std.num.min(count, room)
+            b.top = std.num.min(head + from, bottom - b.shown)
             // Beside the first menu, or over its right side when the window is narrow.
             b.left = std.num.min(std.num.min(e.word_at(at), most) + wide + gap, most)
         },
@@ -815,12 +833,9 @@ priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
 /// The menu item drawn at a cell.
 priv fn Editor.menu_row(mut e: Editor, col: u64, row: u64) -> Option<u64> {
     let .Some(m) = std.mem.take(mut e.menu) else { return .None }
-    let count = m.items().len()
-    let b = e.menu_box(m, count)
+    let b = e.menu_box(m, m.items().len())
     e.menu = .Some(m)
-    let top = b.top + b.ask
-    if col < b.left || col >= b.left + b.wide || row < top || row >= top + b.shown { return .None }
-    .Some(b.first + row - top)
+    b.row_at(col, row)
 }
 
 /// How a text of a menu or a panel stands out.
@@ -867,6 +882,11 @@ priv fn Editor.add_menu(mut e: Editor, mut out: Vec<Sheet>) {
         e.open_bar_on(at, from)
         e.add_menu(mut out)
     }
+    if m.below() is .Some(page) {
+        e.menu = .Some(page)
+        e.add_menu(mut out)
+        if std.mem.take(mut e.menu) is .Some(page) { m.under.push(page) }
+    }
     let items = m.items()
     let b = e.menu_box(m, items.len())
     let sheet = Sheet { left: b.left, top: b.top, wide: b.wide, ask: b.ask, lines: [] }
@@ -878,7 +898,8 @@ priv fn Editor.add_menu(mut e: Editor, mut out: Vec<Sheet>) {
             .SaveTo => e.t("Enregistrer dans ${e.short(e.folder)} : ", "Save in ${e.short(e.folder)}: "),
             .Recents => e.t("Récents : ", "Recent: "),
             .Commands => e.t("Commande : ", "Command: "),
-            .Fonts { .. } => e.t("Police : ", "Font: "),
+            .Fonts => e.t("Police : ", "Font: "),
+            .Page => e.t("Réglages : ", "Settings: "),
             .Outline => e.t("Aller au titre : ", "Go to heading: "),
             .Table => e.t("Tableau : ", "Table: "),
             _ => e.t("Insérer : ", "Insert: "),
@@ -889,9 +910,14 @@ priv fn Editor.add_menu(mut e: Editor, mut out: Vec<Sheet>) {
         while wide_of(ask) - x_of(ask, from) + 1 > b.wide && from < ask.len() { from = next_cluster(ask, from) }
         sheet.cursor = .Some(wide_of(ask) - x_of(ask, from))
         sheet.lines.push(Line { bits: [Bit { col: 0, text: ask[from..ask.len()].clone(), ink: .Faint }] })
+        if m.kind == .Page { page_more(b, items.len(), mut sheet.lines[0]) }
     }
     for r in 0..b.shown {
         let i = b.first + r
+        if m.kind == .Page {
+            sheet.lines.push(Line { bits: page_bits(items[i], b.wide), on: i == m.pick })
+            continue
+        }
         let bits: Vec<Bit> = [Bit { col: 1, text: fitted(items[i].name, b.wide - std.num.min(1, b.wide)), ink: .Plain }]
         let w = wide_of(items[i].hint)
         if w > 0 && b.wide > w + 20 { bits.push(Bit { col: b.wide - w - 1, text: items[i].hint.clone(), ink: .Faint }) }

@@ -54,9 +54,10 @@ test "the bar shows under the mouse or with F10, and its menus run" {
         e.key(terminal.KEY_LEFT, 0)
         assert rows_of(mut e, 80, 24)[1].contains("☑ Marques # *")
         e.key(terminal.KEY_DOWN, 0)
+        e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
         // A setting leaves its menu open.
-        assert rows_of(mut e, 80, 24)[2].contains("☑ Chemin complet")
+        assert rows_of(mut e, 80, 24)[3].contains("☑ Chemin complet")
         e.key(terminal.KEY_ESCAPE, 0)
         assert rows_of(mut e, 80, 24)[0].starts_with("/h/a.md ") && body(e) == "un"
         e.key(F10, 0)
@@ -248,21 +249,22 @@ test "the infos go up, down or away, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.read_config()
         assert e.prefs.infos == .Top && rows_of(mut e, 80, 10)[0].ends_with("Ln 1  Col 1  Markdown")
-        // Display is the last menu, one step left of the first; the infos are its fifth item.
+        // The settings are the last row of the View menu, one step left of the last one.
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
         e.key(terminal.KEY_LEFT, 0)
-        for _k in 0..4u64 { e.key(terminal.KEY_DOWN, 0) }
-        assert rows_of(mut e, 80, 10)[5].ends_with("▸")
-        e.key(terminal.KEY_RIGHT, 0)
-        let s = rows_of(mut e, 100, 14)
-        assert s[5].ends_with("● En haut") && s[6].ends_with("○ En bas") && s[5].contains("Infos") && s[1].contains("☑ Marques # *")
+        e.key(terminal.KEY_UP, 0)
+        assert picked(e) == "Réglages…"
+        e.key(terminal.KEY_ENTER, 0)
+        go_to(mut e, "Emplacement")
+        e.key(terminal.KEY_ENTER, 0)
+        assert picked(e) == "● En haut"
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
-        // It stays open; Escape goes back one menu, then closes.
-        assert rows_of(mut e, 100, 14)[6].ends_with("● En bas")
+        // It stays open; Escape goes back to the page, then closes.
+        assert picked(e) == "● En bas"
         e.key(terminal.KEY_ESCAPE, 0)
-        assert !rows_of(mut e, 100, 14)[6].contains("En bas") && rows_of(mut e, 100, 14)[5].contains("Infos")
+        assert picked(e) == "Emplacement"
         e.key(terminal.KEY_ESCAPE, 0)
         assert e.menu is .None
         let r = rows_of(mut e, 80, 10)
@@ -288,31 +290,27 @@ test "each info shows or not, and the choice is kept" {
         put("/h/a.md", "un\ndeux")
         let e = open_at("/h/a.md")
         e.config_file = "/h/c/config"
-        e.key(F10, 0)
-        e.key(terminal.KEY_LEFT, 0)
-        e.key(terminal.KEY_LEFT, 0)
-        for _k in 0..4u64 { e.key(terminal.KEY_DOWN, 0) }
+        e.open_settings()
+        go_to(mut e, "Ligne")
         e.key(terminal.KEY_ENTER, 0)
-        for _k in 0..3u64 { e.key(terminal.KEY_DOWN, 0) }
-        e.key(terminal.KEY_ENTER, 0)
-        // The menu stays open on the same item.
-        let r = rows_of(mut e, 100, 14)
-        assert r[0].ends_with("  Col 1  Markdown") && !r[0].contains("  Ln 1")
-        assert r[8].ends_with("☐ Ligne") && r[9].ends_with("☑ Colonne")
+        // The page stays open on the same row.
+        let r = rows_of(mut e, 100, 24)
+        assert r[0].ends_with("  Col 1  Markdown") && !r[0].contains("  Ln 1") && picked(e) == "Ligne"
         e.key(terminal.KEY_DOWN, 0)
+        assert picked(e) == "Colonne"
         e.key(terminal.KEY_ENTER, 0)
-        assert rows_of(mut e, 100, 14)[0].ends_with("  Markdown") && !rows_of(mut e, 100, 14)[0].contains("  Col 1")
+        assert rows_of(mut e, 100, 24)[0].ends_with("  Markdown") && !rows_of(mut e, 100, 24)[0].contains("  Col 1")
         // The count of lines goes with the line, and only shows once asked for.
         e.key(terminal.KEY_UP, 0)
         e.key(terminal.KEY_ENTER, 0)
-        assert rows_of(mut e, 100, 14)[0].ends_with("  Ln 1  Markdown") && rows_of(mut e, 100, 14)[9].ends_with("☐ Total de lignes")
+        assert rows_of(mut e, 100, 24)[0].ends_with("  Ln 1  Markdown")
         e.key(terminal.KEY_DOWN, 0)
+        assert picked(e) == "Total de lignes"
         e.key(terminal.KEY_ENTER, 0)
-        assert rows_of(mut e, 100, 14)[0].ends_with("  Ln 1/2  Markdown")
+        assert rows_of(mut e, 100, 24)[0].ends_with("  Ln 1/2  Markdown")
         e.key(terminal.KEY_UP, 0)
         e.key(terminal.KEY_ENTER, 0)
-        assert !rows_of(mut e, 100, 14)[9].contains("Total")
-        e.key(terminal.KEY_LEFT, 0)
+        for l in rows_of(mut e, 100, 24) { assert !l.contains("Total") }
         e.key(terminal.KEY_ESCAPE, 0)
         assert e.menu is .None && body(e) == "un\ndeux"
         let f = open_at("/h/a.md")
@@ -336,11 +334,12 @@ test "each info shows or not, and the choice is kept" {
     }
 }
 
-test "the mouse opens the choices of the infos, and leaves them" {
+test "the mouse opens the choices beside a row of the View menu, and leaves them" {
     provide { std.sys.MemFs } {
         put("/h/a.md", "un")
         for cols in [100u64, 70, 20] {
             let e = open_at("/h/a.md")
+            e.in_window = true
             let _ = rows_of(mut e, cols, 14)
             e.open_bar(3)
             let _ = rows_of(mut e, cols, 14)
@@ -348,17 +347,17 @@ test "the mouse opens the choices of the infos, and leaves them" {
             e.mouse(terminal.MOUSE_MOVE, x, 5, 0, 0)
             assert e.menu is .Some(m) && m.kind is .Sub { .. }
             let right = if cols == 100 { 65u64 } else { cols - 5 }
-            // A tick by a click keeps it open.
+            // A choice by a click keeps it open.
             e.mouse(terminal.MOUSE_MOVE, right, 8, 0, 0)
             e.mouse(terminal.MOUSE_PRESS, right, 8, 0, 0)
-            assert !e.prefs.line && e.menu is .Some(m) && m.kind is .Sub { .. } && m.pick == 3
+            assert e.prefs.look == .Catppuccin && e.menu is .Some(m) && m.kind is .Sub { .. } && m.pick == 3
             let _ = rows_of(mut e, cols, 14)
             if cols > 20 {
                 // Its own row keeps it, another row of the first menu closes it, a click there runs.
                 e.mouse(terminal.MOUSE_MOVE, x, 5, 0, 0)
                 assert e.menu is .Some(m) && m.kind is .Sub { .. }
                 e.mouse(terminal.MOUSE_PRESS, x, 2, 0, 0)
-                assert e.title_full && e.menu is .Some(m) && m.kind is .Bar { .. } && m.pick == 1
+                assert !e.prefs.numbers && e.menu is .Some(m) && m.kind is .Bar { .. } && m.pick == 1
                 e.mouse(terminal.MOUSE_MOVE, x, 5, 0, 0)
                 e.mouse(terminal.MOUSE_MOVE, x, 1, 0, 0)
                 assert e.menu is .Some(m) && m.kind is .Bar { .. } && m.pick == 0
@@ -372,20 +371,28 @@ test "the menus change language, all of it, and the choice is kept" {
         put("/h/a.md", "abc")
         let e = open_at("/h/a.md")
         e.config_file = "/h/c/config"
-        e.key(F10, 0)
-        e.key(terminal.KEY_LEFT, 0)
-        e.key(terminal.KEY_LEFT, 0)
-        for _k in 0..7u64 { e.key(terminal.KEY_DOWN, 0) }
-        e.key(terminal.KEY_RIGHT, 0)
-        assert rows_of(mut e, 100, 24)[8].ends_with("● Français")
+        e.open_settings()
+        go_to(mut e, "Langue de l'interface")
+        e.key(terminal.KEY_ENTER, 0)
+        assert picked(e) == "● Français"
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
-        let r = rows_of(mut e, 100, 24)
-        assert r[0].starts_with("File  Edit  Insert  View  Help") && r[0].ends_with("Ln 1  Col 1  Markdown") && r[9].ends_with("● English")
+        assert picked(e) == "● English"
         e.key(terminal.KEY_ESCAPE, 0)
-        // No French is left in any menu, list or question.
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.menu is .None
+        // No French is left in any menu, list or question, nor in the settings.
         let seen = ""
         for at in 0..4u64 { e.open_bar(at); for l in rows_of(mut e, 100, 24) { seen.push(l) } }
+        let r = rows_of(mut e, 100, 24)
+        assert r[0].starts_with("File  Edit  Insert  View  Help") && r[0].ends_with("Ln 1  Col 1  Markdown")
+        for window in [true, false] {
+            e.in_window = window
+            for parent in [Act.Widths, .Spacings, .Looks, .Bars, .Infos, .Updates, .Sizes] {
+                e.open_choices(parent)
+                for l in rows_of(mut e, 100, 30) { seen.push(l) }
+            }
+        }
         e.menu = .None
         e.key(terminal.KEY_F1, 0)
         for l in rows_of(mut e, 100, 30) { seen.push(l) }
@@ -485,8 +492,8 @@ test "the numbers of the lines hide, and clicks still land right" {
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
         e.key(terminal.KEY_LEFT, 0)
-        for _k in 0..2u64 { e.key(terminal.KEY_DOWN, 0) }
-        assert rows_of(mut e, 80, 14)[3].ends_with("☑ Numéros de ligne")
+        e.key(terminal.KEY_DOWN, 0)
+        assert rows_of(mut e, 80, 14)[2].ends_with("☑ Numéros de ligne")
         e.key(terminal.KEY_ENTER, 0)
         e.key(terminal.KEY_ESCAPE, 0)
         let r = rows_of(mut e, 80, 14)
@@ -538,14 +545,11 @@ test "the main keys show at the start, until a key or a click, unless hidden" {
         e.hint = true
         assert rows_of(mut e, 80, 24)[23] == "" && rows_of(mut e, 80, 10)[9].starts_with("F2 menus")
         for cols in 1..=12u64 { for rows in 1..=8u64 { let _ = rows_of(mut e, cols, rows) } }
-        // Hidden from the menu for good.
+        // Hidden from the settings for good.
         e = open_at("/h/a.md")
         e.config_file = "/h/c/config"
-        e.key(F10, 0)
-        e.key(terminal.KEY_LEFT, 0)
-        e.key(terminal.KEY_LEFT, 0)
-        for _k in 0..3u64 { e.key(terminal.KEY_DOWN, 0) }
-        assert rows_of(mut e, 80, 14)[4].ends_with("☑ Aide au départ")
+        e.open_settings()
+        go_to(mut e, "Aide au départ")
         e.key(terminal.KEY_ENTER, 0)
         let f = open_at("/h/a.md")
         f.config_file = "/h/c/config"
@@ -775,13 +779,13 @@ test "in the window, the text grows and shrinks, and the size is kept once it se
         e.key(terminal.KEY_ESCAPE, 0)
         // From the menu, which stays open and shows the size.
         e.open_bar(3)
-        for _k in 0..5u64 { e.key(terminal.KEY_DOWN, 0) }
-        assert rows_of(mut e, 100, 24)[6].ends_with("15 ▸")
+        for _k in 0..3u64 { e.key(terminal.KEY_DOWN, 0) }
+        assert rows_of(mut e, 100, 24)[4].ends_with("15 ▸")
         e.key(terminal.KEY_RIGHT, 0)
         e.key(terminal.KEY_ENTER, 0)
         e.key(terminal.KEY_ENTER, 0)
         let r = rows_of(mut e, 100, 24)
-        assert e.prefs.size == 17 && r[6].contains("17 ▸") && r[6].contains("Plus grand") && r[8].contains("Normal")
+        assert e.prefs.size == 17 && r[4].contains("17 ▸") && r[4].contains("Plus grand") && r[6].contains("Normal")
         // A size that makes no sense in the file is brought back.
         put("/h/c/config", "size = 900\n")
         f.read_config()
@@ -881,7 +885,7 @@ test "in the window, Markdown stays in a column of the chosen width, in the midd
         // A click goes where it shows.
         e.mouse(terminal.MOUSE_PRESS, 39, 1, 0, 1)
         assert e.cur == Pos { line: 0, col: 4 }
-        e.open_widths()
+        e.open_choices(.Widths)
         e.key(terminal.KEY_UP, 0)
         e.key(terminal.KEY_ENTER, 0)
         e.key(terminal.KEY_ESCAPE, 0)
@@ -922,7 +926,7 @@ test "menus that float answer the mouse where the window draws them" {
         assert e.prefs.look == .Nord && e.menu is .None
         // The second menu is beside the first, which stays when the mouse crosses the gap.
         e.open_bar(3)
-        e.open_looks()
+        e.open_choices(.Looks)
         let two = e.sheets()
         assert two.len() == 2 && two[1].left == two[0].left + two[0].wide + 2
         e.hover(two[1].left - 1, two[1].top)
@@ -1058,7 +1062,7 @@ test "the font submenu can scroll beyond the first screen and pick with the mous
 }
 
 /// The row of the open menu whose name has `name`.
-priv fn row_with(e: Editor, name: str) -> u64 {
+fn row_with(e: Editor, name: str) -> u64 {
     let .Some(m) = e.menu else { return 99 }
     let items = m.items()
     for i in 0..items.len() { if items[i].name.contains(name) { return i } }
@@ -1066,15 +1070,20 @@ priv fn row_with(e: Editor, name: str) -> u64 {
 }
 
 /// Clicks the row of the open menu whose name has `name`, where it is drawn.
-priv fn click_row(mut e: Editor, name: str) needs { std.sys.Fs } {
+fn click_row(mut e: Editor, name: str) needs { std.sys.Fs } {
     let at = row_with(e, name)
     let all = e.sheets()
     let s = all[all.len() - 1].clone()
     e.mouse(terminal.MOUSE_PRESS, s.left + 2, s.top + s.ask + at, 0, 1)
 }
 
+/// Goes down to the row named `name`.
+fn go_to(mut e: Editor, name: str) needs { std.sys.Fs } {
+    for _k in 0..40u64 { if picked(e) == name { return }; e.key(terminal.KEY_DOWN, 0) }
+}
+
 /// The name of the picked row of the open menu, empty when there is none.
-priv fn picked(e: Editor) -> str {
+fn picked(e: Editor) -> str {
     let .Some(m) = e.menu else { return "" }
     let items = m.items()
     if m.pick < items.len() { items[m.pick].name.trim().clone() } else { "" }
@@ -1091,7 +1100,7 @@ test "the boxes of the View menu change one after the other, by the mouse and by
             let _ = rows_of(mut e, 120, 30)
             e.open_bar(3)
             // Each twice: by the mouse, then back by Enter.
-            for name in ["Marques", "Chemin complet", "Numéros", "Curseur fluide", "Aide au départ"] {
+            for name in ["Marques", "Numéros", "Chemin complet"] {
                 let was = e.menu is .Some(m) && m.list[row_with(e, name)].name.starts_with("☑")
                 let row = row_with(e, name)
                 click_row(mut e, name)
@@ -1128,13 +1137,13 @@ test "every list of choices stays open on the one just taken, with its dot" {
         e.config_file = "/h/c/config"
         e.read_config()
         e.in_window = true
-        let _ = rows_of(mut e, 120, 30)
+        let _ = rows_of(mut e, 120, 40)
         for (parent, first, second) in [(Act.Widths, "80 car", "Toute la"), (Act.Spacings, "Serré", "Très"), (Act.Looks, "Nord", "Encre clair"), (Act.Infos, "En bas", "En haut"), (Act.Tongues, "English", "Français"), (Act.Updates, "Installer", "Ne rien")] {
             e.open_choices(parent)
             for name in [first.clone(), second.clone()] {
                 let row = row_with(e, name)
                 click_row(mut e, name)
-                assert e.menu is .Some(m) && m.kind is .Sub { .. } && m.pick == row && picked(e).starts_with("●") && picked(e).contains(name)
+                assert e.menu is .Some(m) && m.kind is .Sub { .. } | .Choices { .. } && m.pick == row && picked(e).starts_with("●") && picked(e).contains(name)
                 assert e.menu is .Some(m) && m.list.any(|it| it.name.starts_with("○"))
                 // The mouse is still on it.
                 let s = e.sheets()[1].clone()
@@ -1144,22 +1153,25 @@ test "every list of choices stays open on the one just taken, with its dot" {
             }
             // Left goes back to the row that leads there.
             e.key(terminal.KEY_LEFT, 0)
-            assert e.menu is .Some(m) && m.kind is .Bar { .. } && m.list[m.pick].act == parent
+            assert e.menu is .Some(m) && m.kind is .Bar { .. } | .Page && m.act_on() == parent
         }
         assert e.prefs.width == 0 && e.prefs.spacing == .Wide && e.prefs.look == .Light && e.prefs.infos == .Top && !e.prefs.english && e.prefs.updates == .Off
-        // The size shows its value in the first menu, and what shows of the infos comes and goes.
+        // The size shows its value in the first menu, and what shows of the infos comes and goes in the page.
         e.open_choices(.Sizes)
         click_row(mut e, "Plus petit")
         click_row(mut e, "Plus petit")
         assert e.prefs.size == 12 && picked(e) == "Plus petit"
         let first = e.sheets()[0].clone()
-        assert first.lines[5].bits[1].text == "12 ▸"
+        assert first.lines[3].bits[1].text == "12 ▸"
         e.open_choices(.Infos)
         click_row(mut e, "Cachées")
-        assert e.menu is .Some(m) && m.list.len() == 3
+        e.key(terminal.KEY_LEFT, 0)
+        assert picked(e) == "Emplacement" && row_with(e, "Colonne") == 99
+        e.key(terminal.KEY_ENTER, 0)
         click_row(mut e, "En bas")
+        e.key(terminal.KEY_LEFT, 0)
         click_row(mut e, "Colonne")
-        assert e.menu is .Some(m) && m.list.len() == 8 && picked(e) == "☐ Colonne"
+        assert picked(e) == "Colonne" && !e.prefs.column
     }
 }
 
@@ -1171,7 +1183,9 @@ test "the open menu turns to the language just chosen" {
         e.open_choices(.Tongues)
         click_row(mut e, "English")
         let r = rows_of(mut e, 100, 24)
-        assert r[0].contains("View") && r[2].contains("Full path") && r[3].contains("Line numbers") && picked(e) == "● English"
+        let all = ""
+        for l in r { all.push(l) }
+        assert all.contains("Settings:") && all.contains("Line numbers") && all.contains("Full path") && !all.contains("Chemin") && picked(e) == "● English"
         e.key(terminal.KEY_LEFT, 0)
         assert picked(e) == "Interface language"
     }
@@ -1237,15 +1251,15 @@ test "in a low window, a cut menu stays where it is when a box is clicked" {
     provide { std.sys.MemFs } {
         put("/h/a.md", "un")
         let e = open_at("/h/a.md")
-        let _ = rows_of(mut e, 100, 9)
+        let _ = rows_of(mut e, 100, 5)
         e.open_bar(3)
         e.key(terminal.KEY_UP, 0)
         let s = e.sheets()[0].clone()
         let name = s.lines[0].bits[0].text.clone()
-        assert name == "☐ Chemin complet"
+        assert name == "☑ Numéros de ligne"
         e.mouse(terminal.MOUSE_PRESS, s.left + 2, s.top, 0, 0)
         let after = e.sheets()[0].clone()
-        assert after.lines[0].on && after.lines[0].bits[0].text == "☑ Chemin complet"
+        assert after.lines[0].on && after.lines[0].bits[0].text == "☐ Numéros de ligne"
     }
 }
 
@@ -1370,7 +1384,7 @@ test "the bar can stay, with the title and the infos beside it" {
     }
 }
 
-test "how the bar shows is chosen in the View menu, at once, and kept" {
+test "how the bar shows is chosen in the settings, at once, and kept" {
     provide { std.sys.MemFs } {
         put("/h/a.md", "un")
         put("/h/c/config", "bar = perdu\nautre = 1\n")
@@ -1380,12 +1394,12 @@ test "how the bar shows is chosen in the View menu, at once, and kept" {
         e.read_config()
         assert e.prefs.bar == .Burger
         let _ = rows_of(mut e, 100, 24)
-        e.open_bar(3)
+        e.open_settings()
         click_row(mut e, "Barre de menus")
         assert picked(e) == "● ≡"
         for (name, saved, bar) in [("Toujours visible", "always", TopBar.Always), ("Au survol", "hover", TopBar.Hover), ("≡", "burger", TopBar.Burger), ("Au survol", "hover", TopBar.Hover)] {
             click_row(mut e, name)
-            assert e.prefs.bar == bar && picked(e) == "● $name" && col_of(mut e, 100, "Fichier") == 2
+            assert e.prefs.bar == bar && picked(e) == "● $name" && col_of(mut e, 100, "Fichier") == (if bar == .Always { 2u64 } else { 999 })
             let text = std.sys.Fs.read_text("/h/c/config")?
             assert text.contains("\nbar = $saved\n") && text.contains("autre = 1") && !text.contains("perdu")
             for window in [false, true] {
@@ -1397,7 +1411,7 @@ test "how the bar shows is chosen in the View menu, at once, and kept" {
             }
         }
         // Once closed, it is as chosen.
-        e.mouse(terminal.MOUSE_PRESS, 90, 20, 0, 0)
+        e.mouse(terminal.MOUSE_PRESS, 2, 20, 0, 0)
         assert e.menu is .None && col_of(mut e, 100, "Fichier") == 999 && col_of(mut e, 100, "≡") == 999
         e.key('P', CTRL | terminal.MOD_SHIFT)
         write_keys(mut e, "burger\n")

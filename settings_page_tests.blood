@@ -1,0 +1,483 @@
+namespace encre
+
+priv const F2: u32 = terminal.KEY_F1 + 1
+
+/// An editor in the window or in a terminal, with its page of settings open.
+priv fn page_in(window: bool, cols: u64, rows: u64) -> Editor needs { std.sys.Fs } {
+    put("/h/a.md", "# Un\n\ndeux mots ici")
+    let e = open_at("/h/a.md")
+    e.config_file = "/h/c/config"
+    e.in_window = window
+    e.floating = window
+    let _ = rows_of(mut e, cols, rows)
+    e.open_settings()
+    e
+}
+
+/// The names of the rows, a title as `[Text]`, with commas between them.
+priv fn names(e: Editor) -> str {
+    let .Some(m) = e.menu else { return "" }
+    let out = ""
+    for it in m.items() {
+        if !out.is_empty() { out.push(", ") }
+        out.push(if it.act is .Group { "[${it.name}]" } else { it.name.clone() })
+    }
+    out
+}
+
+/// What the picked row shows at its right.
+priv fn value(e: Editor) -> str {
+    let .Some(m) = e.menu else { return "" }
+    let items = m.items()
+    if m.pick < items.len() { items[m.pick].hint.clone() } else { "" }
+}
+
+/// The highest sheet.
+priv fn upper(mut e: Editor) -> Sheet {
+    let all = e.sheets()
+    all[all.len() - 1].clone()
+}
+
+/// The place on the screen of the row of the highest sheet that shows `text`.
+priv fn place_of(mut e: Editor, text: str) -> (u64, u64) {
+    let s = upper(mut e)
+    for r in 0..s.lines.len() {
+        if s.ask > 0 && r == 0 { continue }
+        for bit in s.lines[r].bits { if bit.text == text { return (s.left + 4, s.top + if s.ask > 0 { s.ask + r - 1 } else { r }) } }
+    }
+    (999, 999)
+}
+
+priv fn press(mut e: Editor, at: (u64, u64)) needs { std.sys.Fs } { e.mouse(terminal.MOUSE_PRESS, at.0, at.1, 0, 1) }
+
+/// Whether the picked row is drawn, and is the one that stands out.
+priv fn is_drawn(mut e: Editor) -> bool {
+    let name = picked(e)
+    let s = upper(mut e)
+    let on: u64 = 0
+    let right = false
+    for l in s.lines { if l.on { on += 1; right = l.bits[0].text == name } }
+    on == 1 && right
+}
+
+test "the page has its four groups in the window, and only what exists in a terminal" {
+    provide { std.sys.MemFs } {
+        let e = page_in(true, 110, 40)
+        assert names(e) == "[Texte], Police, Taille du texte, Largeur du texte, Interligne, Marques # *, Numéros de ligne, [Apparence], Couleurs, Barre de menus, Curseur fluide, Chemin complet, [Infos affichées], Emplacement, Ligne, Total de lignes, Colonne, Langage, Mots, [Général], Langue de l'interface, Mises à jour, Aide au départ"
+        // The first row is picked, never a title.
+        assert picked(e) == "Police" && value(e) == "Celle du système"
+        let t = page_in(false, 110, 40)
+        assert names(t) == "[Texte], Marques # *, Numéros de ligne, [Apparence], Barre de menus, Chemin complet, [Infos affichées], Emplacement, Ligne, Total de lignes, Colonne, Langage, Mots, [Général], Langue de l'interface, Mises à jour, Aide au départ"
+        t.prefs.infos = .Hidden
+        t.open_settings()
+        assert !names(t).contains("Ligne,") && names(t).contains("[Infos affichées], Emplacement, [Général]")
+        t.prefs.english = true
+        t.open_settings()
+        assert names(t) == "[Text], Marks # *, Line numbers, [Appearance], Menu bar, Full path, [Info shown], Position, [General], Interface language, Updates, Hint at start"
+    }
+}
+
+test "Up and Down go round the rows and over the titles" {
+    provide { std.sys.MemFs } {
+        for window in [true, false] {
+            let e = page_in(window, 110, 40)
+            let first = picked(e)
+            let seen = "$first"
+            for _k in 0..60u64 {
+                e.key(terminal.KEY_DOWN, 0)
+                if picked(e) == first { break }
+                seen.push(", ${picked(e)}")
+                assert is_drawn(mut e)
+            }
+            let all = names(e)
+            for title in ["[Texte], ", "[Apparence], ", "[Infos affichées], ", "[Général], "] { all = all.replace(title, "") }
+            assert seen == all
+            e.key(terminal.KEY_UP, 0)
+            assert picked(e) == "Aide au départ"
+        }
+    }
+}
+
+test "every box ticks by Enter, Space, Left, Right and the mouse, at once, and is kept" {
+    provide { std.sys.MemFs } {
+        let e = page_in(true, 110, 40)
+        for name in ["Marques # *", "Numéros de ligne", "Curseur fluide", "Chemin complet", "Ligne", "Total de lignes", "Colonne", "Langage", "Mots", "Aide au départ"] {
+            go_to(mut e, name)
+            let on = value(e)
+            let off = if on == "☑" { "☐" } else { "☑" }
+            let keys: Vec<u32> = [terminal.KEY_ENTER, ' ', terminal.KEY_LEFT, terminal.KEY_RIGHT]
+            for i in 0..keys.len() {
+                e.key(keys[i], 0)
+                assert picked(e) == name && value(e) == (if i % 2 == 0 { off.clone() } else { on.clone() }) && is_drawn(mut e)
+            }
+            let at = place_of(mut e, name)
+            press(mut e, at)
+            assert picked(e) == name && value(e) == off && place_of(mut e, name) == at
+            press(mut e, at)
+            assert value(e) == on
+        }
+        // Two in a row, and both are in the file.
+        go_to(mut e, "Marques # *")
+        e.key(' ', 0)
+        e.key(terminal.KEY_DOWN, 0)
+        e.key(' ', 0)
+        let saved = std.sys.Fs.read_text("/h/c/config")?
+        assert !e.prefs.marks && !e.prefs.numbers && saved.contains("marks = off\n") && saved.contains("numbers = off\n")
+        assert e.note.is_empty() && body(e) == "# Un\n\ndeux mots ici"
+    }
+}
+
+test "Left and Right go through a short choice, and a list gives each of its values" {
+    provide { std.sys.MemFs } {
+        let e = page_in(true, 110, 40)
+        for name in ["Largeur du texte", "Interligne", "Couleurs", "Barre de menus", "Emplacement", "Mises à jour"] {
+            go_to(mut e, name)
+            let was = value(e)
+            let turns: u64 = 0
+            let seen: Vec<str> = []
+            while turns < 10 {
+                e.key(terminal.KEY_RIGHT, 0)
+                turns += 1
+                assert picked(e) == name && !seen.contains(value(e))
+                seen.push(value(e))
+                if value(e) == was { break }
+            }
+            // Its list has the same ones. Escape and Left come back to the row.
+            for back in [terminal.KEY_ESCAPE, terminal.KEY_LEFT] {
+                e.key(terminal.KEY_ENTER, 0)
+                assert e.menu is .Some(m) && m.kind is .Choices { .. } && m.list.len() == turns && picked(e) == "● $was"
+                e.key(back, 0)
+                assert picked(e) == name && value(e) == was
+            }
+            e.key(terminal.KEY_LEFT, 0)
+            assert value(e) == seen[seen.len() - 2]
+            e.key(terminal.KEY_RIGHT, 0)
+            assert value(e) == was
+        }
+        // The size stops at its ends.
+        go_to(mut e, "Taille du texte")
+        for _k in 0..3u64 { e.key(terminal.KEY_RIGHT, 0) }
+        assert e.prefs.size == 17 && value(e) == "17"
+        for _k in 0..40u64 { e.key(terminal.KEY_LEFT, 0) }
+        assert e.prefs.size == 8 && picked(e) == "Taille du texte"
+        // A width written by hand is left for one of the others, and goes away.
+        e.prefs.width = 66
+        e.open_settings()
+        go_to(mut e, "Largeur du texte")
+        assert value(e) == "66 caractères"
+        e.key(terminal.KEY_RIGHT, 0)
+        assert e.prefs.width == 80
+    }
+}
+
+test "a list over the page takes keys and the mouse, and lets nothing into the text" {
+    provide { std.sys.MemFs } {
+        let e = page_in(true, 110, 40)
+        go_to(mut e, "Couleurs")
+        press(mut e, place_of(mut e, "Couleurs"))
+        assert picked(e) == "● Encre sombre" && e.sheets().len() == 2
+        // Several in a row, with the page under it up to date.
+        e.key(terminal.KEY_DOWN, 0)
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.prefs.look == .Light && picked(e) == "● Encre clair"
+        press(mut e, place_of(mut e, "○ Nord"))
+        assert e.prefs.look == .Nord && picked(e) == "● Nord"
+        let idle: [u32; 4] = ['z', terminal.KEY_RIGHT, terminal.KEY_HOME, terminal.KEY_BACKSPACE]
+        for key in idle { e.key(key, 0) }
+        assert picked(e) == "● Nord" && body(e) == "# Un\n\ndeux mots ici"
+        let list = upper(mut e)
+        // The name of its row stays in sight.
+        let page = e.sheets()[0].clone()
+        assert list.left > page.left + 20 && list.left + list.wide == page.left + page.wide
+        // A click on its own row closes it only, one on another row of the page takes that one.
+        let row = page.top + page.ask + 8
+        press(mut e, (page.left + 4, row))
+        assert picked(e) == "Couleurs" && value(e) == "Nord" && e.sheets().len() == 1
+        press(mut e, (page.left + 4, row))
+        assert e.sheets().len() == 2
+        press(mut e, (page.left + 4, row + 2))
+        assert picked(e) == "Curseur fluide" && !e.prefs.glide && e.sheets().len() == 1
+        // One outside closes it all, with a list or without. F2 does too.
+        for way in 0..4u64 {
+            e.open_settings()
+            if way % 2 == 1 { go_to(mut e, "Interligne"); e.key(terminal.KEY_ENTER, 0) }
+            if way < 2 { press(mut e, (3, 20)) } else { e.key(F2, 0) }
+            assert e.menu is .None && body(e) == "# Un\n\ndeux mots ici"
+        }
+    }
+}
+
+test "a click on a title or on the search changes nothing" {
+    provide { std.sys.MemFs } {
+        for window in [true, false] {
+            let e = page_in(window, 110, 40)
+            let before = names(e)
+            let name = picked(e)
+            let s = upper(mut e)
+            for row in s.top..s.top + s.ask { press(mut e, (s.left + 5, row)) }
+            press(mut e, place_of(mut e, "Apparence"))
+            e.mouse(terminal.MOUSE_MOVE, s.left + 5, place_of(mut e, "Apparence").1, 0, 0)
+            assert names(e) == before && picked(e) == name && !std.sys.Fs.exists("/h/c/config")?
+            // The mouse picks the row it is on, without opening its list.
+            let at = place_of(mut e, "Barre de menus")
+            e.mouse(terminal.MOUSE_MOVE, at.0, at.1, 0, 0)
+            assert picked(e) == "Barre de menus" && e.sheets().len() == 1
+        }
+    }
+}
+
+test "typing narrows the page by the French and the English names" {
+    provide { std.sys.MemFs } {
+        let e = page_in(true, 110, 40)
+        write_keys(mut e, "curseur")
+        assert names(e) == "[Apparence], Curseur fluide" && picked(e) == "Curseur fluide"
+        // The first Escape gives the rest back, on the same row.
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert picked(e) == "Curseur fluide" && names(e).contains("[Texte]")
+        for (typed, found) in [("smooth", "[Apparence], Curseur fluide"), ("numeros", "[Texte], Numéros de ligne"), ("ligne num", "[Texte], Numéros de ligne"), ("COLOURS", "[Apparence], Couleurs"), ("updates", "[Général], Mises à jour"), ("text wi", "[Texte], Largeur du texte"), ("lang", "[Infos affichées], Langage, [Général], Langue de l'interface")] {
+            write_keys(mut e, typed)
+            assert names(e) == found && !(e.menu is .Some(m) && m.act_on() is .Group)
+            e.key(terminal.KEY_ESCAPE, 0)
+        }
+        // Several changes with the search kept, a space that is part of it, and a list.
+        write_keys(mut e, "smooth")
+        e.key(terminal.KEY_ENTER, 0)
+        assert !e.prefs.glide && value(e) == "☐" && names(e) == "[Apparence], Curseur fluide"
+        e.key(terminal.KEY_RIGHT, 0)
+        assert e.prefs.glide
+        e.key(' ', 0)
+        assert e.prefs.glide && e.menu is .Some(m) && m.typed == "smooth "
+        e.key(terminal.KEY_ESCAPE, 0)
+        write_keys(mut e, "nterli\n")
+        assert picked(e) == "● Aéré"
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert picked(e) == "Interligne" && e.menu is .Some(m) && m.typed == "nterli"
+        // Nothing found: it says so, and Enter does nothing.
+        e.paste_any("zzz")
+        e.key(terminal.KEY_ENTER, 0)
+        assert names(e) == "" && upper(mut e).lines[0].bits[0].text == " Rien pour : nterlizzz"
+        for _k in 0..3u64 { e.key(terminal.KEY_BACKSPACE, 0) }
+        assert picked(e) == "Interligne"
+        // The cursor is after what is typed. Escape empties it, then closes.
+        assert upper(mut e).cursor == .Some(18)
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.menu is .Some(m) && m.typed == ""
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.menu is .None && body(e) == "# Un\n\ndeux mots ici"
+    }
+}
+
+test "the page stays whole and on its row after a change of language, size or place of the infos" {
+    provide { std.sys.MemFs } {
+        let e = page_in(true, 110, 40)
+        write_keys(mut e, "langue")
+        e.key(terminal.KEY_RIGHT, 0)
+        assert e.prefs.english && picked(e) == "Interface language" && value(e) == "English" && names(e) == "[General], Interface language"
+        assert upper(mut e).lines[0].bits[0].text == " Settings: langue"
+        e.key(terminal.KEY_ESCAPE, 0)
+        // Another size of the text makes another number of columns and rows.
+        go_to(mut e, "Text size")
+        for (cols, rows) in [(110u64, 40u64), (73, 26), (60, 20), (48, 14), (45, 11), (29, 8)] {
+            e.key(terminal.KEY_RIGHT, 0)
+            let _ = rows_of(mut e, cols, rows)
+            assert picked(e) == "Text size" && is_drawn(mut e)
+            let s = upper(mut e)
+            assert s.left + s.wide <= cols && s.top + s.ask + s.lines.len() - 1 <= rows
+            // The mouse falls on the row it shows.
+            let at = place_of(mut e, "Text size")
+            e.mouse(terminal.MOUSE_MOVE, at.0, at.1, 0, 0)
+            assert picked(e) == "Text size" && is_drawn(mut e)
+        }
+        // Ctrl and + too, though they are not for the page.
+        e.key('+', CTRL)
+        assert value(e) == "${e.prefs.size}" && picked(e) == "Text size"
+        let _ = rows_of(mut e, 110, 40)
+        go_to(mut e, "Position")
+        for _k in 0..3u64 {
+            e.key(terminal.KEY_RIGHT, 0)
+            let _ = rows_of(mut e, 110, 40)
+            assert picked(e) == "Position" && is_drawn(mut e)
+        }
+    }
+}
+
+test "some of the text stays in sight beside the page, or above it" {
+    provide { std.sys.MemFs } {
+        for window in [true, false] {
+            for (cols, rows) in [(180u64, 50u64), (104, 24), (80, 24), (60, 15), (50, 24), (45, 11)] {
+                let e = page_in(window, cols, rows)
+                let s = upper(mut e)
+                assert s.left >= 14 || s.top >= 4
+                // It does not move while one types.
+                write_keys(mut e, "ligne")
+                let after = upper(mut e)
+                assert after.left == s.left && after.top == s.top && after.wide == s.wide
+            }
+        }
+    }
+}
+
+test "in a small terminal the page scrolls, by keys and by the wheel" {
+    provide { std.sys.MemFs } {
+        let e = page_in(false, 60, 15)
+        let s = upper(mut e)
+        assert s.lines.len() == 14 && s.lines[1].bits[0].text == "Texte" && s.lines[0].bits[1].text == " ▾"
+        for _k in 0..13u64 { e.key(terminal.KEY_DOWN, 0); assert is_drawn(mut e) }
+        // Round to the first row, whose title shows again.
+        assert picked(e) == "Marques # *" && upper(mut e).lines[1].bits[0].text == "Texte"
+        e.key(terminal.KEY_UP, 0)
+        assert picked(e) == "Aide au départ" && is_drawn(mut e) && upper(mut e).lines[0].bits[1].text == "▴ "
+        for _k in 0..13u64 { e.key(terminal.KEY_UP, 0); assert is_drawn(mut e) }
+        e.open_settings()
+        let (col, row) = (s.left + 4, s.top + 6)
+        for kind in [terminal.MOUSE_SCROLL_DOWN, terminal.MOUSE_SCROLL_UP] {
+            for _k in 0..5u64 {
+                e.mouse(kind, col, row, 0, 0)
+                let now = upper(mut e)
+                assert is_drawn(mut e) && (now.lines[row - s.top].on || now.lines[row - s.top + 1].on)
+            }
+            let end = upper(mut e)
+            assert (if kind == terminal.MOUSE_SCROLL_DOWN { end.lines[13].bits[0].text == "Aide au départ" } else { end.lines[1].bits[0].text == "Texte" })
+        }
+        // A click takes the row that shows there, and nothing moves.
+        for _k in 0..5u64 { e.mouse(terminal.MOUSE_SCROLL_DOWN, col, row, 0, 0) }
+        let at = place_of(mut e, "Mots")
+        press(mut e, at)
+        assert !e.prefs.words && picked(e) == "Mots" && place_of(mut e, "Mots") == at
+        // No size of the screen is too small.
+        for cols in 1..=48u64 { for rows in 1..=12u64 {
+            for floating in [false, true] {
+                e.floating = floating
+                e.in_window = floating
+                e.open_settings()
+                let _ = rows_of(mut e, cols, rows)
+                e.key(terminal.KEY_DOWN, 0)
+                e.key(terminal.KEY_ENTER, 0)
+                let _ = rows_of(mut e, cols, rows)
+                e.mouse(terminal.MOUSE_SCROLL_DOWN, cols - 1, rows - 1, 0, 0)
+                e.mouse(terminal.MOUSE_MOVE, cols - 1, rows - 1, 0, 0)
+                e.mouse(terminal.MOUSE_PRESS, cols / 2, rows - 1, 0, 0)
+                let _ = rows_of(mut e, cols, rows)
+            }
+        } }
+    }
+}
+
+test "the fonts open over the page, and leave it on its row" {
+    provide { std.sys.MemFs } {
+        let e = page_in(true, 110, 40)
+        // Nothing is asked of the window before the list opens.
+        assert !e.wants_fonts()
+        e.key(terminal.KEY_LEFT, 0)
+        assert picked(e) == "Police" && !e.wants_fonts()
+        e.key(terminal.KEY_RIGHT, 0)
+        assert e.wants_fonts()
+        e.show_fonts(["Liberation Mono", "Une police au nom vraiment très très long Mono"])
+        assert e.sheets().len() == 2 && picked(e) == "● Celle du système"
+        write_keys(mut e, "une")
+        e.key(terminal.KEY_ENTER, 0)
+        assert picked(e).starts_with("● Une police") && e.font_chosen
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert picked(e) == "Police" && value(e) == e.prefs.font && e.sheets().len() == 1
+        // A long name is cut, clear of the name of the row.
+        let bits = upper(mut e).lines[2].bits.clone()
+        assert bits[2].text.ends_with("…") && bits[2].col > bits[0].col + 6
+    }
+}
+
+test "opening and closing the page writes nothing" {
+    provide { std.sys.MemFs } {
+        let kept = "infos = bottom\nbar = always\nmarks = off\nautre = 1\nwidth = 66\n"
+        put("/h/c/config", kept)
+        for window in [true, false] {
+            let e = page_in(window, 110, 40)
+            e.read_config()
+            e.open_settings()
+            for _k in 0..30u64 { e.key(terminal.KEY_DOWN, 0) }
+            write_keys(mut e, "couleurs")
+            e.key(terminal.KEY_ESCAPE, 0)
+            go_to(mut e, "Mises à jour")
+            e.key(terminal.KEY_ENTER, 0)
+            e.key(terminal.KEY_DOWN, 0)
+            for _k in 0..2u64 { e.key(terminal.KEY_ESCAPE, 0) }
+            assert e.menu is .None && std.sys.Fs.read_text("/h/c/config")? == kept
+        }
+    }
+}
+
+test "the View menu keeps what changes often, and leads to the page" {
+    provide { std.sys.MemFs } {
+        let e = page_in(true, 110, 40)
+        e.open_bar(3)
+        assert names(e) == "☑ Marques # *, ☑ Numéros de ligne, ☐ Chemin complet,   Taille du texte,   Couleurs,   Langage…,   Réglages…"
+        go_to(mut e, "Réglages…")
+        assert value(e) == "^,"
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.menu is .Some(m) && m.kind == .Page
+        // Its size is up to date there too.
+        e.open_bar(3)
+        go_to(mut e, "Taille du texte")
+        e.key('+', CTRL)
+        assert value(e) == "15 ▸" && picked(e) == "Taille du texte"
+        let t = page_in(false, 110, 40)
+        t.open_bar(3)
+        assert names(t) == "☑ Marques # *, ☑ Numéros de ligne, ☐ Chemin complet,   Langage…,   Réglages…"
+        go_to(mut t, "Réglages…")
+        // A key that many terminals cannot tell is not shown there.
+        assert value(t) == ""
+        t.ext = "py"
+        t.open_bar(2)
+        assert names(t) == "☑ Numéros de ligne, ☐ Chemin complet,   Langage…,   Réglages…"
+    }
+}
+
+test "the page opens with Ctrl and a comma in the window only" {
+    provide { std.sys.MemFs } {
+        for window in [true, false] {
+            let e = page_in(window, 110, 40)
+            e.menu = .None
+            e.key(',', CTRL)
+            assert (e.menu is .Some(m) && m.kind == .Page) == window && body(e) == "# Un\n\ndeux mots ici"
+        }
+    }
+}
+
+test "the palette finds the page and every setting that left the View menu" {
+    provide { std.sys.MemFs } {
+        for window in [true, false] {
+            let e = page_in(window, 110, 40)
+            for typed in ["préférences", "preferences", "options", "config", "settings"] {
+                e.list_commands()
+                write_keys(mut e, typed)
+                assert picked(e) == "Affichage : Réglages…" || typed == "settings"
+                e.key(terminal.KEY_ESCAPE, 0)
+            }
+            e.list_commands()
+            write_keys(mut e, "config\n")
+            assert e.menu is .Some(m) && m.kind == .Page
+            for (typed, name) in [("aide au depart", "Réglages : Aide au départ"), ("hint at", "Réglages : Aide au départ"), ("toujours visible", "Barre de menus : Toujours visible"), ("infos en bas", "Infos : En bas"), ("infos colonne", "Infos : Colonne"), ("english", "Langue de l'interface : English"), ("jour prevenir", "Mises à jour : Prévenir")] {
+                e.list_commands()
+                write_keys(mut e, typed)
+                assert picked(e) == name
+            }
+            for (typed, name) in [("fluide", "Réglages : Curseur fluide"), ("police", "Réglages : Police"), ("80", "Largeur du texte : 80 caractères"), ("serre", "Interligne : Serré")] {
+                e.list_commands()
+                write_keys(mut e, typed)
+                assert picked(e) == (if window { name } else { "" })
+            }
+            // Each once.
+            e.list_commands()
+            let .Some(m) = e.menu else { return }
+            for i in 0..m.list.len() { for j in 0..i { assert m.list[i].act != m.list[j].act || m.list[i].act is .Follow } }
+        }
+        // It changes one without the page. For code, the marks have no key: they change as the others.
+        let e = page_in(false, 110, 40)
+        e.list_commands()
+        write_keys(mut e, "hint at\n")
+        assert e.menu is .None && !e.prefs.hint
+        e.ext = "py"
+        e.list_commands()
+        write_keys(mut e, "marques\n")
+        assert !e.prefs.marks && e.menu is .None
+    }
+}

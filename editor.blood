@@ -663,6 +663,7 @@ fn Editor.resize_text(mut e: Editor, by: i64) {
 /// The same from the keys or the wheel: the bottom tells the size.
 pub fn Editor.zoom(mut e: Editor, by: i64) {
     e.resize_text(by)
+    e.refresh_menu()
     e.note = e.t("Taille du texte : ${e.prefs.size}", "Text size: ${e.prefs.size}")
 }
 
@@ -868,6 +869,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
             }
         }
         else if c == 'g' { e.ask(.Goto) }
+        else if c == ',' && e.in_window { e.open_settings() }
         else if c == 'p' && shift { e.list_commands() }
         else if c == 'p' { e.list_headings() }
         return
@@ -967,7 +969,10 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
     if e.menu.is_some() {
         // A menu keeps the mouse to itself.
         if press { e.menu_press(col, row) }
-        else if e.menu is .Some(m) && m.kind is .Fonts { .. } {
+        else if (kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN) && e.menu is .Some(m) && m.kind == .Page {
+            e.page_wheel(col, row, kind == terminal.MOUSE_SCROLL_DOWN)
+        }
+        else if e.menu is .Some(m) && m.kind is .Fonts {
             if kind == terminal.MOUSE_SCROLL_UP { let _ = e.menu_key(terminal.KEY_UP, 0) }
             else if kind == terminal.MOUSE_SCROLL_DOWN { let _ = e.menu_key(terminal.KEY_DOWN, 0) }
         }

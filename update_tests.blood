@@ -90,13 +90,13 @@ test "GitHub's answer is told aloud only when asked for" {
     }
 }
 
-test "what encre does about new versions is chosen in the View menu, and kept" {
+test "what encre does about new versions is chosen in the settings, and kept" {
     provide { std.sys.MemFs } {
         put("/h/a.md", "un")
         let e = open_at("/h/a.md")
         e.config_file = "/h/c/config"
         assert e.prefs.updates == .Tell
-        e.open_updates()
+        e.open_choices(.Updates)
         assert all_of(mut e).contains("● Prévenir")
         e.key(terminal.KEY_UP, 0)
         e.key(terminal.KEY_ENTER, 0)
