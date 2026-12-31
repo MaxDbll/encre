@@ -165,7 +165,9 @@ In a terminal, pictures need Kitty or Ghostty; the window shows them everywhere.
 
 ## Menus
 
-Move the mouse to the top row, or press F2 (F10 works too, where the terminal does not keep it). The bar goes away by itself. Ctrl+Shift+P finds any command of the menus by its name, and **View → Colours** changes those of the window: Encre dark or light, Catppuccin, Tokyo Night or Nord.
+Click the ≡ at the left of the top row, or press F2 (F10 works too, where the terminal does not keep it). The menu bar shows in its place; Escape, or a click elsewhere, closes it. **View → Menu bar** keeps the bar in sight, or shows it when the mouse is on the top row.
+
+Ctrl+Shift+P finds any command of the menus by its name, and **View → Colours** changes those of the window: Encre dark or light, Catppuccin, Tokyo Night or Nord.
 
 ![The View menu over Encre light, then Catppuccin, Tokyo Night and Nord](docs/themes.png)
 
@@ -231,7 +233,7 @@ Click, drag, double-click for a word, triple-click for a line, Shift+click, whee
 
 ## Settings
 
-Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, the hint at the start, the Markdown marks, the smooth cursor, the text size, the font, the text width, the line spacing and the colours of the window, the language of the interface (English or French), and what to do about updates. encre follows the language of your system until you choose.
+Everything is in the **View** menu: where the line, column and file type show, which of them show, how the menu bar shows, the line numbers, the hint at the start, the Markdown marks, the smooth cursor, the text size, the font, the text width, the line spacing and the colours of the window, the language of the interface (English or French), and what to do about updates. encre follows the language of your system until you choose.
 
 A choice applies at once and leaves its menu open, so that you can change several in a row. Escape or a click elsewhere closes it.
 
@@ -242,6 +244,7 @@ The choices are kept in `~/.config/encre/config` (on Windows, `%APPDATA%\encre\c
 ```
 infos = top
 show = line total column type
+bar = burger
 numbers = on
 hint = on
 marks = on
@@ -256,6 +259,7 @@ updates = tell
 
 - `infos`: `top`, `bottom` or `hidden`; until you choose, the top in a terminal and the bottom in the window
 - `show`: leave a word out to hide it; `total` is the number of lines
+- `bar`: the menu bar: `burger` for a ≡ that opens it, `always`, or `hover` to show it when the mouse is on the top row
 - `numbers`: `on` or `off`, the line numbers on the left
 - `hint`: `on` shows the main keys at the bottom when encre starts, until the first key or click
 - `marks`: `on` keeps `#`, `**` and the others in sight, in grey; with `off`, only the line you are on shows them

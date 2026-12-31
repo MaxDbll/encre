@@ -48,7 +48,7 @@ pub struct Editor {
     pub cell_h: u64 = 0,
     /// What waits for the text to be saved or given up.
     pub next: Option<Next> = .None,
-    /// Whether the mouse is on the top row, where the menu bar then shows.
+    /// Whether the mouse is on the top row, which shows the menu bar when that is the choice.
     pub over_top: bool = false,
     /// Columns at the right of the top row that the window's own buttons cover, 0 in a terminal.
     pub buttons: u64 = 0,

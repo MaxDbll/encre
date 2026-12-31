@@ -227,8 +227,9 @@ fn Editor.title(e: Editor) -> str {
     let text = "${e.full[from..n]}$mark"
     let end = text.len()
     let wide = x_of(text, end)
-    let room = e.top_end() - std.num.min(e.lights, e.top_end())
+    let room = e.top_end() - e.top_start()
     if wide <= room { return text }
+    if room == 0 { return "" }
     // One column goes to the ellipsis.
     let at: u64 = 0
     while at < end && wide + 1 > room {
@@ -252,7 +253,7 @@ priv fn Editor.middle_of(e: Editor, title: str) -> u64 {
     let w = wide_of(title)
     let middle = if e.cols > w { (e.cols - w) / 2 } else { 0u64 }
     let end = e.top_end()
-    let start = std.num.min(e.lights, end)
+    let start = e.top_start()
     // In the middle of the window, or of what its buttons leave.
     if middle >= start && middle + w <= end { middle } else if end > start + w { start + (end - start - w) / 2 } else { start }
 }
@@ -544,8 +545,14 @@ priv fn Editor.infos_from(e: Editor) -> u64 {
             if e.head() == 0 { return none }
             let title = e.title()
             taken = e.middle_of(title) + wide_of(title) + 1
+            let bar = e.word_at(e.bar_words().len())
+            if e.prefs.bar == .Always {
+                // The title stays beside a bar that never goes away, unless there is no room for it.
+                let after = std.num.max(e.middle_of(title), bar + 1) + wide_of(title)
+                taken = if after < e.top_end() { after + 1 } else { bar + 1 }
+            }
             // The menus and a place to drag the window by go first.
-            if e.buttons > 0 { taken = std.num.max(taken, e.word_at(e.bar_words().len()) + GRIP) }
+            if e.buttons > 0 { taken = std.num.max(taken, bar + GRIP) }
         },
         .Bottom => {
             if !(e.prompt is .None) { return none }
@@ -704,7 +711,7 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     if e.prefs.infos == .Bottom { e.draw_infos(mut g, row, bar) }
 }
 
-/// What takes the mouse on the top row, in columns: the end of the menus, the start and the end of
+/// What takes the mouse on the top row, in columns: the end of the menus or of their ≡, the start and the end of
 /// the title, the start of the infos. The rest is free, up to `top_end`.
 pub fn Editor.top_row(e: Editor) -> (u64, u64, u64, u64) {
     let end = e.top_end()
@@ -712,13 +719,14 @@ pub fn Editor.top_row(e: Editor) -> (u64, u64, u64, u64) {
     let title = e.title()
     let start = std.num.min(e.title_at(title), end)
     let infos = if e.prefs.infos == .Top { e.infos_col() } else { end }
-    (std.num.min(e.word_at(e.bar_words().len()), end), start, std.num.min(start + wide_of(title), end), infos)
+    let menus = if e.shows_sign() { e.sign_end() } else { e.word_at(e.bar_words().len()) }
+    (std.num.min(menus, end), start, std.num.min(start + wide_of(title), end), infos)
 }
 
 /// Whether something is open that a press beside it closes.
 pub fn Editor.is_open(e: Editor) -> bool { e.panel != .None || e.menu.is_some() }
 
-/// Paints the top row: the title, the infos, and the menus over them.
+/// Paints the top row: the title, the infos, and the menus or their ≡ over them.
 pub fn Editor.draw_head(e: Editor, mut g: terminal.Grid) {
     if e.head() == 0 { return }
     let title = e.title()

@@ -90,3 +90,21 @@ test "the top row of a real text fits the band" {
     let rects = clickable(editor.top_row(), editor.is_open(), cells(), 880.0)
     assert rects.len() == 12 && rects[0] == 0.0 && rects[8] + rects[10] == 742.0
 }
+
+test "the ≡ takes the mouse, and the row beside it drags the window" {
+    let editor = encre.Editor.new("a", "a.md", 107, 28)
+    editor.in_window = true
+    editor.floating = true
+    editor.prefs.infos = .Bottom
+    editor.buttons = covered(cells(), 880.0, 107)
+    let grid = terminal.new_grid(107, 28)
+    editor.draw(mut grid)
+    // Up to the end of its three columns, then the title.
+    let pad = cells().pad_x
+    let rects = clickable(editor.top_row(), editor.is_open(), cells(), 880.0)
+    assert rects[0] == 0.0 && rects[2] == pad + 32.0 && rects[4] > 300.0
+    // The bar that stays takes all its words.
+    editor.prefs.bar = .Always
+    editor.draw(mut grid)
+    assert clickable(editor.top_row(), editor.is_open(), cells(), 880.0)[2] > 300.0
+}

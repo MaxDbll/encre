@@ -32,6 +32,7 @@ test "the bar shows under the mouse or with F10, and its menus run" {
     provide { std.sys.MemFs } {
         put("/h/a.md", "un")
         let e = open_at("/h/a.md")
+        e.prefs.bar = .Hover
         assert !rows_of(mut e, 80, 24)[0].contains("Fichier")
         e.mouse(terminal.MOUSE_MOVE, 40, 0, 0, 0)
         let top = rows_of(mut e, 80, 24)[0]
@@ -276,7 +277,7 @@ test "the infos go up, down or away, and the choice is kept" {
         e.config_file = "/h/c/config"
         e.read_config()
         assert e.prefs.infos == .Bottom
-        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nwords = on\nnumbers = on\nhint = on\nmarks = on\nglide = on\nsize = 14\nupdates = tell\nwidth = 120\nspacing = airy\ncolours = dark\nautre = 1\n"
+        assert (std.sys.Fs.read_text("/h/c/config") catch { _ => "" }) == "infos = bottom\nshow = line column type\nbar = burger\nwords = on\nnumbers = on\nhint = on\nmarks = on\nglide = on\nsize = 14\nupdates = tell\nwidth = 120\nspacing = airy\ncolours = dark\nautre = 1\n"
         e.prefs.infos = .Hidden
         for l in rows_of(mut e, 80, 10) { assert !l.contains("  Ln 1") && !l.contains("Markdown") }
     }
@@ -374,13 +375,13 @@ test "the menus change language, all of it, and the choice is kept" {
         e.key(F10, 0)
         e.key(terminal.KEY_LEFT, 0)
         e.key(terminal.KEY_LEFT, 0)
-        for _k in 0..6u64 { e.key(terminal.KEY_DOWN, 0) }
+        for _k in 0..7u64 { e.key(terminal.KEY_DOWN, 0) }
         e.key(terminal.KEY_RIGHT, 0)
-        assert rows_of(mut e, 100, 24)[7].ends_with("● Français")
+        assert rows_of(mut e, 100, 24)[8].ends_with("● Français")
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
         let r = rows_of(mut e, 100, 24)
-        assert r[0].starts_with("File  Edit  Insert  View  Help") && r[0].ends_with("Ln 1  Col 1  Markdown") && r[8].ends_with("● English")
+        assert r[0].starts_with("File  Edit  Insert  View  Help") && r[0].ends_with("Ln 1  Col 1  Markdown") && r[9].ends_with("● English")
         e.key(terminal.KEY_ESCAPE, 0)
         // No French is left in any menu, list or question.
         let seen = ""
@@ -1236,7 +1237,7 @@ test "in a low window, a cut menu stays where it is when a box is clicked" {
     provide { std.sys.MemFs } {
         put("/h/a.md", "un")
         let e = open_at("/h/a.md")
-        let _ = rows_of(mut e, 100, 8)
+        let _ = rows_of(mut e, 100, 9)
         e.open_bar(3)
         e.key(terminal.KEY_UP, 0)
         let s = e.sheets()[0].clone()
@@ -1245,5 +1246,168 @@ test "in a low window, a cut menu stays where it is when a box is clicked" {
         e.mouse(terminal.MOUSE_PRESS, s.left + 2, s.top, 0, 0)
         let after = e.sheets()[0].clone()
         assert after.lines[0].on && after.lines[0].bits[0].text == "☑ Chemin complet"
+    }
+}
+
+/// The column of `word` on the top row, 999 when it is not there.
+priv fn col_of(mut e: Editor, cols: u64, word: str) -> u64 {
+    let g = terminal.new_grid(cols, 24)
+    e.draw(mut g)
+    let row = ""
+    for c in 0..cols { let t = terminal.cell_text(g, c, 0); row.push(if t.is_empty() { " " } else { t }) }
+    let at = row.find(word) catch { _ => return 999 }
+    wide_of(row[0..at])
+}
+
+test "the ≡ opens the bar in its place, and comes back" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        for lights in [0u64, 9] {
+            let e = open_at("/h/a.md")
+            e.lights = lights
+            e.prefs.bar = .Hover
+            let title = col_of(mut e, 100, "a.md")
+            e.prefs.bar = .Burger
+            // The mouse alone changes nothing, and the title is where it was.
+            for row in [5u64, 0] {
+                e.mouse(terminal.MOUSE_MOVE, lights + 2, row, 0, 0)
+                assert col_of(mut e, 100, "≡") == lights + 2 && col_of(mut e, 100, "Fichier") == 999 && col_of(mut e, 100, "a.md") == title
+            }
+            assert e.top_row().0 == lights + 4
+            // Its place is three columns wide at least. The first word then starts on it.
+            for at in [lights, lights + 1, lights + 2, lights + 3] {
+                e.mouse(terminal.MOUSE_PRESS, at, 0, 0, 0)
+                assert e.menu is .Some(m) && m.kind == MenuKind.Bar { at: 0 }
+                assert col_of(mut e, 100, "Fichier") == lights + 2 && col_of(mut e, 100, "≡") == 999
+                e.mouse(terminal.MOUSE_PRESS, at, 0, 0, 0)
+                assert e.menu is .None && col_of(mut e, 100, "≡") == lights + 2 && col_of(mut e, 100, "Fichier") == 999
+            }
+            e.mouse(terminal.MOUSE_PRESS, lights + 4, 0, 0, 0)
+            assert e.menu is .None
+            // Escape and a click elsewhere close it. F2 and F10 open it too.
+            for k in [terminal.KEY_F1 + 1, F10] {
+                for way in 0..3u64 {
+                    e.key(k, 0)
+                    assert e.menu is .Some(m) && m.kind == MenuKind.Bar { at: 0 } && col_of(mut e, 100, "Fichier") == lights + 2
+                    if way == 0 { e.key(terminal.KEY_ESCAPE, 0) } else if way == 1 { e.key(k, 0) } else { e.mouse(terminal.MOUSE_PRESS, 90, 20, 0, 0) }
+                    assert e.menu is .None && col_of(mut e, 100, "≡") == lights + 2
+                }
+            }
+            // Once open, the mouse goes from a menu to another, and the title still answers when closed.
+            e.mouse(terminal.MOUSE_PRESS, lights + 2, 0, 0, 0)
+            e.mouse(terminal.MOUSE_MOVE, lights + 13, 0, 0, 0)
+            assert e.menu is .Some(m) && m.kind == MenuKind.Bar { at: 1 }
+            e.key(terminal.KEY_ESCAPE, 0)
+            e.mouse(terminal.MOUSE_PRESS, title + 1, 0, 0, 0)
+            assert e.title_full && e.menu is .None && body(e) == "un"
+            // It stays while something is asked, and so do the words of a window that draws them.
+            e.key('f', CTRL)
+            assert col_of(mut e, 100, "≡") == lights + 2
+            e.key(terminal.KEY_ESCAPE, 0)
+            e.floating = true
+            assert e.top_words().len() == 1 && e.top_words()[0].0 == lights + 1 && e.top_words()[0].1 == " ≡ " && !e.top_words()[0].2
+            e.key(F10, 0)
+            assert e.top_words().len() == 5 && e.top_words()[0].0 == lights + 1 && e.top_words()[0].2
+        }
+    }
+}
+
+test "the title never goes under the ≡, whatever the width" {
+    provide { std.sys.MemFs } {
+        put("/h/un dossier au nom assez long/un fichier au nom assez long.md", "un")
+        let e = open_at("/h/un dossier au nom assez long/un fichier au nom assez long.md")
+        e.title_full = true
+        for lights in [0u64, 9] {
+            e.lights = lights
+            for cols in 1..=120u64 {
+                let at = col_of(mut e, cols, "≡")
+                if cols > lights + 4 { assert at == lights + 2 && e.title_at(e.title()) >= lights + 4 } else { assert at == 999 }
+            }
+        }
+    }
+}
+
+test "the bar can stay, with the title and the infos beside it" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        let e = open_at("/h/a.md")
+        e.prefs.bar = .Hover
+        e.key(F10, 0)
+        let title = col_of(mut e, 100, "a.md")
+        e.key(F10, 0)
+        e.prefs.bar = .Always
+        for row in [0u64, 5] {
+            e.mouse(terminal.MOUSE_MOVE, 60, row, 0, 0)
+            assert col_of(mut e, 100, "Fichier") == 2 && col_of(mut e, 100, "a.md") == title && col_of(mut e, 100, "≡") == 999
+        }
+        assert rows_of(mut e, 100, 24)[0].ends_with("Ln 1  Col 1  Markdown")
+        // A click on a word opens its menu, another closes it, and the bar stays.
+        e.mouse(terminal.MOUSE_PRESS, 13, 0, 0, 0)
+        assert e.menu is .Some(m) && m.kind == MenuKind.Bar { at: 1 }
+        e.mouse(terminal.MOUSE_PRESS, 13, 0, 0, 0)
+        assert e.menu is .None && col_of(mut e, 100, "Fichier") == 2
+        for k in [terminal.KEY_F1 + 1, F10] {
+            e.key(k, 0)
+            assert e.menu is .Some(m) && m.kind == MenuKind.Bar { at: 0 }
+            e.key(terminal.KEY_ESCAPE, 0)
+            assert e.menu is .None && col_of(mut e, 100, "Fichier") == 2
+        }
+        e.key('f', CTRL)
+        assert col_of(mut e, 100, "Fichier") == 2
+        e.key(terminal.KEY_ESCAPE, 0)
+        // When it gets narrow, the infos go before the title, then the title, and nothing is over the bar.
+        let end = e.word_at(5)
+        for cols in end + 2..=120u64 {
+            assert col_of(mut e, cols, "Aide") == end - 5
+            let at = e.title_at(e.title())
+            assert at == cols || at > end
+            if cols > end + 6 { assert at > end && at + 4 < cols }
+            assert e.infos_text().is_empty() || e.top_row().3 > (if at == cols { end } else { at + 3 })
+        }
+        // Narrower, it is cut.
+        for cols in 1..end { let _ = rows_of(mut e, cols, 24) }
+        assert rows_of(mut e, 20, 24)[0].starts_with("Fichier  Édition")
+    }
+}
+
+test "how the bar shows is chosen in the View menu, at once, and kept" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        put("/h/c/config", "bar = perdu\nautre = 1\n")
+        let e = open_at("/h/a.md")
+        e.config_file = "/h/c/config"
+        // One that makes no sense is the usual one.
+        e.read_config()
+        assert e.prefs.bar == .Burger
+        let _ = rows_of(mut e, 100, 24)
+        e.open_bar(3)
+        click_row(mut e, "Barre de menus")
+        assert picked(e) == "● ≡"
+        for (name, saved, bar) in [("Toujours visible", "always", TopBar.Always), ("Au survol", "hover", TopBar.Hover), ("≡", "burger", TopBar.Burger), ("Au survol", "hover", TopBar.Hover)] {
+            click_row(mut e, name)
+            assert e.prefs.bar == bar && picked(e) == "● $name" && col_of(mut e, 100, "Fichier") == 2
+            let text = std.sys.Fs.read_text("/h/c/config")?
+            assert text.contains("\nbar = $saved\n") && text.contains("autre = 1") && !text.contains("perdu")
+            for window in [false, true] {
+                let f = open_at("/h/a.md")
+                f.config_file = "/h/c/config"
+                f.in_window = window
+                f.read_config()
+                assert f.prefs.bar == bar
+            }
+        }
+        // Once closed, it is as chosen.
+        e.mouse(terminal.MOUSE_PRESS, 90, 20, 0, 0)
+        assert e.menu is .None && col_of(mut e, 100, "Fichier") == 999 && col_of(mut e, 100, "≡") == 999
+        e.key('P', CTRL | terminal.MOD_SHIFT)
+        write_keys(mut e, "burger\n")
+        assert e.menu is .None && e.prefs.bar == .Burger && col_of(mut e, 100, "≡") == 2
+        // The page of shortcuts tells where the menus are.
+        for (bar, says) in [(TopBar.Burger, "≡ en haut"), (TopBar.Always, "menus, commandes"), (TopBar.Hover, "souris en haut")] {
+            e.prefs.bar = bar
+            e.key(terminal.KEY_F1, 0)
+            assert rows_of(mut e, 100, 30)[4].contains(says) || rows_of(mut e, 100, 30)[5].contains(says) || rows_of(mut e, 100, 30)[6].contains(says)
+            e.key(terminal.KEY_ESCAPE, 0)
+        }
     }
 }

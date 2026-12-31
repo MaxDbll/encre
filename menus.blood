@@ -166,6 +166,7 @@ priv fn Editor.apply(mut e: Editor, it: Item) -> bool needs { std.sys.Fs } {
         .Glide => e.prefs.glide = !e.prefs.glide,
         .Hint => e.prefs.hint = !e.prefs.hint,
         .Place { to } => e.prefs.infos = to,
+        .BarAs { bar } => e.prefs.bar = bar,
         .Show { what } => match what {
             .Line => e.prefs.line = !e.prefs.line,
             .Total => e.prefs.total = !e.prefs.total,
@@ -351,9 +352,25 @@ priv fn Editor.bar_at(e: Editor, col: u64) -> Option<u64> {
 }
 
 fn Editor.shows_bar(e: Editor) -> bool {
-    if e.head() == 0 || !(e.prompt is .None) { return false }
-    e.over_top || (e.menu is .Some(m) && bar_of(m.kind) is .Some(_))
+    if e.head() == 0 { return false }
+    if e.prefs.bar == .Always { return true }
+    e.prompt is .None && ((e.prefs.bar == .Hover && e.over_top) || (e.menu is .Some(m) && bar_of(m.kind) is .Some(_)))
 }
+
+/// What stands for the bar while it is away, over its first cells. It is one column wide everywhere,
+/// where `☰` may take two.
+const SIGN: str = " ≡ "
+
+/// The column after the ≡.
+fn Editor.sign_end(e: Editor) -> u64 { e.word_at(0) + wide_of(SIGN) }
+
+/// Whether the ≡ has its place on the top row: a tiny one is all for the title.
+priv fn Editor.has_sign(e: Editor) -> bool { e.prefs.bar == .Burger && e.head() > 0 && e.sign_end() < e.top_end() }
+
+fn Editor.shows_sign(e: Editor) -> bool { e.has_sign() && !e.shows_bar() }
+
+/// The column where the title may start, after the ≡ or the round buttons of macOS.
+fn Editor.top_start(e: Editor) -> u64 { std.num.min(if e.has_sign() { e.sign_end() } else { e.lights }, e.top_end()) }
 
 priv fn key_item(name: str, hint: str, code: u32, mods: u8) -> Item {
     Item { name: name.clone(), hint: hint.clone(), words: "", act: .Key { code, mods } }
@@ -448,6 +465,7 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
         }
         if e.in_window { l.push(Item { name: under(e.t("Couleurs", "Colours")), hint: "▸", words: "", act: .Looks }) }
         l.push(Item { name: under(e.t("Infos", "Info")), hint: "▸", words: "", act: .Infos })
+        l.push(Item { name: under(e.t("Barre de menus", "Menu bar")), hint: "▸", words: "", act: .Bars })
         l.push(key_item(under(e.t("Langage…", "File type…")), e.t("^Maj L", "^Shift L"), 'l', s))
         l.push(Item { name: under(e.t("Langue de l'interface", "Interface language")), hint: "▸", words: "", act: .Tongues })
         l.push(Item { name: under(e.t("Mises à jour", "Updates")), hint: "▸", words: "", act: .Updates })
@@ -466,7 +484,7 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
 }
 
 /// Whether a row leads to a list of choices.
-priv fn leads(act: Act) -> bool { act is .Infos | .Fonts | .Sizes | .Widths | .Spacings | .Looks | .Tongues | .Updates }
+priv fn leads(act: Act) -> bool { act is .Infos | .Fonts | .Sizes | .Widths | .Spacings | .Looks | .Bars | .Tongues | .Updates }
 
 /// Opens the list that the row `parent` leads to.
 fn Editor.open_choices(mut e: Editor, parent: Act) {
@@ -477,6 +495,7 @@ fn Editor.open_choices(mut e: Editor, parent: Act) {
         .Widths => e.open_widths(),
         .Spacings => e.open_sub(.Spacings, .Space { spacing: e.prefs.spacing }),
         .Looks => e.open_looks(),
+        .Bars => e.open_sub(.Bars, .BarAs { bar: e.prefs.bar }),
         .Tongues => e.open_sub(.Tongues, .Tongue { english: e.prefs.english }),
         _ => e.open_updates(),
     }
@@ -490,6 +509,7 @@ priv fn Editor.sub_items(e: Editor, parent: Act) -> Vec<Item> {
         .Looks => e.look_items(),
         .Widths => e.width_items(),
         .Spacings => e.spacing_items(),
+        .Bars => e.sign_items(),
         .Tongues => e.tongue_items(),
         _ => e.update_items(),
     }
@@ -583,6 +603,15 @@ priv fn Editor.look_items(e: Editor) -> Vec<Item> {
     l
 }
 
+/// The choice of how the menu bar shows.
+priv fn Editor.sign_items(e: Editor) -> Vec<Item> {
+    let l: Vec<Item> = []
+    for (name, words, bar) in [("≡", "burger hamburger", TopBar.Burger), (e.t("Toujours visible", "Always visible"), "", TopBar.Always), (e.t("Au survol", "On hover"), "", TopBar.Hover)] {
+        l.push(Item { name: "${if e.prefs.bar == bar { "●" } else { "○" }} $name", hint: "", words: words.clone(), act: .BarAs { bar } })
+    }
+    l
+}
+
 /// The choice of the language of the menus. Each is named in its own.
 priv fn Editor.tongue_items(e: Editor) -> Vec<Item> {
     let l: Vec<Item> = []
@@ -619,7 +648,7 @@ priv fn Editor.open_sub(mut e: Editor, parent: Act, pick: Act) {
     e.open_menu(.Sub { at, from }, move list, on)
 }
 
-/// Where the mouse is, without a button. The bar shows while it is on the top row.
+/// Where the mouse is, without a button. The bar may show while it is on the top row.
 fn Editor.hover(mut e: Editor, col: u64, row: u64) {
     e.over_top = row == 0
     let .Some(m) = std.mem.take(mut e.menu) else { return }
@@ -669,17 +698,26 @@ fn Editor.menu_press(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
     }
 }
 
-/// A press on the top row. False when it is not on a word of the bar.
+/// A press on the top row. False when it is not on a word of the bar, nor on the ≡.
 fn Editor.bar_press(mut e: Editor, col: u64) -> bool {
     e.over_top = true
+    if e.shows_sign() {
+        // The blank before it counts, up to the corner.
+        let on = col >= e.lights && col < e.sign_end()
+        if on { e.open_bar(0) }
+        return on
+    }
+    if !e.shows_bar() { return false }
     let .Some(i) = e.bar_at(col) else { return false }
     e.open_bar(i)
     true
 }
 
-/// The words of the bar with their columns, and whether their menu is open. None when it is hidden.
+/// The words of the bar with their columns, and whether their menu is open. Only the ≡ when it stands
+/// for them, and none when they are hidden.
 pub fn Editor.top_words(e: Editor) -> Vec<(u64, str, bool)> {
     let out: Vec<(u64, str, bool)> = []
+    if e.shows_sign() { out.push((e.word_at(0), SIGN.clone(), false)) }
     if !e.shows_bar() { return out }
     let open: Option<u64> = if e.menu is .Some(m) { bar_of(m.kind) } else { .None }
     let words = e.bar_words()
@@ -688,7 +726,9 @@ pub fn Editor.top_words(e: Editor) -> Vec<(u64, str, bool)> {
 }
 
 fn Editor.draw_top(e: Editor, mut g: terminal.Grid) {
-    if !e.shows_bar() || e.floating { return }
+    if e.floating { return }
+    if e.shows_sign() { let _ = terminal.put_str(mut g, e.word_at(0), 0, SIGN, grey()) }
+    if !e.shows_bar() { return }
     let open: Option<u64> = if e.menu is .Some(m) { bar_of(m.kind) } else { .None }
     let words = e.bar_words()
     for i in 0..words.len() {
@@ -883,7 +923,11 @@ fn Editor.draw_sheets(mut e: Editor, mut g: terminal.Grid) {
 /// The page of shortcuts, over the text until a key or a click.
 priv fn Editor.help_sheet(e: Editor) -> Sheet {
     let lines: Vec<(str, str)> = [
-        (e.t("F2  ^Maj P", "F2  ^Shift P"), e.t("menus (ou souris en haut), commandes", "menus (or mouse at the top), commands")), ("^N  ^O  ^R", e.t("nouveau, ouvrir, récents", "new, open, recent")), ("^Tab", e.t("fichier précédent", "previous file")), (e.t("^S  ^Maj S", "^S  ^Shift S"), e.t("enregistrer, sous un autre nom", "save, under another name")),
+        (e.t("F2  ^Maj P", "F2  ^Shift P"), match e.prefs.bar {
+            .Burger => e.t("menus (ou ≡ en haut), commandes", "menus (or ≡ at the top), commands"),
+            .Always => e.t("menus, commandes", "menus, commands"),
+            .Hover => e.t("menus (ou souris en haut), commandes", "menus (or mouse at the top), commands"),
+        }), ("^N  ^O  ^R", e.t("nouveau, ouvrir, récents", "new, open, recent")), ("^Tab", e.t("fichier précédent", "previous file")), (e.t("^S  ^Maj S", "^S  ^Shift S"), e.t("enregistrer, sous un autre nom", "save, under another name")),
         ("^Z  ^Y", e.t("annuler, rétablir", "undo, redo")), ("^X  ^C  ^V", e.t("couper, copier, coller", "cut, copy, paste")), ("^F  F3  ^H", e.t("chercher, suivant (Maj ↑), remplacer", "find, next (Shift back), replace")), ("^G  ^P", e.t("aller à une ligne, à un titre", "go to a line, to a heading")), (e.t("^Clic  Alt ⏎", "^Click Alt ⏎"), e.t("ouvrir le lien", "open the link")),
         ("^← ^→", e.t("sauter un mot (Maj pour sélectionner)", "jump a word (Shift to select)")), ("^L  ^D  ^A", e.t("prendre la ligne, le mot, tout", "take the line, the word, all")),
         ("Alt ↑ ↓", e.t("déplacer la ligne (Maj la copie)", "move the line (Shift copies it)")), (e.t("^Maj K  ^/", "^Shift K ^/"), e.t("supprimer, commenter la ligne", "delete, comment the line")), (e.t("^Maj L", "^Shift L"), e.t("changer de langage", "change the file type")),
