@@ -10,6 +10,7 @@
 [![License](https://img.shields.io/github/license/MaxDbll/encre?label=license&color=e8324c&labelColor=151212)](LICENSE)
 [![Written in Blood](https://img.shields.io/badge/written%20in-Blood-e8324c?labelColor=151212)](https://github.com/anomalyco/blood)
 ![Platform: Linux, macOS and Windows](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-e8324c?labelColor=151212)
+[![BloodPkg](https://bloodpkg.org/badge/maxdbll/encre.svg)](https://bloodpkg.org/pkg/maxdbll/encre/)
 
 </div>
 
