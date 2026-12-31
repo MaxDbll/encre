@@ -102,3 +102,47 @@ test "the next letter goes to the cursor of the text, or of the search over it" 
     let search = encre.Sheet { left: 4, top: 1, wide: 20, ask: 2, lines: [], cursor: .Some(5) }
     assert typing_place(metrics, (3, 2), [search]) == ui.Rect.new(x + 72.0, y + 16.0 + 5.0, BAR, 16.0)
 }
+
+test "Format has its own key in the macOS window, and Ctrl+F still looks for text" {
+    // It has to be run on each system.
+    let mac = std.os.macos()
+    let (right, other) = if mac { (terminal.MOD_CTRL, terminal.MOD_ALT) } else { (terminal.MOD_ALT, terminal.MOD_CTRL) }
+    provide { std.sys.MemFs } {
+        let caps: [u32; 2] = ['f', 'F']
+        for code in caps {
+            let editor = encre.Editor.new("a \nb", "a.md", 80, 24)
+            editor.in_window = true
+            editor.key(code, other | terminal.MOD_SHIFT)
+            assert editor.doc.lines[0] == "a "
+            editor.key(terminal.KEY_ESCAPE, 0)
+            editor.key(code, right | terminal.MOD_SHIFT)
+            assert editor.doc.lines[0] == "a" && editor.doc.lines[1] == "b"
+            editor.key('f', terminal.MOD_CTRL)
+            write_text(mut editor, "b")
+            assert editor.input == "b"
+        }
+        // The menus tell that key, and do the same. In English, the Edit menu has no room for the longer one.
+        for (english, name, key) in [(false, "Mettre en forme", if mac { "^Maj F" } else { "Alt Maj F" }), (true, "Format", if mac { "^Shift F" } else { "Alt Shift F" })] {
+            for palette in [false, true] {
+                let editor = encre.Editor.new("a \nb", "a.md", 80, 24)
+                editor.in_window = true
+                editor.floating = true
+                editor.prefs.english = english
+                if palette {
+                    editor.key('p', terminal.MOD_CTRL | terminal.MOD_SHIFT)
+                    write_text(mut editor, name)
+                } else {
+                    editor.key(terminal.KEY_F1 + 1, 0)
+                    editor.key(terminal.KEY_RIGHT, 0)
+                    editor.key(terminal.KEY_UP, 0)
+                }
+                let told = ""
+                for sheet in editor.sheets() { for line in sheet.lines { if line.on { for bit in line.bits { told.push(bit.text) } } } }
+                assert told.contains(name)
+                if palette || mac || !english { assert told.contains(key) }
+                editor.key(terminal.KEY_ENTER, 0)
+                assert editor.doc.lines[0] == "a"
+            }
+        }
+    }
+}

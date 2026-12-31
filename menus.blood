@@ -443,8 +443,10 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
         ]
         if is_markdown(e.ext) {
             l.push(key_item(e.t("Aller à un titre…", "Go to heading…"), "^P", 'p', c))
-            // On a Mac, most terminals write a sign for these keys.
-            l.push(key_item(e.t("Mettre en forme", "Format"), if std.os.macos() && !e.in_window { "" } else { e.t("Alt Maj F", "Alt Shift F") }, 'f', terminal.MOD_ALT | terminal.MOD_SHIFT))
+            // On a Mac, Option+Shift+F writes a sign: in most terminals, and in the window, which has another key.
+            let (hint, marks) = if !std.os.macos() { (e.t("Alt Maj F", "Alt Shift F"), terminal.MOD_ALT) }
+                else if e.in_window { (e.t("^Maj F", "^Shift F"), c) } else { ("", terminal.MOD_ALT) }
+            l.push(key_item(e.t("Mettre en forme", "Format"), hint, 'f', marks | terminal.MOD_SHIFT))
         }
         l
     } else if at + 2 < e.bar_words().len() {

@@ -3,6 +3,41 @@
 /// text goes, and the system then gives the text itself, in line with the other keys.
 namespace encre_desktop
 
+/// How macOS is asked to repeat a letter that is held.
+extern service MacKeys {
+    @target(os: "macos")
+    @objc_class("NSUserDefaults")
+    priv fn settings() -> MacClass
+    @target(os: "macos")
+    @objc_class("NSNumber")
+    priv fn numbers() -> MacClass
+    @target(os: "macos")
+    @objc("standardUserDefaults")
+    priv fn shared(class: MacClass) -> Option<MacObject>
+    @target(os: "macos")
+    @objc("numberWithBool:")
+    priv fn number(class: MacClass, on: bool) -> Option<MacObject>
+    @target(os: "macos")
+    @objc("dictionaryWithObject:forKey:")
+    priv fn one(class: MacClass, value: MacObject, key: MacText) -> Option<MacOptions>
+    @target(os: "macos")
+    @objc("registerDefaults:")
+    priv fn register(settings: MacObject, values: MacOptions)
+}
+
+/// Has a held letter repeat: where the system gives the text, it would show a list of accents instead.
+/// This lasts as long as the program and is written nowhere, and what the user chose goes first.
+fn mac_repeat() needs { Mac, MacKeys } {
+    if std.os.target() == .MacOs {
+        let .Some(pool) = Mac.open_pool() else { return }
+        defer Mac.close_pool(pool)
+        let .Some(settings) = MacKeys.shared(MacKeys.settings()) else { return }
+        let .Some(no) = MacKeys.number(MacKeys.numbers(), false) else { return }
+        let .Some(name) = Mac.text(Mac.texts(), c"ApplePressAndHoldEnabled") else { return }
+        if MacKeys.one(Mac.options(), no, name) is .Some(values) { MacKeys.register(settings, values) }
+    }
+}
+
 /// The text the system still composes, as `^` before the letter it goes on.
 struct Typing {
     text: str = "",

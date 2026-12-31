@@ -802,7 +802,10 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         return
     }
     // Old terminals tell the capital without the Shift. In the window it is only Caps Lock.
-    if alt && !ctrl && ((shift && (code == 'f' || code == 'F')) || (code == 'F' && !e.in_window)) { e.format(); return }
+    // In the macOS window, Option+Shift+F writes a sign, and Cmd, which counts as Ctrl, takes its place.
+    let formats = if std.os.macos() && e.in_window { ctrl && !alt && shift && (code == 'f' || code == 'F') }
+        else { alt && !ctrl && ((shift && (code == 'f' || code == 'F')) || (code == 'F' && !e.in_window)) }
+    if formats { e.format(); return }
     let line = e.cur.line
     if ctrl && is_text(code) {
         let c = if code >= 'A' && code <= 'Z' { code + 32 } else { code }

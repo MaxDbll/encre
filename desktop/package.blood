@@ -32,6 +32,7 @@ Package {
             "objc_getClass", "sel_registerName", "class_addMethod", "objc_setAssociatedObject", "objc_getAssociatedObject",
             "encre_open_addresses", "encre_queue_addresses", "encre_write_paths",
             "NSMutableArray", "NSBundle", "array", "count", "objectAtIndex:", "addObjectsFromArray:", "removeAllObjects",
+            "NSUserDefaults", "NSNumber", "standardUserDefaults", "registerDefaults:", "numberWithBool:", "dictionaryWithObject:forKey:",
             "isFileURL", "path", "dataUsingEncoding:", "appendData:", "increaseLengthBy:", "mainBundle", "executablePath",
         ]
         windows: Link { libs: ["gdi32", "user32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
