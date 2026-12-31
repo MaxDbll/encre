@@ -257,8 +257,8 @@ priv fn Editor.drawn_rows(e: Editor) -> u64 { e.text_rows() + if e.rolling { 1 }
 /// Whether there is nothing here: no name and no text, even if some was typed and taken away.
 fn Editor.is_blank(e: Editor) -> bool { e.path.is_empty() && e.doc.lines.len() == 1 && e.doc.lines[0].is_empty() }
 
-/// Whether leaving would lose something.
-fn Editor.is_unsaved(e: Editor) -> bool { e.doc.is_dirty() && !e.is_blank() }
+/// Whether leaving would lose something: changes, or a text that the disk has no more.
+fn Editor.is_unsaved(e: Editor) -> bool { (e.doc.is_dirty() || e.elsewhere.lost) && !e.is_blank() }
 
 /// Columns kept free on the top row, to drag the window by, when its buttons are there.
 const GRIP: u64 = 6
@@ -334,7 +334,7 @@ fn Editor.text_end(e: Editor) -> u64 { if e.is_narrow() { e.gutter() + e.prefs.w
 pub fn Editor.text_cell(e: Editor, g: terminal.Grid, col: u64, row: u64) -> bool {
     if col >= g.cols || row >= g.rows || row < e.head() { return false }
     if !(e.prompt is .None) {
-        if e.prompt is .Leave | .Bin { .. } || row + 1 != e.rows { return false }
+        if e.asks_letter() || row + 1 != e.rows { return false }
         let end = g.cursor_col
         return col >= end.saturating_sub(wide_of(e.input)) && col <= end
     }
@@ -1048,6 +1048,7 @@ priv fn Editor.asks(e: Editor, room: u64) -> str {
         .Goto => e.t("Aller à la ligne : ", "Go to line: "),
         .Leave => e.t("Enregistrer avant ? (o)ui, (n)on, Échap pour rester", "Save first? (y)es, (n)o, Escape to stay"),
         .Bin { path, lost } => e.bin_question(path, lost, e.cols),
+        .Elsewhere { .. } => e.text_question(e.cols),
     }
 }
 

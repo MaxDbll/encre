@@ -288,6 +288,7 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
     if leads(it.act) { e.open_choices(it.act); return }
     match it.act {
         .Key { code, .. } if code == FIND_FOLDER => e.ask_seek(.None),
+        .Key { code, .. } if code == NO_KEY => e.reload(),
         .Key { code, mods } if code != F4 => e.key(code, mods),
         // As its key, which tells what it did: no box shows it here.
         .Marks if is_markdown(e.ext) => e.key('e', terminal.MOD_CTRL),
@@ -546,6 +547,7 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
         ]
         // Without a path, it asks for one.
         if e.in_window { l.insert(2, Item { name: e.t("Ouvrir un dossier…", "Open a folder…"), hint: "", words: "", act: .Folder }) catch { _ => {} } }
+        if e.can_reload() { l.insert(l.len() - 1, e.key_item(e.t("Recharger depuis le disque", "Reload from disk"), "", NO_KEY, 0)) catch { _ => {} } }
         l
     } else if at == 1 {
         let l: Vec<Item> = [

@@ -137,6 +137,8 @@ priv fn edit(mut e: Editor) -> bool needs { Win, std.sys.Fs, std.sys.Clock, std.
         if found { due = h.now() + 1 } else if copy != 0 && (due == 0 || due > copy) { due = copy }
         if e.pump_words() { due = h.now() + 1 }
         if swept || e.has_seek_work() { due = h.now() + 1 }
+        let (other, look) = e.pump_disk(h.now())
+        if other { due = h.now() + 1 } else if look != 0 && (due == 0 || due > look) { due = look }
         let got = h.read(due, mut input.view_of_mut())
         if got < 0 { break }
         u.keys_from_host(h)
@@ -145,7 +147,7 @@ priv fn edit(mut e: Editor) -> bool needs { Win, std.sys.Fs, std.sys.Clock, std.
                 .None => break,
                 .Key { code, mods, kind, .. } => if kind != terminal.KEY_RELEASE { e.key(code, mods) },
                 .Mouse { kind, button, col, row, mods, .. } => if button == 2 && kind == terminal.MOUSE_PRESS && mods & terminal.MOD_CTRL == 0 { e.right_click(col.to_u64(), row.to_u64()) } else if button == 0 || button == 2 || kind >= terminal.MOUSE_MOVE { e.mouse(kind, col.to_u64(), row.to_u64(), mods, std.perf.now_ns()) },
-                .Focus { gained } => if !gained { e.end_mouse() },
+                .Focus { gained } => if gained { e.look_now() } else { e.end_mouse() },
                 .Paste { span } => {
                     e.end_mouse()
                     let text = std.text.from_utf8_lossy(u.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()])

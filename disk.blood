@@ -1,0 +1,334 @@
+/// The open file, when another program changes it: a sync, git, another editor. encre looks at it from
+/// time to time, shows the new text when nothing would be lost, and else lets one choose.
+namespace encre
+
+/// The time between two looks, and before the second one at a change: a file still being written is
+/// not the same at both.
+const EVERY_NS: u64 = 2_000_000_000
+const AGAIN_NS: u64 = 300_000_000
+/// How long the word about it stays while one types.
+const WORD_NS: u64 = 4_000_000_000
+
+/// What a look finds: no file any more, or one with this time and this size.
+@derive(Copy, Eq)
+pub enum Sight { Gone, There { is: std.sys.Stat } }
+
+/// What is known of the file since it was read or written.
+struct Elsewhere {
+    /// When to look again, `None` before the first time.
+    next: Option<u64> = .None,
+    /// What the last look found, when the next one has to find the same.
+    seen: Option<Sight> = .None,
+    /// The change that was told, and the one that may be written over.
+    told: Option<Sight> = .None,
+    agreed: Option<Sight> = .None,
+    /// Whether the text is in no file any more, even without a change here.
+    lost: bool = false,
+    /// What was told, and until when keys leave it there.
+    word: str = "",
+    until: u64 = 0,
+}
+
+/// What comes of a save when the file is not the one that was read.
+enum Before { Write, Taken, Asked }
+
+/// What tells a file from the same one changed. A folder has no time here: it changes with its files.
+priv fn sight_as(st: std.sys.Stat) -> Sight {
+    let file = st.kind == .File
+    .There { is: std.sys.Stat { kind: st.kind, len: if file { st.len } else { 0 }, modified: std.time.Timestamp { ns: if file { st.modified.ns } else { 0 } }, inode: 0 } }
+}
+
+/// Looks at a file without reading it. `None` when the disk gives no answer.
+priv fn sight_of(path: str) -> Option<Sight> needs { std.sys.Fs } {
+    let st = try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)? } catch {
+        std.sys.IoError { kind, .. } => return if kind == .NotFound { .Some(.Gone) } else { .None },
+    }
+    if st.kind is .File | .Dir { .Some(sight_as(st)) } else { .None }
+}
+
+/// The file on the disk is now this one, with the text of the window in it or behind it.
+fn Editor.know_disk(mut e: Editor, st: std.sys.Stat) {
+    e.disk = .Some(st)
+    e.elsewhere = Elsewhere { next: e.elsewhere.next }
+}
+
+// --- The looks ---
+
+/// Has the next look come at once, as when the window gets the focus back.
+pub fn Editor.look_now(mut e: Editor) { if e.elsewhere.seen is .None { e.elsewhere.next = .Some(0) } }
+
+/// Looks at the file when it is time, once a frame. Whether the screen changes, and when to come back,
+/// 0 for after the next key or click.
+pub fn Editor.pump_disk(mut e: Editor, now: u64) -> (bool, u64) needs { std.sys.Fs } {
+    if now >= e.elsewhere.until { e.elsewhere.word = "" }
+    if !(e.disk is .Some(d) && d.kind == .File) { return (false, 0) }
+    // The text does not change under a menu, a question, a drag or a name being typed.
+    if e.is_open() || !(e.prompt is .None) || e.mouse_hold.is_some() || e.is_naming() || e.rolling { return (false, 0) }
+    let next = e.elsewhere.next ?? (now + EVERY_NS)
+    e.elsewhere.next = .Some(next)
+    if now < next { return (false, next) }
+    let changed = e.look(now)
+    (changed, e.elsewhere.next ?? 0)
+}
+
+priv fn Editor.look(mut e: Editor, now: u64) -> bool needs { std.sys.Fs } {
+    e.elsewhere.next = .Some(now + EVERY_NS)
+    let .Some(there) = sight_of(e.path) else { e.elsewhere.seen = .None; return false }
+    if there is .There { is } && e.knows_disk(is) {
+        // As it was, or back.
+        let was = e.elsewhere.lost
+        if e.elsewhere.told.is_some() && e.note == e.elsewhere.word { e.note = "" }
+        if e.elsewhere.told.is_some() || e.elsewhere.seen.is_some() { e.elsewhere = Elsewhere { next: e.elsewhere.next } }
+        return was
+    }
+    // Told already, unless what would have been lost is undone.
+    if e.elsewhere.told == .Some(there) && e.is_unsaved() { e.elsewhere.seen = .None; return false }
+    if e.elsewhere.seen != .Some(there) {
+        e.elsewhere.seen = .Some(there)
+        e.elsewhere.next = .Some(now + AGAIN_NS)
+        return false
+    }
+    e.elsewhere.seen = .None
+    e.meet_change(there, now)
+}
+
+/// A change that has settled: takes it, or tells about it. Whether the screen changes.
+priv fn Editor.meet_change(mut e: Editor, there: Sight, now: u64) -> bool needs { std.sys.Fs } {
+    if there is .There { is } {
+        let text = try { read_there(e.path)? } catch { _ => return false }
+        // Written again meanwhile.
+        if sight_of(e.path) != .Some(there) { return false }
+        if text is .Some(new) {
+            if e.has_text(new) {
+                let was = e.is_unsaved()
+                e.take_text(new, is)
+                return was != e.is_unsaved()
+            }
+            if !e.doc.is_dirty() {
+                e.take_text(new, is)
+                e.tell(e.t("Le fichier a changé ailleurs : le voici", "The file changed elsewhere: here it is"), now)
+                return true
+            }
+            // Only its time is new.
+            if e.was_text(new) { let was = e.elsewhere.lost; e.know_disk(is); return was }
+        }
+        e.elsewhere.lost = text is .None
+        e.tell(e.keys(e.t("Le fichier a changé ailleurs. Ctrl+S pour choisir", "The file changed elsewhere. Ctrl+S to choose")), now)
+    } else {
+        e.elsewhere.lost = true
+        let _ = e.reread_side()
+        e.tell(e.gone_word(), now)
+    }
+    e.elsewhere.told = .Some(there)
+    true
+}
+
+priv fn Editor.gone_word(e: Editor) -> str { e.keys(e.t("Le fichier n'est plus sur le disque. Ctrl+S le remet", "The file is no longer on disk. Ctrl+S puts it back")) }
+
+/// Tells it at the bottom, for long enough to be read by who types.
+priv fn Editor.tell(mut e: Editor, word: str, now: u64) {
+    e.note = word.clone()
+    e.elsewhere.word = word.clone()
+    e.elsewhere.until = now + WORD_NS
+}
+
+/// Whether this key leaves what was just told about the file.
+fn Editor.word_stays(e: Editor, code: u32, mods: u8) -> bool {
+    !e.elsewhere.word.is_empty() && e.note == e.elsewhere.word && mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0 && code != terminal.KEY_ESCAPE
+}
+
+// --- Its text ---
+
+/// The text of the file, `None` when it has none: a folder, or something else than UTF-8.
+priv fn read_there(path: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { .Some(std.sys.Fs.read_text(path)?) } catch {
+        std.Malformed { .. } => .None,
+        std.sys.IoError { path: p, kind } => { if kind == .IsDir || is_folder(path) { return .None }; fail std.sys.IoError { path: p, kind } },
+    }
+}
+
+/// Whether the window shows this very text, whatever ends its lines.
+priv fn Editor.has_text(e: Editor, text: str) -> bool { part_between(e.doc.lines, Doc.from_text(text).lines) is .None }
+
+/// Whether this is the text as last read or written, before the changes of the window.
+priv fn Editor.was_text(e: Editor, text: str) -> bool {
+    let .Some(old) = e.doc.as_saved() else { return false }
+    let bytes: [u8] = text
+    old.to_bytes().view_of() == bytes
+}
+
+/// How many lines around a line are compared to find it again.
+const AROUND: u64 = 20
+
+/// Where line `line` of `old` is among the lines of `new` that changed: the same text, with the most
+/// of the same lines around.
+priv fn same_line(old: Vec<str>, new: Vec<str>, p: Part, line: u64) -> Option<u64> {
+    let found: Option<u64> = .None
+    let (most, least) = (0u64, 0u64)
+    for at in p.first..p.has {
+        if new[at] != old[line] { continue }
+        let near: u64 = 0
+        let k: u64 = 1
+        while k <= AROUND && k <= line && k <= at && old[line - k] == new[at - k] { near += 1; k += 1 }
+        k = 1
+        while k <= AROUND && line + k < old.len() && at + k < new.len() && old[line + k] == new[at + k] { near += 1; k += 1 }
+        // A blank line alone is any blank line.
+        if near == 0 && old[line].trim().is_empty() { continue }
+        let far = std.num.min(apart(at, line), apart(at + p.had, line + p.has))
+        if found is .None || near > most || (near == most && far < least) { found = .Some(at); most = near; least = far }
+    }
+    found
+}
+
+priv fn apart(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
+
+/// The line of `new` that stands for line `line` of `old`.
+priv fn line_in(old: Vec<str>, new: Vec<str>, p: Part, line: u64) -> u64 {
+    if line < p.first { return line }
+    if line >= p.had { return line - p.had + p.has }
+    if same_line(old, new, p, line) is .Some(at) { return at }
+    // It changed itself: from the nearest one that did not.
+    let last = std.num.max(p.has, p.first + 1) - 1
+    let to = line
+    for k in 1..=AROUND {
+        if line < p.first + k { break }
+        if !old[line - k].trim().is_empty() && same_line(old, new, p, line - k) is .Some(at) { to = at + k; break }
+        if line + k >= p.had { to = (p.has + line).saturating_sub(p.had); break }
+        if !old[line + k].trim().is_empty() && same_line(old, new, p, line + k) is .Some(at) { to = at.saturating_sub(k); break }
+    }
+    std.num.min(std.num.clamp(to, p.first, last), new.len() - 1)
+}
+
+/// The place in `new` that stands for `at`: before the same text, as far as it is still there.
+priv fn place_in(old: Vec<str>, new: Vec<str>, p: Part, at: Pos) -> Pos {
+    let line = line_in(old, new, p, at.line)
+    let a: [u8] = old[at.line]
+    let b: [u8] = new[line]
+    let least = std.num.min(a.len(), b.len())
+    let start: u64 = 0
+    while start < least && a[start] == b[start] { start += 1 }
+    if at.col <= start { return Pos { line, col: at.col } }
+    let left = a.len() - at.col
+    let end: u64 = 0
+    while end < least - start && a[a.len() - 1 - end] == b[b.len() - 1 - end] { end += 1 }
+    Pos { line, col: if left <= end { b.len() - left } else { std.num.min(at.col, b.len()) } }
+}
+
+/// Takes the text of the file, `st` on the disk, as one edit of what differs. It counts as saved.
+fn Editor.take_text(mut e: Editor, text: str, st: std.sys.Stat) {
+    let new = Doc.from_text(text)
+    // A single line does not tell how the lines end.
+    let crlf = if new.lines.len() == 1 { e.doc.crlf } else { new.crlf }
+    let part = part_between(e.doc.lines, new.lines)
+    if part is .Some(p) {
+        let empty = e.doc.lines.len() == 1 && e.doc.lines[0].is_empty()
+        let (cur, skip, want) = (e.cur, e.skip, e.want)
+        let to = if empty { cur } else { place_in(e.doc.lines, new.lines, p, cur) }
+        let top = if empty { 0 } else { line_in(e.doc.lines, new.lines, p, std.num.min(e.top, e.doc.lines.len() - 1)) }
+        let same = e.doc.lines[cur.line] == new.lines[to.line] && cur.col == to.col
+        // What is selected stays so when it is the same text.
+        let held: Option<(Pos, str)> = .None
+        if e.anchor is .Some(a) && e.range() is .Some((from, until)) { held = .Some((place_in(e.doc.lines, new.lines, p, a), e.doc.text_range(from, until))) }
+        let (from, until, fresh) = e.doc.edit_for(new.lines, p)
+        e.change_far(from, until, fresh)
+        e.doc.take_ends(crlf, true)
+        e.go(to, false)
+        if same { e.want = want }
+        if held is .Some((a, chosen)) {
+            e.anchor = .Some(e.doc.clamp(a))
+            if !(e.range() is .Some((from, until)) && e.doc.text_range(from, until) == chosen) { e.anchor = .None }
+        }
+        e.top = top
+        e.skip = skip
+        // No table was edited by hand.
+        e.table_hand = .None
+        e.table_lines = .None
+        e.indent = indent_of(e.doc)
+        e.doc.long = false
+        e.look_again_for_pictures()
+    } else { e.doc.take_ends(crlf, false) }
+    e.doc.mark_saved()
+    e.know_disk(st)
+}
+
+/// Pictures that could not be read may have come with the text.
+priv fn Editor.look_again_for_pictures(mut e: Editor) {
+    for i in 0..e.pics.len() { if e.pics[i].state == .Failed && !is_online(e.pics[i].src) { e.pics[i].state = .Wanted } }
+    e.tally.sizes.retain(|s| s.w != 0)
+}
+
+// --- Choosing ---
+
+/// Before a save over a file that is not the one that was read, `st` on the disk.
+fn Editor.before_writing(mut e: Editor, st: std.sys.Stat) -> Before needs { std.sys.Fs } {
+    let there = sight_as(st)
+    if e.elsewhere.agreed == .Some(there) { return .Write }
+    if e.disk is .None {
+        // Asked once: the next save goes through.
+        e.elsewhere.agreed = .Some(there)
+        e.note = e.keys(e.t("Ce fichier existe déjà. Ctrl+S encore pour le remplacer", "This file already exists. Ctrl+S again to replace it"))
+        return .Asked
+    }
+    let text = try { read_there(e.path)? } catch { _ => .None }
+    if text is .Some(new) {
+        if e.has_text(new) || e.was_text(new) { return .Write }
+        if !e.doc.is_dirty() {
+            e.take_text(new, st)
+            e.note = e.t("Le fichier a changé ailleurs : le voici", "The file changed elsewhere: here it is")
+            return .Taken
+        }
+    }
+    e.elsewhere.told = .Some(there)
+    e.ask(.Elsewhere { seen: there })
+    .Asked
+}
+
+/// The question, short when the bottom has no room for all of it.
+fn Editor.text_question(e: Editor, room: u64) -> str {
+    let long = e.t("Le fichier a changé ailleurs : (g)arder mon texte, (p)rendre celui du disque, Échap", "The file changed elsewhere: (k)eep my text, (t)ake the one on disk, Escape")
+    if wide_of(long) < room { return long }
+    e.t("Changé ailleurs : (g)arder le mien, (p)rendre le disque, Échap", "Changed elsewhere: (k)eep mine, (t)ake the disk's, Escape")
+}
+
+/// The answer. Any other key leaves the question there.
+fn Editor.choose_text(mut e: Editor, seen: Sight, code: u32) needs { std.sys.Fs } {
+    if is_either(code, 'g') || is_either(code, 'k') {
+        e.prompt = .None
+        // If it changes again before that, the question comes back.
+        e.elsewhere.agreed = .Some(seen)
+        e.save()
+    } else if is_either(code, 'p') || is_either(code, 't') {
+        e.prompt = .None
+        if e.take_disk() { e.go_next() } else { e.next = .None }
+    }
+}
+
+/// The menus tell what a row does by its key. This one has none, so it takes one that no keyboard sends.
+const NO_KEY: u32 = 0xF8FF
+
+/// Whether there is a file to read again.
+fn Editor.can_reload(e: Editor) -> bool { e.disk.is_some() && e.elsewhere.told != .Some(.Gone) }
+
+fn Editor.reload(mut e: Editor) needs { std.sys.Fs } { let _ = e.take_disk() }
+
+/// Puts the text of the disk in the window, whatever was there. False when it cannot be read.
+priv fn Editor.take_disk(mut e: Editor) -> bool needs { std.sys.Fs } {
+    try {
+        // Before the text, to see what changes meanwhile.
+        let st = std.sys.Fs.stat(std.sys.Fs.resolve(e.path)?)?
+        let .Some(new) = read_there(e.path)? else {
+            e.note = e.t("Le fichier n'est plus du texte", "The file is no longer text")
+            return false
+        }
+        let same = e.has_text(new)
+        e.take_text(new, st)
+        e.note = if same { e.t("C'est déjà le texte du disque", "This is already the text on disk") }
+            else { e.keys(e.t("Voici le texte du disque. Ctrl+Z rend le précédent", "Here is the text on disk. Ctrl+Z gives the former one back")) }
+        true
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            e.note = if kind == .NotFound { e.gone_word() } else { e.t("Impossible de lire le fichier : ${kind.message()}", "Could not read the file: ${kind.message()}") }
+            false
+        },
+    }
+}

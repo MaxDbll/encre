@@ -160,7 +160,8 @@ test "what encre tells at the bottom and on its first page has the keys of the s
             assert rows_of(mut e, 80, 10)[9].contains(all)
             e.key(terminal.KEY_ESCAPE, 0)
             write_keys(mut e, "x")
-            put("/h/a.md", "un autre texte")
+            // As for a name just given to this text.
+            e.disk = .None
             e.key('s', terminal.MOD_CTRL)
             assert e.note.contains(again)
             put("/h/a.py", "un")

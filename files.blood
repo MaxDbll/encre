@@ -36,8 +36,10 @@ pub fn Editor.open(path: str) -> Editor needs { std.sys.Fs } fails { std.sys.IoE
         if path.is_empty() { fresh.ext = "md" }
         return fresh
     }
+    // Before the text: a change that comes between the two is then seen.
+    let there = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?
     let e = Editor.new(std.sys.Fs.read_text(path)?, path, 80, 24)
-    e.disk = .Some(std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?)
+    e.disk = .Some(there)
     e.full = absolute(path)
     e
 }
@@ -60,7 +62,7 @@ fn write_file(path: str, bytes: [u8], mode: u32) needs { std.sys.Fs } fails { st
     std.sys.AtomicFile.commit_durable(move f, .Stable)?
 }
 
-priv fn Editor.knows_disk(e: Editor, now: std.sys.Stat) -> bool {
+fn Editor.knows_disk(e: Editor, now: std.sys.Stat) -> bool {
     e.disk is .Some(d) && d.modified == now.modified && d.len == now.len
 }
 
@@ -82,8 +84,8 @@ fn Editor.write_picture_links(e: Editor, doc: Doc) -> bool needs { std.sys.Fs } 
     true
 }
 
-/// Writes the text. Whether a picture it links to could not go beside it.
-priv fn Editor.write(mut e: Editor) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Writes the text. Whether a picture it links to could not go beside it, `None` when it has to ask first.
+priv fn Editor.write(mut e: Editor) -> Option<bool> needs { std.sys.Fs } fails { std.sys.IoError } {
     // Follow links, so that saving never replaces a link by a file.
     let there = std.sys.Fs.exists(e.path)?
     let target = if there { std.sys.Fs.resolve(e.path)? } else { e.path.clone() }
@@ -92,11 +94,7 @@ priv fn Editor.write(mut e: Editor) -> bool needs { std.sys.Fs } fails { std.sys
         let now = std.sys.Fs.stat(target)?
         if now.mode != 0 { mode = now.mode.to_u32() & 0o777 }
         if !e.knows_disk(now) {
-            let d_known = e.disk.is_some()
-            // Asked once: the next save goes through.
-            e.disk = .Some(now)
-            e.note = e.keys(if d_known { e.t("Le fichier a changé sur le disque. Ctrl+S encore pour l'écraser", "The file changed on disk. Ctrl+S again to overwrite it") } else { e.t("Ce fichier existe déjà. Ctrl+S encore pour le remplacer", "This file already exists. Ctrl+S again to replace it") })
-            return false
+            match e.before_writing(now) { .Write => {}, .Taken => return .Some(false), .Asked => return .None }
         }
     }
     let left = false
@@ -108,10 +106,10 @@ priv fn Editor.write(mut e: Editor) -> bool needs { std.sys.Fs } fails { std.sys
         else { for path in b.made { std.sys.Fs.remove(path) catch { _ => {} } } }
     }
     if !done { left = e.put_text(e.doc, target, mode)? }
-    e.disk = .Some(std.sys.Fs.stat(target)?)
+    e.know_disk(std.sys.Fs.stat(target)?)
     e.doc.mark_saved()
     e.note = if left { e.t("Enregistré, mais une image n'a pas pu aller à côté : encre la garde", "Saved, but a picture could not go beside the text: encre keeps it") } else { e.t("Enregistré", "Saved") }
-    left
+    .Some(left)
 }
 
 /// Writes `doc` in place of the file. Whether it still links to a kept picture.
@@ -128,10 +126,10 @@ pub fn Editor.save(mut e: Editor) needs { std.sys.Fs } {
         return
     }
     let left = false
-    try { left = e.write()? } catch { x => e.note = e.t("Échec de l'enregistrement : $x", "Could not save: $x") }
+    try { let .Some(l) = e.write()? else { return }; left = l } catch { x => e.note = e.t("Échec de l'enregistrement : $x", "Could not save: $x") }
     // The note about it must be read: what was waiting has to be asked again.
     if left { e.next = .None }
-    if !e.doc.is_dirty() { let _ = e.reread_side(); e.go_next() }
+    if !e.is_unsaved() { let _ = e.reread_side(); e.go_next() }
 }
 
 // --- From one file to another ---
@@ -517,6 +515,7 @@ fn Editor.choose_save(mut e: Editor, move m: Menu) needs { std.sys.Fs } {
         e.full = path.clone()
         e.path = path
         e.disk = .None
+        e.elsewhere = Elsewhere { lost: e.elsewhere.lost }
     }
     e.save()
 }

@@ -9,8 +9,9 @@ pub fn Pos.before(a: Pos, b: Pos) -> bool {
     a.line < b.line || (a.line == b.line && a.col < b.col)
 }
 
-/// One reversible change: at `at`, `removed` was replaced by `inserted`.
-pub struct Edit { pub at: Pos, pub removed: str, pub inserted: str, pub typing: bool }
+/// One reversible change: at `at`, `removed` was replaced by `inserted`. One that took the text of the
+/// disk also tells whether the lines ended with `\r\n` before and after.
+pub struct Edit { pub at: Pos, pub removed: str, pub inserted: str, pub typing: bool, ends: Option<(bool, bool)> = .None }
 
 /// An open text. `lines` always holds at least one line, and joining them with the line ending
 /// gives back the file byte for byte.
@@ -222,6 +223,7 @@ pub fn Doc.replace(mut d: Doc, a: Pos, b: Pos, text: str, typing: bool) -> Pos {
 pub fn Doc.undo_step(mut d: Doc) -> Option<(Pos, Pos)> {
     let e = d.undo.pop() catch { NotFound { .. } => return .None }
     let cur = d.splice(e.at, end_of(e.at, e.inserted), e.removed)
+    if e.ends is .Some((was, _)) { d.crlf = was }
     let at = e.at
     d.redo.push(e)
     d.merge = false
@@ -231,10 +233,66 @@ pub fn Doc.undo_step(mut d: Doc) -> Option<(Pos, Pos)> {
 pub fn Doc.redo_step(mut d: Doc) -> Option<(Pos, Pos)> {
     let e = d.redo.pop() catch { NotFound { .. } => return .None }
     let cur = d.splice(e.at, end_of(e.at, e.removed), e.inserted)
+    if e.ends is .Some((_, now)) { d.crlf = now }
     let at = e.at
     d.undo.push(e)
     d.merge = false
     .Some((at, cur))
+}
+
+// --- The text of the disk ---
+
+/// The lines `first..had` of a text, which are the lines `first..has` of another. The rest is the same.
+@derive(Copy, Eq, Show)
+struct Part { first: u64, had: u64, has: u64 }
+
+/// What differs between the lines of two texts, `None` when nothing does.
+fn part_between(old: Vec<str>, new: Vec<str>) -> Option<Part> {
+    let (n, m) = (old.len(), new.len())
+    let least = std.num.min(n, m)
+    let first: u64 = 0
+    while first < least && old[first] == new[first] { first += 1 }
+    if first == n && first == m { return .None }
+    let same: u64 = 0
+    while same < least - first && old[n - 1 - same] == new[m - 1 - same] { same += 1 }
+    .Some(Part { first, had: n - same, has: m - same })
+}
+
+/// The edit that brings the part `p` of `new`: from where, to where, and what comes there.
+fn Doc.edit_for(d: Doc, new: Vec<str>, p: Part) -> (Pos, Pos, str) {
+    let text: str = ""
+    for i in p.first..p.has {
+        if i > p.first { text.push("\n") }
+        text.push(new[i])
+    }
+    let at = Pos { line: p.first, col: 0 }
+    let all = d.lines.len()
+    if p.first < p.had && p.first < p.has { return (at, d.line_end(p.had - 1), text) }
+    // Only lines that come, or that go: a line break goes with them.
+    if p.first < p.has { return if p.first < all { (at, at, "$text\n") } else { (d.end(), d.end(), "\n$text") } }
+    if p.had < all { (at, Pos { line: p.had, col: 0 }, "") } else { (d.line_end(p.first - 1), d.end(), "") }
+}
+
+/// Takes the line endings of the file. `edit` tells that the last edit brought its text too, and gives
+/// them back once undone.
+fn Doc.take_ends(mut d: Doc, crlf: bool, edit: bool) {
+    let n = d.undo.len()
+    if edit && n > 0 { d.undo[n - 1].ends = .Some((d.crlf, crlf)) }
+    d.crlf = crlf
+}
+
+/// More steps than this from the text last saved are not gone through to see it again.
+const STEPS_MOST: u64 = 2000
+
+/// The text as last read or written, `None` when it is out of reach.
+fn Doc.as_saved(d: Doc) -> Option<Doc> {
+    let .Some(depth) = d.saved else { return .None }
+    let n = d.undo.len()
+    if std.num.max(n, depth) - std.num.min(n, depth) > STEPS_MOST { return .None }
+    let old = d.clone()
+    while old.undo.len() > depth { let _ = old.undo_step() }
+    while old.undo.len() < depth { if old.redo_step() is .None { return .None } }
+    .Some(old)
 }
 
 /// The character boundary before `col`, one whole grapheme cluster back.

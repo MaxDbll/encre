@@ -2,7 +2,7 @@
 namespace encre
 
 /// What the bottom row asks for. Replacing asks what to look for with `Find`, then `With`.
-pub enum Prompt { None, Find, With, Goto, Link, RenamePicture { path: str }, Leave, Bin { path: str, lost: bool } }
+pub enum Prompt { None, Find, With, Goto, Link, RenamePicture { path: str }, Leave, Bin { path: str, lost: bool }, Elsewhere { seen: Sight } }
 
 /// The same as in `package.blood`, which a program cannot read once built. A test compares them.
 pub const VERSION: str = "0.9.0"
@@ -159,6 +159,8 @@ pub struct Editor {
     priv clicks: u64 = 0,
     /// The file as it was on disk when last read or written.
     disk: Option<std.sys.Stat> = .None,
+    /// What another program did of it since.
+    elsewhere: Elsewhere = Elsewhere {},
     priv indent: str,
     pub cols: u64,
     pub rows: u64,
@@ -349,7 +351,7 @@ pub fn Editor.paste(mut e: Editor, text: str) needs { std.sys.Fs } {
     defer e.leave_table()
     let t = text.replace("\r\n", "\n").replace("\r", "\n")
     if e.paste_in_list(t) || e.paste_name(t) { return }
-    if e.prompt is .None { e.insert(t, false) } else { e.input.push(t.replace("\n", " ")) }
+    if e.prompt is .None { e.insert(t, false) } else if !e.asks_letter() { e.input.push(t.replace("\n", " ")) }
 }
 
 priv fn Editor.delete_to(mut e: Editor, to: Pos) {
@@ -760,7 +762,11 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool, alt
         return
     }
     if ctrl && code == 'v' {
-        e.clip_wanted = !(e.prompt is .Leave | .Bin { .. })
+        e.clip_wanted = !e.asks_letter()
+        return
+    }
+    if e.prompt is .Elsewhere { seen } {
+        if !ctrl && !alt { e.choose_text(seen, code) }
         return
     }
     if e.prompt is .Bin { path, .. } {
@@ -832,9 +838,12 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool, alt
             e.prompt = .None
             e.rename_picture(path, input)
         },
-        .None | .Leave | .Bin { .. } => {},
+        .None | .Leave | .Bin { .. } | .Elsewhere { .. } => {},
     }
 }
+
+/// Whether the question wants a letter for an answer, rather than a text.
+fn Editor.asks_letter(e: Editor) -> bool { e.prompt is .Leave | .Bin { .. } | .Elsewhere { .. } }
 
 /// `s` without its last character.
 fn shorter(s: str) -> str { s[0..prev_cluster(s, s.len())].clone() }
@@ -851,7 +860,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     let bar = code == terminal.KEY_F1 + 1 || code == terminal.KEY_F1 + 9
     let folder = e.in_window && code == F4 && mods == 0
     if code >= terminal.KEY_F1 && code <= 0xF8FF && !f1 && !f3 && !bar && !folder { return }
-    e.note = ""
+    if !e.word_stays(code, mods) { e.note = "" }
     e.hint = false
     e.news.line = ""
     // Whoever types is done with the mouse.

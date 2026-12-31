@@ -161,7 +161,7 @@ test "Shift+F3 finds the one before, and goes round" {
     }
 }
 
-test "a file changed on disk needs a second save" {
+test "a file changed on disk is only written over once that is chosen" {
     provide { std.sys.MemFs } {
         std.sys.write_text("a.txt", "un")?
         let e = Editor.open("a.txt")?
@@ -170,6 +170,8 @@ test "a file changed on disk needs a second save" {
         e.key('s', terminal.MOD_CTRL)
         assert std.sys.Fs.read_text("a.txt")? == "autre chose"
         e.key('s', terminal.MOD_CTRL)
+        assert std.sys.Fs.read_text("a.txt")? == "autre chose"
+        e.key('g', 0)
         assert std.sys.Fs.read_text("a.txt")? == "xun"
     }
 }

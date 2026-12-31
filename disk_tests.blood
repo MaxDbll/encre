@@ -1,0 +1,506 @@
+namespace encre
+
+const MS: u64 = 1_000_000
+const S: u64 = 1_000_000_000
+
+/// Another program writes the file, `at` seconds after the start.
+priv fn elsewhere(path: str, text: str, at: i64) needs { std.sys.Fs } {
+    put(path, text)
+    let time: std.sys.FileTime = .At(std.time.Timestamp { ns: at * 1_000_000_000 })
+    std.sys.Fs.set_times(path, time, time) catch { _ => assert false }
+}
+
+fn read_back(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "?" } }
+
+/// Two looks, `at` seconds after the start: a change is met. Whether the screen changes.
+priv fn looks(mut e: Editor, at: u64) -> bool needs { std.sys.Fs } {
+    e.look_now()
+    let (one, _) = e.pump_disk(at * S)
+    let (two, _) = e.pump_disk(at * S + 300 * MS)
+    one || two
+}
+
+priv fn write_in(mut e: Editor, text: str) needs { std.sys.Fs } { for c in text.chars() { e.key(c, 0) } }
+
+const HERE: str = "Le fichier a changé ailleurs : le voici"
+const CHOOSE: str = "Le fichier a changé ailleurs. Ctrl+S pour choisir"
+const GONE: str = "Le fichier n'est plus sur le disque. Ctrl+S le remet"
+
+test "a change elsewhere shows once it has settled, and Ctrl+Z takes it back" {
+    provide { std.sys.MemFs } {
+        elsewhere("/h/a.md", "un\ndeux\ntrois", 1)
+        let e = open_at("/h/a.md")
+        e.go(Pos { line: 2, col: 3 }, false)
+        // Never at once: the start has better to do.
+        assert e.pump_disk(10 * S) == (false, 12 * S)
+        elsewhere("/h/a.md", "un\nde", 2)
+        assert e.pump_disk(11 * S) == (false, 12 * S) && body(e) == "un\ndeux\ntrois"
+        assert e.pump_disk(12 * S) == (false, 12 * S + 300 * MS)
+        // Half written: it is not the same yet.
+        elsewhere("/h/a.md", "un\nde plus\ntr", 3)
+        assert e.pump_disk(12 * S + 300 * MS) == (false, 12 * S + 600 * MS)
+        elsewhere("/h/a.md", "un\nde plus\nencore\ntrois", 3)
+        assert e.pump_disk(12 * S + 600 * MS) == (false, 12 * S + 900 * MS) && body(e) == "un\ndeux\ntrois"
+        assert e.pump_disk(12 * S + 900 * MS) == (true, 14 * S + 900 * MS)
+        assert body(e) == "un\nde plus\nencore\ntrois" && e.note == HERE && !e.is_unsaved() && e.cur == (Pos { line: 3, col: 3 })
+        assert !e.pump_disk(15 * S).0 && e.pump_disk(15 * S).1 == 17 * S
+        e.key('z', terminal.MOD_CTRL)
+        assert body(e) == "un\ndeux\ntrois" && e.is_unsaved() && e.cur == (Pos { line: 2, col: 3 })
+        // This one is meant: it goes over the file without a question.
+        e.key('s', terminal.MOD_CTRL)
+        assert read_back("/h/a.md") == "un\ndeux\ntrois" && !e.is_unsaved() && e.note == "Enregistré"
+    }
+}
+
+test "what encre saves itself is no change, nor is the same text or a new time" {
+    provide { std.sys.MemFs } {
+        elsewhere("/h/a.md", "un", 1)
+        let e = open_at("/h/a.md")
+        write_in(mut e, "x")
+        e.key('s', terminal.MOD_CTRL)
+        assert !looks(mut e, 10) && e.note == "Enregistré"
+        e.note = ""
+        elsewhere("/h/a.md", "xun", 5)
+        assert !looks(mut e, 20) && e.note.is_empty() && !e.is_unsaved()
+        // With changes here, a new time alone says nothing either, and a save asks nothing.
+        write_in(mut e, "y")
+        elsewhere("/h/a.md", "xun", 6)
+        assert !looks(mut e, 30) && e.note.is_empty() && e.is_unsaved()
+        elsewhere("/h/a.md", "xun", 7)
+        e.key('s', terminal.MOD_CTRL)
+        assert read_back("/h/a.md") == "xyun" && e.prompt is .None
+        // The same as what was typed here: it is saved.
+        write_in(mut e, "z")
+        elsewhere("/h/a.md", "xyzun", 8)
+        assert looks(mut e, 40) && e.note.is_empty() && !e.is_unsaved()
+    }
+}
+
+test "with changes here, the word comes once for each change and Ctrl+S asks" {
+    provide { std.sys.MemFs } {
+        elsewhere("/h/a.md", "un", 1)
+        let e = open_at("/h/a.md")
+        write_in(mut e, "x")
+        elsewhere("/h/a.md", "autre", 2)
+        assert looks(mut e, 10) && e.note == CHOOSE && body(e) == "xun"
+        // It stays for a while under the keys, and a shortcut takes it away.
+        write_in(mut e, "y")
+        assert e.note == CHOOSE && e.prompt is .None && body(e) == "xyun"
+        assert !looks(mut e, 15)
+        write_in(mut e, "z")
+        assert e.note.is_empty() && !looks(mut e, 20)
+        elsewhere("/h/a.md", "encore un autre", 3)
+        assert looks(mut e, 30) && e.note == CHOOSE
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.note.is_empty()
+        e.key('s', terminal.MOD_CTRL)
+        assert e.prompt is .Elsewhere { .. } && read_back("/h/a.md") == "encore un autre"
+        // Neither another key, nor a paste, nor a second Ctrl+S answers it.
+        e.key('s', terminal.MOD_CTRL)
+        e.key('x', 0)
+        e.paste("k")
+        assert e.prompt is .Elsewhere { .. } && e.input.is_empty() && read_back("/h/a.md") == "encore un autre"
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.prompt is .None && body(e) == "xyzun" && e.is_unsaved() && !looks(mut e, 40)
+        e.key('s', terminal.MOD_CTRL)
+        e.key('g', 0)
+        assert read_back("/h/a.md") == "xyzun" && !e.is_unsaved() && e.note == "Enregistré"
+    }
+}
+
+test "taking the text of the disk gives this one back with Ctrl+Z" {
+    provide { std.sys.MemFs } {
+        let (take, own): (u32, u32) = ('p', 't')
+        for key in [take, own] {
+            elsewhere("/h/a.md", "un\ndeux", 1)
+            let e = open_at("/h/a.md")
+            write_in(mut e, "x")
+            elsewhere("/h/a.md", "un\nautre", 2)
+            // Even before it was seen.
+            e.key('s', terminal.MOD_CTRL)
+            e.key(key, 0)
+            assert body(e) == "un\nautre" && !e.is_unsaved() && read_back("/h/a.md") == "un\nautre"
+            e.key('z', terminal.MOD_CTRL)
+            assert body(e) == "xun\ndeux" && e.is_unsaved()
+        }
+    }
+}
+
+test "a file that changes again while the question waits is asked about again" {
+    provide { std.sys.MemFs } {
+        elsewhere("/h/a.md", "un", 1)
+        let e = open_at("/h/a.md")
+        write_in(mut e, "x")
+        elsewhere("/h/a.md", "autre", 2)
+        e.key('s', terminal.MOD_CTRL)
+        elsewhere("/h/a.md", "plus récent", 3)
+        assert !looks(mut e, 10)
+        e.key('g', 0)
+        assert e.prompt is .Elsewhere { .. } && read_back("/h/a.md") == "plus récent"
+        e.key('g', 0)
+        assert read_back("/h/a.md") == "xun"
+    }
+}
+
+test "leaving goes on after the choice, and stops with Escape" {
+    provide { std.sys.MemFs } {
+        let (keep, take): (u32, u32) = ('g', 'p')
+        for (key, left) in [(keep, "xun"), (take, "autre"), (terminal.KEY_ESCAPE, "autre")] {
+            elsewhere("/h/a.md", "un", 1)
+            let e = open_at("/h/a.md")
+            write_in(mut e, "x")
+            elsewhere("/h/a.md", "autre", 2)
+            e.key('q', terminal.MOD_CTRL)
+            e.key('o', 0)
+            assert e.prompt is .Elsewhere { .. } && !e.done
+            e.key(key, 0)
+            assert e.done == (key != terminal.KEY_ESCAPE) && read_back("/h/a.md") == left
+            if !e.done { assert e.next is .None && body(e) == "xun" && e.is_unsaved() }
+        }
+    }
+}
+
+test "a file that is gone leaves its text, which is no longer saved" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        elsewhere("/h/a.md", "un", 1)
+        let e = open_at("/h/a.md")
+        let k = Keeper.new()
+        let _ = k.recover(mut e)
+        let _ = e.pump_copy(mut k, S)
+        std.sys.Fs.remove("/h/a.md") catch { _ => {} }
+        e.look_now()
+        // An `mv` takes a moment to put the new one there.
+        let _ = e.pump_disk(10 * S)
+        assert !e.is_unsaved()
+        assert e.pump_disk(10 * S + 300 * MS).0 && e.note == GONE && e.is_unsaved() && body(e) == "un"
+        assert !looks(mut e, 20) && !e.can_reload()
+        // A crash would lose it: it gets a copy.
+        let _ = e.pump_copy(mut k, 20 * S)
+        assert k.there && read_back(k.file).ends_with("\nun")
+        e.key('q', terminal.MOD_CTRL)
+        assert e.prompt is .Leave && !e.done
+        e.key(terminal.KEY_ESCAPE, 0)
+        // Back as it was: all is well.
+        elsewhere("/h/a.md", "un", 1)
+        assert looks(mut e, 30) && !e.is_unsaved()
+        let _ = e.pump_copy(mut k, 30 * S)
+        assert !k.there
+        // Back with another text.
+        std.sys.Fs.remove("/h/a.md") catch { _ => {} }
+        assert looks(mut e, 40)
+        elsewhere("/h/a.md", "deux", 4)
+        assert looks(mut e, 50) && body(e) == "deux" && e.note == HERE && !e.is_unsaved()
+        // And saved again without a question.
+        std.sys.Fs.remove("/h/a.md") catch { _ => {} }
+        assert looks(mut e, 60)
+        e.key('s', terminal.MOD_CTRL)
+        assert read_back("/h/a.md") == "deux" && !e.is_unsaved() && !looks(mut e, 70)
+        Keeper.leave(move k, e)
+    }
+}
+
+test "a file that comes back is chosen from when the text was changed" {
+    provide { std.sys.MemFs } {
+        elsewhere("/h/a.md", "un", 1)
+        let e = open_at("/h/a.md")
+        std.sys.Fs.remove("/h/a.md")?
+        assert looks(mut e, 10)
+        write_in(mut e, "x")
+        elsewhere("/h/a.md", "deux", 2)
+        assert looks(mut e, 20) && e.note == CHOOSE && body(e) == "xun"
+        // Once undone, nothing would be lost.
+        e.key('z', terminal.MOD_CTRL)
+        assert looks(mut e, 30) && body(e) == "deux"
+    }
+}
+
+test "a file that is no longer text, or a folder, leaves the text there" {
+    provide { std.sys.MemFs } {
+        elsewhere("/h/a.md", "un", 1)
+        let e = open_at("/h/a.md")
+        std.sys.Fs.write("/h/a.md", [0xffu8, 0xfe, 0x00])?
+        assert looks(mut e, 10) && e.note == CHOOSE && e.is_unsaved() && body(e) == "un"
+        e.key('s', terminal.MOD_CTRL)
+        e.key('p', 0)
+        assert e.note == "Le fichier n'est plus du texte" && e.is_unsaved() && body(e) == "un" && !looks(mut e, 20)
+        std.sys.Fs.remove("/h/a.md")?
+        std.sys.Fs.make_dir_all("/h/a.md")?
+        assert looks(mut e, 30) && e.note == CHOOSE && e.is_unsaved()
+        put("/h/a.md/b", "b")
+        assert !looks(mut e, 40)
+        std.sys.Fs.remove_tree("/h/a.md")?
+        elsewhere("/h/a.md", "deux", 3)
+        assert looks(mut e, 50) && body(e) == "deux" && !e.is_unsaved()
+    }
+}
+
+test "the text waits for the end of a menu, a question, a drag or a name" {
+    provide { std.sys.MemFs } {
+        elsewhere("/h/a.md", "un\ndeux", 1)
+        let e = open_at("/h/a.md")
+        e.in_window = true
+        let _ = rows_of(mut e, 80, 24)
+        elsewhere("/h/a.md", "autre", 2)
+        let f2 = terminal.KEY_F1 + 1
+        e.key(f2, 0)
+        assert !looks(mut e, 10) && e.pump_disk(20 * S) == (false, 0) && body(e) == "un\ndeux"
+        e.key(f2, 0)
+        e.key('f', terminal.MOD_CTRL)
+        assert !looks(mut e, 30)
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.mouse(terminal.MOUSE_PRESS, 2, 1, 0, 0)
+        assert !looks(mut e, 40)
+        e.mouse(terminal.MOUSE_RELEASE, 2, 1, 0, 0)
+        e.flip_side(true)
+        e.key('n', 0)
+        assert e.is_naming() && !looks(mut e, 50)
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert looks(mut e, 60) && body(e) == "autre"
+    }
+}
+
+priv fn offers_reload(move e: Editor) -> bool {
+    e.open_bar(0)
+    let .Some(m) = e.menu else { return false }
+    for it in m.list { if it.name == "Recharger depuis le disque" && it.hint.is_empty() { return true } }
+    false
+}
+
+test "reload from disk is in the menu of a file, and takes its text at once" {
+    provide { std.sys.MemFs } {
+        elsewhere("/h/a.md", "un", 1)
+        let e = open_at("/h/a.md")
+        assert offers_reload(open_at("/h/a.md")) && !offers_reload(open_at("")) && !offers_reload(open_at("/h/new.md"))
+        write_in(mut e, "x")
+        elsewhere("/h/a.md", "deux", 2)
+        e.key('p', terminal.MOD_CTRL | terminal.MOD_SHIFT)
+        write_in(mut e, "recharger")
+        e.key(terminal.KEY_ENTER, 0)
+        assert body(e) == "deux" && !e.is_unsaved() && e.note.starts_with("Voici le texte du disque. Ctrl+Z")
+        e.key('z', terminal.MOD_CTRL)
+        assert body(e) == "xun" && e.is_unsaved()
+        e.key('y', terminal.MOD_CTRL)
+        assert body(e) == "deux" && !e.is_unsaved()
+        e.reload()
+        assert e.note == "C'est déjà le texte du disque"
+    }
+}
+
+test "a name taken by another file is still asked about once, and never read over the text" {
+    provide { std.sys.MemFs } {
+        elsewhere("/h/b.md", "autre", 1)
+        elsewhere("/h/a.md", "un", 1)
+        let e = open_at("/h/a.md")
+        e.path = "/h/b.md"
+        e.full = "/h/b.md"
+        e.disk = .None
+        e.save()
+        assert e.note.starts_with("Ce fichier existe déjà") && read_back("/h/b.md") == "autre"
+        elsewhere("/h/b.md", "autre encore", 2)
+        assert !looks(mut e, 10) && body(e) == "un"
+        e.save()
+        assert e.note.starts_with("Ce fichier existe déjà") && read_back("/h/b.md") == "autre encore"
+        e.save()
+        assert read_back("/h/b.md") == "un" && !looks(mut e, 20)
+    }
+}
+
+test "the line endings follow the file, and come back with the text" {
+    provide { std.sys.MemFs } {
+        elsewhere("/h/a.md", "un\ndeux\n", 1)
+        let e = open_at("/h/a.md")
+        elsewhere("/h/a.md", "un\r\ntrois\r\n", 2)
+        assert looks(mut e, 10) && body(e) == "un\r\ntrois\r\n" && e.doc.lines[1] == "trois"
+        e.key('z', terminal.MOD_CTRL)
+        assert body(e) == "un\ndeux\n"
+        e.key('y', terminal.MOD_CTRL)
+        assert body(e) == "un\r\ntrois\r\n" && !e.is_unsaved()
+        // Only the endings: the text is the same.
+        elsewhere("/h/a.md", "un\ntrois\n", 3)
+        e.note = ""
+        assert !looks(mut e, 20) && body(e) == "un\ntrois\n" && !e.is_unsaved() && e.note.is_empty()
+        // Some of each: byte for byte, both ways.
+        elsewhere("/h/a.md", "un\r\ntrois\n", 4)
+        assert looks(mut e, 30) && body(e) == "un\r\ntrois\n"
+        elsewhere("/h/a.md", "un\r\ntrois\r\n", 5)
+        assert looks(mut e, 40) && body(e) == "un\r\ntrois\r\n"
+        e.key('z', terminal.MOD_CTRL)
+        assert body(e) == "un\r\ntrois\n"
+    }
+}
+
+test "the cursor stays before the same text, and the view does not jump" {
+    provide { std.sys.MemFs } {
+        let text = ""
+        for i in 0..300u64 { text.push("ligne $i\n${if i % 3 == 0 { "\n" } else { "" }}") }
+        elsewhere("/h/a.txt", text, 1)
+        let e = open_at("/h/a.txt")
+        e.prefs.numbers = false
+        // In the middle of the screen, with the bottom told already.
+        e.note = "…"
+        e.go(Pos { line: 208, col: 0 }, false)
+        let _ = rows_of(mut e, 60, 20)
+        e.go(Pos { line: 200, col: 4 }, false)
+        let before = rows_of(mut e, 60, 20)
+        let on = e.doc.lines[200].clone()
+        // Far above and far below at once, with new lines and fewer ones.
+        let new = "tout\nen haut\n${text.replace("ligne 3\n", "ligne trois\net plus\n").replace("ligne 290\n", "")}fin\n"
+        elsewhere("/h/a.txt", new, 2)
+        assert looks(mut e, 10) && body(e) == new && e.cur == (Pos { line: 203, col: 4 }) && e.doc.lines[203] == on
+        let after = rows_of(mut e, 60, 20)
+        for r in 1..19u64 { assert after[r] == before[r] }
+        e.key('z', terminal.MOD_CTRL)
+        assert body(e) == text && e.cur == (Pos { line: 200, col: 4 })
+        // Its own line changed: as near as can be.
+        e.go(Pos { line: 202, col: 9 }, false)
+        let was = e.doc.lines[202].clone()
+        assert was == "ligne 151"
+        elsewhere("/h/a.txt", "x\n${text.replace("\n$was\n", "\nune $was\n")}", 3)
+        e.doc.mark_saved()
+        assert looks(mut e, 20) && e.cur == (Pos { line: 203, col: 13 })
+        // What is selected stays selected when it is still there, and only then.
+        let (from, to) = (Pos { line: 11, col: 1 }, Pos { line: 15, col: 0 })
+        e.anchor = .Some(from)
+        e.cur = to
+        let chosen = e.doc.text_range(from, to)
+        elsewhere("/h/a.txt", "y\n${body(e)}", 4)
+        assert looks(mut e, 30) && e.range() is .Some((a, b)) && a.line == 12 && e.doc.text_range(a, b) == chosen
+        elsewhere("/h/a.txt", "tout autre chose", 5)
+        assert looks(mut e, 40) && e.range() is .None && body(e) == "tout autre chose"
+    }
+}
+
+test "an empty file that gets a text shows it from its start, and a longer one keeps the cursor at its end" {
+    provide { std.sys.MemFs } {
+        elsewhere("/h/a.md", "", 1)
+        let e = open_at("/h/a.md")
+        elsewhere("/h/a.md", "un\ndeux\n", 2)
+        assert looks(mut e, 10) && e.cur == (Pos { line: 0, col: 0 }) && e.top == 0
+        let end = e.doc.end()
+        e.go(end, false)
+        elsewhere("/h/a.md", "un\ndeux\ntrois\n", 3)
+        assert looks(mut e, 20) && e.cur == e.doc.end()
+        elsewhere("/h/a.md", "", 4)
+        assert looks(mut e, 30) && body(e).is_empty() && !e.is_unsaved()
+        e.key('z', terminal.MOD_CTRL)
+        assert body(e) == "un\ndeux\ntrois\n" && e.cur == e.doc.end()
+    }
+}
+
+test "a table edited by hand is not lined up in the text of the disk" {
+    provide { std.sys.MemFs } {
+        elsewhere("/h/a.md", "| a | b |\n| - | - |\n| x | y |\n\nfin", 1)
+        let e = open_at("/h/a.md")
+        e.go(Pos { line: 2, col: 3 }, false)
+        write_in(mut e, "long")
+        e.key('s', terminal.MOD_CTRL)
+        let new = "| a | b |\n| - | - |\n| xlong | yy |\n\nfin"
+        elsewhere("/h/a.md", new, 2)
+        assert looks(mut e, 10) && body(e) == new
+        for _k in 0..4u64 { e.key(terminal.KEY_DOWN, 0) }
+        assert body(e) == new && !e.is_unsaved()
+    }
+}
+
+test "a picture that was missing is looked for again" {
+    provide { std.sys.MemFs } {
+        elsewhere("/h/a.md", "un\n\n![x](x.png)\n", 1)
+        let e = open_at("/h/a.md")
+        e.pics.push(Pic { src: "x.png", wide: 0, state: .Failed, why: "?", w: 0, h: 0, cols: 0, rows: 0, placed: false })
+        elsewhere("/h/a.md", "deux\n\n![x](x.png)\n", 2)
+        assert looks(mut e, 10) && e.pics[0].state == .Wanted
+    }
+}
+
+priv fn joined_up(lines: Vec<str>, crlf: bool) -> str {
+    let out: str = ""
+    for i in 0..lines.len() {
+        if i > 0 { out.push(if crlf { "\r\n" } else { "\n" }) }
+        out.push(lines[i])
+    }
+    out
+}
+
+test "any changes in a row, here and elsewhere, keep the text, the undo, the words and the rows right" {
+    provide { std.sys.MemFs } {
+        for start in 1..9u64 {
+            let seed = start * 7919
+            let lines: Vec<str> = []
+            for i in 0..120u64 { lines.push(if i % 40 < 20 { "| x | y |" } else if i % 7 == 0 { "" } else if i % 40 == 30 { "a long line of words that goes on and on past the edge of the window for sure, and more" } else { "word $i" }) }
+            elsewhere("/h/t.md", joined_up(lines, false), 1)
+            let e = open_at("/h/t.md")
+            let _ = rows_of(mut e, 60, 24)
+            e.doc.count_words()
+            count_all(mut e)
+            for step in 0..40u64 {
+                seed = (seed * 1103515245 + 12345) % 2147483648
+                let n = lines.len()
+                let a = (seed / 7) % n
+                let b = std.num.min(a + (seed / 1000) % (if step % 9 == 0 { 100 } else { 5 }), n)
+                let next: Vec<str> = []
+                for i in 0..a { next.push(lines[i].clone()) }
+                for i in 0..(seed / 64) % 4 { next.push(["```", "| q | r |", "> one two", "three"][(seed / 128 + i) % 4].clone()) }
+                for i in b..n { next.push(lines[i].clone()) }
+                if next.is_empty() { next.push("") }
+                e.go(Pos { line: (seed / 32) % e.doc.lines.len(), col: 0 }, false)
+                let was = body(e)
+                let old = e.cur
+                let crlf = (seed / 4096) % 5 == 0
+                let text = joined_up(next, crlf)
+                elsewhere("/h/t.md", text, step.to_i64() + 2)
+                let _ = looks(mut e, 10 * (step + 1))
+                assert body(e) == text && !e.is_unsaved()
+                if text != was && lines != next {
+                    e.key('z', terminal.MOD_CTRL)
+                    assert body(e) == was && e.cur == old
+                    if (seed / 512) % 3 == 0 { let _ = e.part() }
+                    e.key('y', terminal.MOD_CTRL)
+                    assert body(e) == text && !e.is_unsaved()
+                }
+                if (seed / 512) % 3 == 0 { let _ = e.part() }
+                if (seed / 2048) % 3 == 0 { let _ = e.count_rows(20) }
+                let words: u64 = 0
+                for l in e.doc.lines { words += words_in(l) }
+                assert e.doc.words == .Some(words)
+                if step % 10 == 9 { let _ = e.part(); assert counts_right(mut e) }
+                lines = next
+            }
+        }
+    }
+}
+
+test "the question fits the bottom, in both languages" {
+    provide { std.sys.MemFs } {
+        for english in [false, true] {
+            for cols in [120u64, 80] {
+                elsewhere("/h/a.md", "un", 1)
+                let e = open_at("/h/a.md")
+                e.prefs.english = english
+                write_in(mut e, "x")
+                elsewhere("/h/a.md", "autre", 2)
+                e.key('s', terminal.MOD_CTRL)
+                let foot = rows_of(mut e, cols, 24)[23].clone()
+                assert foot.contains(if english { "(k)eep" } else { "(g)arder" }) && foot.contains(if english { "Escape" } else { "Échap" })
+            }
+        }
+    }
+}
+
+test "a real file is followed through a move over it" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-disk")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let folder = slashed(temp.path())
+        let (path, other) = ("$folder/a.md", "$folder/b.md")
+        std.sys.write_text(path, "un")?
+        let e = Editor.open(path)?
+        std.sys.write_text(other, "un et deux")?
+        std.sys.Fs.rename(other, path)?
+        assert looks(mut e, 10) && body(e) == "un et deux"
+        write_in(mut e, "x")
+        e.save()
+        assert !e.is_unsaved() && !looks(mut e, 20)
+        std.sys.Fs.remove(path)?
+        assert looks(mut e, 30) && e.is_unsaved()
+    }
+}

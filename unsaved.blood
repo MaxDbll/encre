@@ -30,6 +30,8 @@ pub linear struct Keeper {
     /// Whether the copy is on the disk, and whether pictures have its name.
     there: bool = false,
     pics: bool = false,
+    /// Whether the file was gone when it was last looked at.
+    lost: bool = false,
 }
 
 pub fn Keeper.new() -> Keeper { Keeper {} }
@@ -229,6 +231,8 @@ pub fn Editor.pump_copy(mut e: Editor, mut k: Keeper, now: u64) -> (bool, u64) n
         k.seen = k.kept
         return (false, 0)
     }
+    // The file is gone: this text needs a copy, though it did not change.
+    if std.mem.replace(mut k.lost, e.elsewhere.lost) != e.elsewhere.lost && !k.there { k.kept = e.doc.changes + 1 }
     if e.doc.changes == k.kept { return (false, 0) }
     if e.doc.changes != k.seen {
         k.seen = e.doc.changes
