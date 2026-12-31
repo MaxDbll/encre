@@ -5,6 +5,7 @@ What each version brings. The programs are on the [releases page](https://github
 ## Next
 
 - **The files of the folder beside the text**, in the window: F4, the button beside the ≡ or the View menu shows them, and a click opens one. Folders unfold in place. `encreui FOLDER` and File → Open a folder… show another folder. Hidden until you ask for it.
+- **Alerts and footnotes** are drawn when the marks are hidden: `> [!NOTE]` and the four others of GitHub show their name and colour, `[^1]` a small ¹.
 
 ## 0.8.0 (2026-12-31)
 

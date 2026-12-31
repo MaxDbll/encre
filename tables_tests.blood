@@ -597,3 +597,10 @@ test "random keys around tables all undo and redo" (seed: u64, mut random: std.T
         assert body(e) == last
     }
 }
+
+test "a footnote in a table takes the columns it shows" {
+    let lines = ["| a[^12] | b |", "| -- | -- |", "| **c**[^x] | `[^1]` |"]
+    let .Some(t) = layout_table(lines, 2, 40) else { assert false; return }
+    assert table_row_text(lines[0], t.rows[0]) == "│ a¹²  │ b    │"
+    assert table_row_text(lines[2], t.rows[2]) == "│ c[x] │ [^1] │"
+}

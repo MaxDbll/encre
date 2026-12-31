@@ -89,7 +89,7 @@ fn Editor.lay(mut e: Editor, line: u64, raw: bool, display: bool = false) {
     }
     let c = e.state_at(line)
     let inside = c.in_fence()
-    e.paint(mut c, line)
+    e.paint(mut c, line, !raw)
     e.fenced = inside || c.in_fence()
     e.cells.clear()
     e.starts.clear()
@@ -114,7 +114,7 @@ fn Editor.lay(mut e: Editor, line: u64, raw: bool, display: bool = false) {
         }
         let swap: Swap = if on && !raw { e.paints[k].swap } else { .Keep }
         let end = if swap == .Keep { s.cluster_at(at).end } else { e.paints[k].end }
-        let w: u64 = if swap == .Keep { width_at(s, at, x) } else if swap == .Hide { 0 } else { 1 }
+        let w: u64 = if swap == .Keep { width_at(s, at, x) } else { swap.width(e.prefs.english) }
         let begin = e.starts[e.starts.len() - 1]
         if !e.one_table_row && x + w > room && e.cells.len() > begin {
             let from = if cut > begin { cut } else { e.cells.len() }
@@ -341,10 +341,10 @@ priv fn selected(move s: terminal.Style, tints: Tints) -> terminal.Style {
     s
 }
 
-/// Colours line `line` into `paints`, `c` being the state at its start.
-priv fn Editor.paint(mut e: Editor, mut c: Colours, line: u64) {
+/// Colours line `line` into `paints`, `c` being the state at its start. `signs` as for `Colours.line`.
+priv fn Editor.paint(mut e: Editor, mut c: Colours, line: u64, signs: bool = false) {
     e.paints.clear()
-    if e.doc.lines[line].len() <= LEX_MAX { c.line(e.doc.lines[line], mut e.spans, mut e.paints) }
+    if e.doc.lines[line].len() <= LEX_MAX { c.line(e.doc.lines[line], mut e.spans, mut e.paints, signs) }
 }
 
 /// The state at the start of `line`, colouring the lines before it when they are near enough.
@@ -495,7 +495,7 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
                 } else if c.swap == .Pad {
                     fill(mut g, col, row, c.w, style)
                 } else if c.swap != .Keep {
-                    let _ = terminal.put_str(mut g, col, row, c.swap.glyph(), style)
+                    let _ = terminal.put_str(mut g, col, row, c.swap.glyph(e.prefs.english), style)
                 } else {
                     put_cluster(mut g, col, row, e.doc.lines[line][c.at..c.end], c.w, style)
                 }
