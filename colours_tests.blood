@@ -51,17 +51,19 @@ test "a fence colours its own language, then closes" {
 }
 
 test "odd markdown never traps" (seed: u64, mut random: std.Tape) {
-    let bits = ["*", "**", "_", "`", "~~", "[", "](", ")", "<!--", "-->", "\\", "é", " ", "a", "|", "#", ">", "- ", "1.", "https://", "```"]
+    let bits = ["*", "**", "_", "`", "~~", "[", "](", ")", "<!--", "-->", "\\", "é", " ", "a", "|", "#", ">", "- ", "1.", "https://", "```", "[^", "1", "]", "]:", "[!NOTE]"]
     let text: str = ""
     for _k in 0..24u64 { text.push(bits[random.pick(bits.len())]) }
     let c = Colours.for_ext("md")
     let spans: Vec<syntax.Span> = []
     let out: Vec<Paint> = []
-    for _k in 0..2u64 { c.line(text, mut spans, mut out) }
-    let last: u64 = 0
-    for p in out {
-        assert p.start >= last && p.end > p.start && p.end <= text.len()
-        assert text.is_char_boundary(p.start) && text.is_char_boundary(p.end)
-        last = p.end
+    for signs in [false, true] {
+        for _k in 0..2u64 { c.line(text, mut spans, mut out, signs) }
+        let last: u64 = 0
+        for p in out {
+            assert p.start >= last && p.end > p.start && p.end <= text.len()
+            assert text.is_char_boundary(p.start) && text.is_char_boundary(p.end)
+            last = p.end
+        }
     }
 }

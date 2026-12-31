@@ -40,7 +40,7 @@ priv fn alert_of(text: str) -> Option<Alert> {
 
 /// What a formatted line draws in place of the bytes themselves.
 @derive(Copy, Eq)
-pub enum Swap { Keep, Hide, Bullet, Todo, Done, Bar, Wall, Cross, Dash, TableLeft, TableRight, Break, Ellipsis, Rule, Pad, Name { alert: Alert } }
+pub enum Swap { Keep, Hide, Bullet, Todo, Done, Bar, Wall, Cross, Dash, TableLeft, TableRight, Break, Ellipsis, Rule, Pad, Name { alert: Alert }, Raised { digit: u8 } }
 
 /// Columns it takes, in the user's language for a name.
 fn Swap.width(w: Swap, english: bool) -> u64 {
@@ -54,6 +54,10 @@ fn Swap.width(w: Swap, english: bool) -> u64 {
 pub fn Swap.glyph(w: Swap, english: bool = false) -> str {
     match w {
         .Name { alert } => alert.name(english),
+        .Raised { digit } => match digit {
+            '0' => "⁰", '1' => "¹", '2' => "²", '3' => "³", '4' => "⁴",
+            '5' => "⁵", '6' => "⁶", '7' => "⁷", '8' => "⁸", _ => "⁹",
+        },
         .Keep | .Hide => "",
         .Pad => " ",
         .Bullet => "•",
@@ -169,7 +173,7 @@ priv fn tone_style(t: syntax.Tone) -> terminal.Style {
 }
 
 /// Paints `line` and moves on to the next one. `spans` is only scratch space. With `signs`, for a line
-/// drawn without its marks, alerts show too.
+/// drawn without its marks, alerts and footnotes show too.
 pub fn Colours.line(mut c: Colours, line: str, mut spans: Vec<syntax.Span>, mut out: Vec<Paint>, signs: bool = false) {
     out.clear()
     if c.markdown && c.markdown_line(line, mut out, signs) { return }
@@ -229,7 +233,7 @@ priv fn Colours.markdown_line(mut c: Colours, line: str, mut out: Vec<Paint>, si
             out.push(Paint { start: 0, end: text, style: mark, swap: if level == 1 { .Pad } else { .Hide } })
             // The title's own style fills what its inner marks leave.
             let inner: Vec<Paint> = []
-            inline_marks(line, text, mut inner)
+            inline_marks(line, text, mut inner, signs)
             let done = text
             for p in inner {
                 if p.start > done { out.push(Paint { start: done, end: p.start, style: base }) }
@@ -279,7 +283,14 @@ priv fn Colours.markdown_line(mut c: Colours, line: str, mut out: Vec<Paint>, si
             out.push(Paint { start: box, end: box + 3, style: ink(if todo { terminal.ANSI_RED } else { terminal.ANSI_BRIGHT_BLACK }), swap: if todo { .Todo } else { .Done } })
         }
     }
-    inline_marks(line, l.text, mut out)
+    let text = l.text
+    if signs && l.mark == l.from && note_end(s, text, n) is .Some(end) && end < n && s[end] == ':' {
+        // The note itself, at the bottom of the page.
+        push_note(s, text, end, terminal.default_style(), mut out)
+        out.push(Paint { start: end, end: end + 1, style: terminal.default_style(), swap: .Hide })
+        text = end + 1
+    }
+    inline_marks(line, text, mut out, signs)
     true
 }
 
@@ -291,8 +302,54 @@ fn is_table_rule(line: str) -> bool {
     line.contains("-")
 }
 
-/// Paints what is inside a paragraph from byte `from`: code, emphasis, links.
-fn inline_marks(line: str, from: u64, mut out: Vec<Paint>) {
+/// The end of the footnote as `[^1]` that starts at `at`, before `stop`.
+priv fn note_end(s: [u8], at: u64, stop: u64) -> Option<u64> {
+    if at + 3 >= stop || s[at] != '[' || s[at + 1] != '^' { return .None }
+    let i = at + 2
+    while i < stop && s[i] > ' ' && s[i] != '[' && s[i] != ']' && s[i] != '`' { i += 1 }
+    if i > at + 2 && i < stop && s[i] == ']' { .Some(i + 1) } else { .None }
+}
+
+/// Paints the footnote `at..end`: a number is raised, a name keeps its brackets.
+priv fn push_note(s: [u8], at: u64, end: u64, move style: terminal.Style, mut out: Vec<Paint>) {
+    style.fg = terminal.ansi(terminal.ANSI_RED)
+    let number = true
+    for b in s[at + 2..end - 1] { if b < '0' || b > '9' { number = false } }
+    if !number { out.push(Paint { start: at, end: at + 1, style }) }
+    out.push(Paint { start: if number { at } else { at + 1 }, end: at + 2, style, swap: .Hide })
+    if !number { out.push(Paint { start: at + 2, end, style }); return }
+    for i in at + 2..end - 1 { out.push(Paint { start: i, end: i + 1, style, swap: .Raised { digit: s[i] } }) }
+    out.push(Paint { start: end - 1, end, style, swap: .Hide })
+}
+
+/// Paints emphasised text `from..to`, with its footnotes when `signs`.
+priv fn push_text(line: str, from: u64, to: u64, style: terminal.Style, signs: bool, mut out: Vec<Paint>) {
+    let s: [u8] = line
+    let done = from
+    let i = from
+    while signs && i < to {
+        if s[i] == '\\' { i += 2; continue }
+        if s[i] == '`' {
+            let run = run_len(s, i, '`')
+            let close = close_of(line, i + run, '`', run)
+            if close >= to { break }
+            i = close + run
+            continue
+        }
+        if note_end(s, i, to) is .Some(end) {
+            if i > done { out.push(Paint { start: done, end: i, style }) }
+            push_note(s, i, end, style, mut out)
+            i = end
+            done = end
+            continue
+        }
+        i += 1
+    }
+    if done < to { out.push(Paint { start: done, end: to, style }) }
+}
+
+/// Paints what is inside a paragraph from byte `from`: code, emphasis, links. `signs` as for `Colours.line`.
+fn inline_marks(line: str, from: u64, mut out: Vec<Paint>, signs: bool) {
     let s: [u8] = line
     let n = s.len()
     let i = from
@@ -313,6 +370,12 @@ fn inline_marks(line: str, from: u64, mut out: Vec<Paint>) {
             let end = i
             while end < n && s[end] > ' ' && s[end] != ')' && s[end] != '>' && s[end] != '|' { end += 1 }
             out.push(Paint { start: i, end, style: inked(terminal.ANSI_RED, terminal.ATTR_UNDERLINE) })
+            i = end
+            continue
+        }
+        // Before the links: the `](` of one further on is not for this.
+        if signs && b == '[' && note_end(s, i, n) is .Some(end) && (end == n || s[end] != '(') {
+            push_note(s, i, end, terminal.default_style(), mut out)
             i = end
             continue
         }
@@ -363,7 +426,7 @@ fn inline_marks(line: str, from: u64, mut out: Vec<Paint>) {
                         else if run == 2 { plain(terminal.ATTR_BOLD) }
                         else { plain(terminal.attr_with(terminal.ATTR_BOLD, terminal.ATTR_ITALIC)) }
                     out.push(Paint { start: i, end: open, style, swap: .Hide })
-                    if close > open { out.push(Paint { start: open, end: close, style }) }
+                    push_text(line, open, close, style, signs && b != '`', mut out)
                     out.push(Paint { start: close, end: close + run, style, swap: .Hide })
                     i = close + run
                     continue

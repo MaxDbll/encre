@@ -1393,3 +1393,61 @@ test "what is not quite an alert stays a quote" {
     let e = md("ici\n```\n> [!NOTE]\n```\n> a")
     assert rows_of(mut e, 40, 9)[3] == "3  > [!NOTE]" && bars_of(mut e, 9)[1] == red
 }
+
+test "footnotes are small numbers, or a name in brackets" {
+    let cases = [
+        ("un mot[^12] et[^3].", "un mot¹² et³."), ("dit[^source] là", "dit[source] là"), ("[^4567890]", "⁴⁵⁶⁷⁸⁹⁰"),
+        ("[^1]: La note.", "¹ La note."), ("[^été]: La **note**[^2].", "[été] La note²."), ("> [^1]: dedans", "▎ ¹ dedans"),
+        ("**gras[^1]** et *penché[^b]*", "gras¹ et penché[b]"), ("- a[^1]", "• a¹"), ("## Titre[^1]", "Titre¹"),
+        ("a[^1] et [b](c)", "a¹ et b"), ("[^1](c)", "^1"),
+        // Not in code, not after a backslash, not without a name.
+        ("`a[^1]`", "a[^1]"), ("a\\[^1]", "a[^1]"), ("**a `b[^1]` c[^2]**", "a `b[^1]` c²"), ("a[^] b[^c d] e[^", "a[^] b[^c d] e[^"),
+    ]
+    for (text, drawn) in cases {
+        let e = md("ici\n$text")
+        let row = rows_of(mut e, 40, 6)[2]
+        assert row == "2  $drawn"
+        e.prefs.marks = true
+        assert rows_of(mut e, 40, 6)[2] == "2  $text"
+    }
+    let e = md("ici\n```\na[^1]\n```")
+    assert rows_of(mut e, 40, 6)[3] == "3  a[^1]"
+}
+
+test "a footnote has the colour of links only when it is drawn as one" {
+    let e = md("ici\nmot[^1] **g[^2]**")
+    let g = terminal.new_grid(40, 6)
+    e.draw(mut g)
+    let red = terminal.ansi(terminal.ANSI_RED)
+    let x = e.gutter()
+    assert terminal.cell_style(g, x + 3, 2).fg == red && terminal.cell_style(g, x + 2, 2).fg != red
+    assert terminal.cell_style(g, x + 6, 2).fg == red && terminal.cell_style(g, x + 6, 2).attr == terminal.ATTR_BOLD
+    e.prefs.marks = true
+    e.draw(mut g)
+    for k in 0..20u64 { assert terminal.cell_style(g, x + k, 2).fg != red }
+}
+
+test "clicks, wrapping and search stay right around a footnote" {
+    provide { std.sys.MemFs } {
+        // 20 columns: 5 for the numbers, 14 for the text. The note stays with its word.
+        let e = md("ici\nun deux trois[^12] quatre[^3]\nfin")
+        let r = rows_of(mut e, 20, 8)
+        assert r[2] == "2  un deux" && r[3] == "trois¹²" && r[4] == "quatre³"
+        let e = md("ici\nmot[^12] fin")
+        let _ = rows_of(mut e, 40, 8)
+        let x = e.gutter()
+        // On the ², then on the f after it.
+        e.mouse(terminal.MOUSE_PRESS, x + 4, 2, 0, 1000)
+        assert e.cur == Pos { line: 1, col: 6 }
+        assert rows_of(mut e, 40, 8)[2] == "2  mot[^12] fin"
+        e.go(Pos { line: 0, col: 0 }, false)
+        let _ = rows_of(mut e, 40, 8)
+        e.mouse(terminal.MOUSE_PRESS, x + 6, 2, 0, 9000)
+        assert e.cur == Pos { line: 1, col: 9 }
+        e.go(Pos { line: 0, col: 0 }, false)
+        e.key('f', CTRL)
+        write_keys(mut e, "[^12]\n")
+        assert e.range() == .Some((Pos { line: 1, col: 3 }, Pos { line: 1, col: 8 }))
+        assert rows_of(mut e, 40, 8)[2] == "2  mot[^12] fin"
+    }
+}

@@ -2,6 +2,10 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
+## Next
+
+- **Alerts and footnotes** are drawn when the marks are hidden: `> [!NOTE]` and the four others of GitHub show their name and colour, `[^1]` a small ¹.
+
 ## 0.8.0 (2026-12-31)
 
 - **Shortcuts written the Mac way** in the window on macOS: `⌘N`, `⇧⌘S`, `⌥⏎` in the menus, the page of shortcuts and the messages. Those that macOS keeps for itself with Cmd are shown with the Control key, as `⌃H`. Cmd+click opens a link.
