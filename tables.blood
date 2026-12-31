@@ -30,7 +30,7 @@ priv fn cell_display(line: str, from: u64, to: u64, title: bool, mut paints: Vec
     let cell = TableCell { from, to }
     let s = line[0..to]
     paints.clear()
-    inline_marks(s, from, mut paints, true)
+    inline_marks(s, from, mut paints)
     let k: u64 = 0
     let at = from
     while at < to {
