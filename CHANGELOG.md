@@ -5,6 +5,7 @@ What each version brings. The programs are on the [releases page](https://github
 ## Next
 
 - **A bigger ≡** in the window, easier to see. It follows the size of the text.
+- **Enter in Markdown** moves down a table column and past the last row, or through a link or picture. Shift+Enter inserts a line break in a table cell.
 
 ## 0.6.3 (2026-12-31)
 

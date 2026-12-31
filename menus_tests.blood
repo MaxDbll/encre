@@ -64,10 +64,16 @@ test "the bar shows under the mouse or with F10, and its menus run" {
         e.key(terminal.KEY_ESCAPE, 0)
         assert e.menu is .None
         e.key(terminal.KEY_F1, 0)
-        assert rows_of(mut e, 80, 24)[1].contains("RACCOURCIS") && rows_of(mut e, 80, 24)[1].ends_with("encre $VERSION")
-        assert rows_of(mut e, 80, 24)[23].contains("quitter")
+        let shortcuts = rows_of(mut e, 80, 24)
+        assert shortcuts[1].contains("RACCOURCIS") && shortcuts[1].ends_with("encre $VERSION")
+        assert shortcuts[19].contains("parcourir un lien") && shortcuts[20].contains("Maj ⏎")
+        assert shortcuts[23].contains("quitter")
         e.key('x', 0)
         assert e.panel == .None && body(e) == "un"
+        e.prefs.english = true
+        e.key(terminal.KEY_F1, 0)
+        let english = rows_of(mut e, 80, 24)
+        assert english[19].contains("through a link") && english[20].contains("Shift ⏎")
     }
 }
 

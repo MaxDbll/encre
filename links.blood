@@ -113,6 +113,10 @@ priv fn link_parts(line: str, col: u64) -> Option<LinkParts> {
     found
 }
 
+fn Editor.inside_link(e: Editor) -> bool {
+    link_parts(e.doc.lines[e.cur.line], e.cur.col).is_some()
+}
+
 /// Tab goes from the text to the address to the end. Shift+Tab goes back to the text.
 fn Editor.next_link_part(mut e: Editor, back: bool) -> bool {
     if !e.in_prose() { return false }

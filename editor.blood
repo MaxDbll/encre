@@ -903,7 +903,10 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     else if code == terminal.KEY_BACKSPACE { e.delete_to(if ctrl { e.word_back() } else { e.back() }) }
     else if code == terminal.KEY_DELETE { e.delete_to(if ctrl { e.word_ahead() } else { e.ahead() }) }
     else if code == terminal.KEY_ENTER && alt && e.link_here() is .Some(to) { e.follow_link(to) }
-    else if code == terminal.KEY_ENTER { e.enter() }
+    else if code == terminal.KEY_ENTER {
+        let moved = !alt && !ctrl && (if shift { e.break_cell() } else { e.next_link_part(false) || e.enter_table() })
+        if !moved { e.enter() }
+    }
     else if code == terminal.KEY_TAB {
         let many = e.range() is .Some((a, b)) && a.line != b.line
         if !many && (e.next_link_part(shift) || e.next_cell(shift)) {}

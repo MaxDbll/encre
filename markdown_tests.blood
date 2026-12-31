@@ -72,6 +72,121 @@ test "tab nests a list item" {
     }
 }
 
+test "enter moves down a table column and keeps its cells" {
+    provide { std.sys.MemFs } {
+        let text = "| a | b |\n|---|---|\n| c | longer |\n| d |"
+        let e = md(text)
+        e.go(Pos { line: 0, col: 2 }, false)
+        e.key(terminal.KEY_TAB, 0)
+        assert e.range() is .Some((a, b)) && e.doc.text_range(a, b) == "b"
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.range() is .Some((a, b)) && a.line == 2 && e.doc.text_range(a, b) == "longer"
+        assert body(e) == "| a   | b      |\n|-----|--------|\n| c   | longer |\n| d   |        |"
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.cur == Pos { line: 3, col: 8 } && e.range() is .None
+        e.go(Pos { line: 1, col: 8 }, false)
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.range() is .Some((a, b)) && a.line == 2 && e.doc.text_range(a, b) == "longer"
+    }
+}
+
+test "enter leaves a table with one empty line before the cursor" {
+    provide { std.sys.MemFs } {
+        for (table, lined, row) in [
+            ("| a | b |\n|---|---|\n| c | d |", "| a   | b   |\n|-----|-----|\n| c   | d   |", 2u64),
+            ("| a | b |\n|---|---|", "| a   | b   |\n|-----|-----|", 0),
+        ] {
+            for (after, want) in [
+                ("", "\n\n"), ("\n", "\n\n"), ("\n\n", "\n\n"),
+                ("\ntext", "\n\n\ntext"), ("\n\ntext", "\n\n\ntext"),
+                ("\n \ntext", "\n \n\ntext"), ("\n\n\ntext", "\n\n\ntext"),
+                ("\n\n\n\ntext", "\n\n\n\ntext"),
+            ] {
+                for col in [2u64, 6] {
+                    let e = md("$table$after")
+                    let line = table.split("\n").len() + 1
+                    e.go(Pos { line: row, col }, false)
+                    e.key(terminal.KEY_ENTER, 0)
+                    assert body(e) == "$lined$want"
+                    assert e.cur == Pos { line, col: 0 } && e.range() is .None
+                    e.go(Pos { line: row, col }, false)
+                    e.key(terminal.KEY_ENTER, 0)
+                    assert body(e) == "$lined$want" && e.cur == Pos { line, col: 0 }
+                    e.key('z', CTRL)
+                    assert body(e) == "$table$after"
+                }
+            }
+        }
+    }
+}
+
+test "enter keeps plain line breaks at table walls and across lines" {
+    provide { std.sys.MemFs } {
+        let e = md("")
+        let text = "| a | b |\n|---|---|\n| c | d |\n"
+        write_keys(mut e, text)
+        assert body(e) == text
+        e.go(Pos { line: 2, col: 0 }, false)
+        e.key(terminal.KEY_ENTER, 0)
+        assert body(e) == "| a | b |\n|---|---|\n\n| c | d |\n"
+        e.go(Pos { line: 0, col: 2 }, false)
+        e.go(Pos { line: 1, col: 2 }, true)
+        e.key(terminal.KEY_ENTER, 0)
+        assert body(e) == "| \n--|---|\n\n| c | d |\n"
+        e = md("")
+        let unfinished = "| a | b\n|---|---\n| c | d\n"
+        write_keys(mut e, unfinished)
+        assert body(e) == unfinished
+        for (text, name, line, want) in [
+            ("| a |", "n.txt", 0u64, "| \na |"),
+            ("```\n| a |\n```", "n.md", 1, "```\n| \na |\n```"),
+        ] {
+            e = Editor.new(text, name, 80, 20)
+            e.go(Pos { line, col: 2 }, false)
+            e.key(terminal.KEY_ENTER, 0)
+            assert body(e) == want
+        }
+    }
+}
+
+test "shift enter inserts a break at the cursor or after the selected cell" {
+    provide { std.sys.MemFs } {
+        let e = md("| a | été |")
+        e.go(Pos { line: 0, col: 2 }, false)
+        e.key(terminal.KEY_TAB, 0)
+        let lined = body(e)
+        let (a, b) = e.range() ?? (e.cur, e.cur)
+        assert e.doc.text_range(a, b) == "été"
+        e.go(b, false)
+        e.go(a, true)
+        e.key(terminal.KEY_ENTER, SHIFT)
+        assert body(e) == lined.replace("été", "été<br>") && e.range() is .None
+        assert e.cur.col == b.col + 4
+        e.key('z', CTRL)
+        assert body(e) == lined
+        e.go(Pos { line: 0, col: a.col + 2 }, false)
+        e.key(terminal.KEY_ENTER, SHIFT)
+        assert body(e) == lined.replace("été", "é<br>té")
+    }
+}
+
+test "shift enter keeps line breaks outside cells and in links" {
+    provide { std.sys.MemFs } {
+        for (text, name, line, col, want) in [
+            ("| a |", "n.md", 0u64, 5u64, "| a |\n"),
+            ("| a |", "n.txt", 0, 2, "| \na |"),
+            ("```\n| a |\n```", "n.md", 1, 2, "```\n| \na |\n```"),
+            ("| [a](b) |", "n.md", 0, 3, "| [\na](b) |"),
+            ("- [a](b)", "n.md", 0, 3, "- [\n- a](b)"),
+        ] {
+            let e = Editor.new(text, name, 80, 20)
+            e.go(Pos { line, col }, false)
+            e.key(terminal.KEY_ENTER, SHIFT)
+            assert body(e) == want
+        }
+    }
+}
+
 test "bold and italic go on and off" {
     provide { std.sys.MemFs } {
         let e = md("un mot")
@@ -313,6 +428,45 @@ test "tab follows the innermost picture link" {
         e.key(terminal.KEY_TAB, 0)
         assert e.cur.col == 12 && e.range() is .None
         assert body(e) == "[![a](b)](c)" && !e.doc.is_dirty()
+    }
+}
+
+test "enter moves through links, including picture links, as tab does" {
+    provide { std.sys.MemFs } {
+        for (text, start, address, end) in [
+            ("[text](<a b> \"title\")", 1u64, "a b", 21u64),
+            ("- [text](addr)", 3, "addr", 14),
+            ("![text](addr)", 2, "addr", 13),
+            ("[![text](img)](addr)", 3, "img", 13),
+        ] {
+            for marks in [false, true] {
+                let e = md(text)
+                e.prefs.marks = marks
+                e.go(Pos { line: 0, col: start }, false)
+                e.go(Pos { line: 0, col: start + 4 }, true)
+                e.key(terminal.KEY_ENTER, 0)
+                assert e.range() is .Some((a, b)) && e.doc.text_range(a, b) == address
+                e.key(terminal.KEY_ENTER, 0)
+                assert e.cur.col == end && e.range() is .None
+                assert body(e) == text && e.doc.changes == 0
+            }
+        }
+    }
+}
+
+test "enter moves through a link before going down a table column" {
+    provide { std.sys.MemFs } {
+        let text = "| [a](b) | c |\n|--------|---|\n| down | right |"
+        let e = md(text)
+        e.go(Pos { line: 0, col: 3 }, false)
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.range() is .Some((a, b)) && e.doc.text_range(a, b) == "b"
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.cur.col == 8 && e.range() is .None && body(e) == text
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.range() is .Some((a, b)) && a.line == 2 && e.doc.text_range(a, b) == "down"
+        e.key('z', CTRL)
+        assert body(e) == text
     }
 }
 

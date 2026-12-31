@@ -7,6 +7,23 @@ test "native navigation preserves Shift and Control" {
     assert editor_key(event, std.os.target()) == .Some((terminal.KEY_LEFT, terminal.MOD_SHIFT | terminal.MOD_CTRL))
 }
 
+test "native Shift Enter inserts a table cell break" {
+    provide { std.sys.MemFs } {
+        let e = encre.Editor.new("| ab |", "a.md", 40, 10)
+        e.in_window = true
+        let event = ui.engine.HostEvent {
+            kind: ui.engine.EV_KEY, mods: 2, a: ui.engine.HOST_KEY_ENTER, b: 0, t_ns: 0,
+        }
+        let (code, mods) = editor_key(event, std.os.target()) ?? (0u32, 0u8)
+        assert code == terminal.KEY_ENTER && mods == terminal.MOD_SHIFT
+        e.key(terminal.KEY_RIGHT, 0)
+        e.key(terminal.KEY_RIGHT, 0)
+        e.key(terminal.KEY_RIGHT, 0)
+        e.key(code, mods)
+        assert e.doc.lines[0] == "| a<br>b |" && e.doc.lines.len() == 1
+    }
+}
+
 test "typing takes its scalar from the text event once" {
     let event = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 2, a: 101, b: 0, t_ns: 0 }
     assert editor_key(event, std.os.target()) == .None

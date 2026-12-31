@@ -328,6 +328,52 @@ priv fn blank_row(cols: u64) -> Vec<str> {
     out
 }
 
+/// The cursor or selection within a cell.
+priv fn Editor.cell_range(e: Editor, needs_wall: bool) -> Option<(Pos, Pos)> {
+    let (a, b) = e.range() ?? (e.cur, e.cur)
+    if a.line != b.line { return .None }
+    let line: view str = e.doc.lines[a.line]
+    for (from, to) in cells_of(line) {
+        if from <= a.col && b.col <= to && (!needs_wall || a != b || to < line.len()) { return .Some((a, b)) }
+    }
+    .None
+}
+
+/// Shift+Enter writes a line break without replacing the selected cell.
+fn Editor.break_cell(mut e: Editor) -> bool {
+    let .Some((_, at)) = e.cell_range(false) else { return false }
+    if !e.in_prose() || e.inside_link() { return false }
+    e.change(at, at, "<br>", false)
+    true
+}
+
+/// Enter moves down a column, or leaves an empty line before the next paragraph.
+fn Editor.enter_table(mut e: Editor) -> bool {
+    if e.cell_range(true).is_none() { return false }
+    let .Some(t) = e.read_table() else { return false }
+    t.row += 1
+    while t.row < t.rows.len() && t.rules[t.row] { t.row += 1 }
+    if t.row < t.rows.len() {
+        e.write_table(t)
+    } else {
+        let (out, _, _) = e.table_text(t)
+        let from = Pos { line: t.first, col: 0 }
+        let to = e.doc.line_end(t.last)
+        let line = t.last + 2
+        if line - 1 >= e.doc.lines.len() || !e.doc.lines[line - 1].trim().is_empty() {
+            out.push("\n\n")
+        } else if line >= e.doc.lines.len() || !e.doc.lines[line].trim().is_empty() {
+            out.push("\n")
+            out.push(e.doc.lines[line - 1])
+            out.push("\n")
+            to = e.doc.line_end(line - 1)
+        }
+        if e.doc.text_range(from, to) != out { e.change(from, to, out, false) }
+        e.go(Pos { line, col: 0 }, false)
+    }
+    true
+}
+
 /// Tab in a table: lines its columns up and selects the next cell, or the one before. After the
 /// last cell, starts a new row. False outside a table.
 fn Editor.next_cell(mut e: Editor, back: bool) -> bool {

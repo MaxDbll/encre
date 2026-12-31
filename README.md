@@ -214,12 +214,14 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 |---|---|
 | Ctrl+Space | insert a table, to-do box, code block, quote, heading, link… |
 | Ctrl+Space, then `link` | type or paste the address, then press Enter to use the selection or the address as the link text |
-| Tab, Shift+Tab in a link or picture | Tab selects the address, then moves after the link. Shift+Tab from the address selects the text |
+| Enter, Tab, Shift+Tab in a link or picture | Enter and Tab select the address, then move after the link. Shift+Tab from the address selects the text |
 | Alt+Shift+F (Cmd+Shift+F in the window on macOS), or Edit → Format | format the whole text: tables lined up, one empty line around titles, no stray blanks. What the text means stays, and one Ctrl+Z gives it back |
 | Ctrl+B, Ctrl+I | bold, italic |
 | Ctrl+T, or a click on the box | tick a to-do |
 | Enter, Tab in a list | continue the list (an empty item ends it), make a sub-item |
 | Tab, Shift+Tab in a table | next and previous cell; columns line up again, and a row is added after the last |
+| Enter in a table cell | line up the columns and select the cell below in the same column, or leave the table after an empty line |
+| Shift+Enter in a table cell | insert `<br>` at the cursor or after the selected cell's text (requires a terminal that reports Shift+Enter, or the window) |
 | Ctrl+Space, then `image` | pick a picture from your folders; type `~/` or `/` to jump |
 | Ctrl+Space then Enter on a local picture | rename the file, update its links, and save the text if it already has a file |
 | Ctrl+Space or a right click on a picture from another folder | `Copy next to the file`: a copy goes beside the text under a free name, and the link leads there. The first picture stays |
