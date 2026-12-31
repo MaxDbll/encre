@@ -218,6 +218,7 @@ fn Editor.become(mut e: Editor, move n: Editor) {
     n.title_full = e.title_full
     n.clip = e.clip.clone()
     n.clip_line = e.clip_line
+    n.hover_cell = e.hover_cell
     n.sought = e.sought.clone()
     n.seek_word = std.mem.take(mut e.seek_word)
     n.seek_root_last = std.mem.take(mut e.seek_root_last)

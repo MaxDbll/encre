@@ -111,9 +111,13 @@ pub struct Editor {
     pub era: u64 = 0,
     /// The open menu.
     pub menu: Option<Menu> = .None,
+    /// The folder where Open starts looking by name.
     name_root: str = "",
+    /// The folder of the last search, to go back to its results.
     seek_root_last: str = "",
+    /// What was last typed in the folder search.
     seek_word: str = "",
+    /// The row last opened from the folder search.
     seek_last: Option<SeekPlace> = .None,
     priv ext: str,
     /// Colouring state at the start of each line already coloured, from line 0.
@@ -135,6 +139,7 @@ pub struct Editor {
     clip_line: bool = false,
     /// What F3 looks for.
     sought: str = "",
+    /// Whether the next find starts at the selection that filled its field.
     find_seed: bool = false,
     /// Whether what is looked for will be replaced, and by what.
     replacing: bool = false,
@@ -145,6 +150,8 @@ pub struct Editor {
     priv backs: Vec<(u64, Pos, Pos)> = [],
     /// Whether the size of the text changed since the settings were written.
     resized: bool = false,
+    /// The last cell the mouse moved over.
+    hover_cell: Option<(u64, u64)> = .None,
     /// The last click: when, where, and how many in a row.
     priv click_at: u64 = 0,
     priv click_pos: Pos = Pos { line: 0, col: 0 },

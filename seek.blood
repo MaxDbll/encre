@@ -207,8 +207,8 @@ fn Names.row(n: Names, i: u64) -> Item {
 
 /// Starts with the phrase, contains it, or matches all its words across the name and folder.
 fn Names.rank(n: Names, name: str, folder: str) -> Option<u64> {
-    let label = file_bare(name)
-    let parent = file_bare(folder)
+    let label = bare(name)
+    let parent = bare(folder)
     let in_name = true
     for word in n.words {
         if label.contains(word) { continue }
@@ -218,39 +218,8 @@ fn Names.rank(n: Names, name: str, folder: str) -> Option<u64> {
     .Some(if label.starts_with(n.phrase) { 0u64 } else if in_name { 1u64 } else { 2u64 })
 }
 
-fn file_bare(text: str) -> str {
-    let out = ""
-    for c in std.text.lower(text).chars() {
-        match c {
-            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => out.push("a"),
-            'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => out.push("c"),
-            'ď' | 'đ' => out.push("d"),
-            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => out.push("e"),
-            'ĝ' | 'ğ' | 'ġ' | 'ģ' => out.push("g"),
-            'ĥ' | 'ħ' => out.push("h"),
-            'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => out.push("i"),
-            'ĵ' => out.push("j"),
-            'ķ' => out.push("k"),
-            'ĺ' | 'ļ' | 'ľ' | 'ł' => out.push("l"),
-            'ñ' | 'ń' | 'ņ' | 'ň' => out.push("n"),
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => out.push("o"),
-            'ŕ' | 'ŗ' | 'ř' => out.push("r"),
-            'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => out.push("s"),
-            'ţ' | 'ť' | 'ț' => out.push("t"),
-            'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => out.push("u"),
-            'ŵ' => out.push("w"),
-            'ý' | 'ÿ' | 'ŷ' => out.push("y"),
-            'ź' | 'ż' | 'ž' => out.push("z"),
-            'œ' => out.push("oe"),
-            'æ' => out.push("ae"),
-            _ => if c < 0x300 || c > 0x36f { out.push_scalar(c) },
-        }
-    }
-    out
-}
-
 fn Names.narrow(mut n: Names, typed: str, list: Vec<Item>, folder: str) {
-    n.words = file_bare(typed).split_whitespace()
+    n.words = bare(typed).split_whitespace()
     n.phrase = std.text.join(n.words, " ")
     n.rows = [[], [], [], [], [], []]
     n.file = 0
@@ -297,7 +266,9 @@ fn Menu.row_count(m: Menu) -> u64 {
 }
 
 fn Editor.name_rows(e: Editor, mut m: Menu) {
-    if m.kind != .Files || !name_query(m.typed) { return }
+    if m.kind != .Files { return }
+    m.name_picked = false
+    if !name_query(m.typed) { return }
     let n = std.mem.take(mut m.names) ?? Names { walk: Walk.start(e.name_root) }
     n.narrow(m.typed, m.list, e.folder)
     m.names = .Some(n)
@@ -305,24 +276,28 @@ fn Editor.name_rows(e: Editor, mut m: Menu) {
 
 /// A slice between inputs. No work starts for the unfiltered file picker.
 pub fn Editor.pump_seek(mut e: Editor) -> bool needs { std.sys.Fs } {
+    e.seek_slice(SEEK_SLICE)
+}
+
+fn Editor.seek_slice(mut e: Editor, budget: u64) -> bool needs { std.sys.Fs } {
     let .Some(m) = std.mem.take(mut e.menu) else { return false }
     if name_query(m.typed) && std.mem.take(mut m.names) is .Some(n) {
         let start = std.perf.now_ns()
         let count = n.count()
         let before = n.busy()
         while n.busy() {
-            if n.step() is .Some(i) && count > 0 && i <= m.pick {
+            if n.step() is .Some(i) && m.name_picked && i <= m.pick {
                 m.pick += 1
                 if i <= m.first { m.first += 1 }
             }
-            if std.perf.now_ns() - start >= SEEK_SLICE { break }
+            if std.perf.now_ns() - start >= budget { break }
         }
         let changed = count != n.count() || before != n.busy()
         m.names = .Some(n)
         e.menu = .Some(m)
         return changed
     }
-    let changed = e.pump_matches(mut m)
+    let changed = e.pump_matches(mut m, budget)
     e.menu = .Some(m)
     changed
 }
@@ -378,14 +353,14 @@ fn Editor.seek_query(mut e: Editor, mut m: Menu, typed: str) {
     }
 }
 
-fn Editor.pump_matches(e: Editor, mut m: Menu) -> bool needs { std.sys.Fs } {
+fn Editor.pump_matches(e: Editor, mut m: Menu, budget: u64) -> bool needs { std.sys.Fs } {
     if m.kind != .Seek || !seek_ready(m.typed) { return false }
     let .Some(s) = std.mem.take(mut m.seek) else { return false }
     let count = s.lines
     let rows = s.rows.len()
     let busy = s.busy()
     let own = if e.path.is_empty() { "" } else { e.full.clone() }
-    s.pump(m.typed, own, e.doc.lines, !is_picture(own), SEEK_SLICE)
+    s.pump(m.typed, own, e.doc.lines, !is_picture(own), budget)
     if s.wanted is .Some(wanted) {
         for i in rows..s.rows.len() {
             if !s.rows[i].heading && s.rows[i].path == wanted.path && s.rows[i].at == wanted.at {

@@ -49,7 +49,22 @@ fn in_page(kind: MenuKind) -> bool { kind is .Page | .Choices { .. } | .Fonts }
 
 /// An open menu: its items, what was typed to narrow them, and the picked row. A list of the page of
 /// settings has the page `under` it, to go back to.
-pub struct Menu { pub kind: MenuKind, pub list: Vec<Item>, pub typed: str, pub pick: u64, pub first: u64 = 0, pub under: Vec<Menu> = [], names: Option<Names> = .None, seek: Option<Seek> = .None, fresh: bool = false }
+pub struct Menu {
+    pub kind: MenuKind,
+    pub list: Vec<Item>,
+    pub typed: str,
+    pub pick: u64,
+    pub first: u64 = 0,
+    pub under: Vec<Menu> = [],
+    /// The walk and the matches for a name typed in Open.
+    names: Option<Names> = .None,
+    /// Whether the keys or mouse picked a name since the last letter.
+    name_picked: bool = false,
+    /// The walk and the matching lines in the folder search.
+    seek: Option<Seek> = .None,
+    /// Whether the old search text is selected.
+    fresh: bool = false,
+}
 
 /// Takes the page of settings from under one of its lists.
 fn Menu.below(mut m: Menu) -> Option<Menu> {
@@ -115,16 +130,31 @@ fn has_words(it: Item, typed: str) -> bool {
 
 /// `text` in small letters without accents, as one types in a hurry.
 fn bare(text: str) -> str {
-    let out: str = ""
+    let out = ""
     for c in std.text.lower(text).chars() {
         match c {
-            'é' | 'è' | 'ê' | 'ë' => out.push("e"),
-            'à' | 'â' => out.push("a"),
-            'ç' => out.push("c"),
-            'î' | 'ï' => out.push("i"),
-            'ô' => out.push("o"),
-            'ù' | 'û' => out.push("u"),
-            _ => out.push_scalar(c),
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => out.push("a"),
+            'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => out.push("c"),
+            'ď' | 'đ' => out.push("d"),
+            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => out.push("e"),
+            'ĝ' | 'ğ' | 'ġ' | 'ģ' => out.push("g"),
+            'ĥ' | 'ħ' => out.push("h"),
+            'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => out.push("i"),
+            'ĵ' => out.push("j"),
+            'ķ' => out.push("k"),
+            'ĺ' | 'ļ' | 'ľ' | 'ł' => out.push("l"),
+            'ñ' | 'ń' | 'ņ' | 'ň' => out.push("n"),
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => out.push("o"),
+            'ŕ' | 'ŗ' | 'ř' => out.push("r"),
+            'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => out.push("s"),
+            'ţ' | 'ť' | 'ț' => out.push("t"),
+            'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => out.push("u"),
+            'ŵ' => out.push("w"),
+            'ý' | 'ÿ' | 'ŷ' => out.push("y"),
+            'ź' | 'ż' | 'ž' => out.push("z"),
+            'œ' => out.push("oe"),
+            'æ' => out.push("ae"),
+            _ => if c < 0x300 || c > 0x36f { out.push_scalar(c) },
         }
     }
     out
@@ -370,6 +400,7 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
     } else {
         return false
     }
+    if names && arrow && n > 0 { m.name_picked = true }
     if m.typed != typed { e.name_rows(mut m) }
     e.menu = .Some(m)
     true
@@ -712,7 +743,10 @@ priv fn Editor.open_sub(mut e: Editor, back: u64, parent: Act, pick: Act) {
 
 /// Where the mouse is, without a button. The bar may show while it is on the top row.
 fn Editor.hover(mut e: Editor, col: u64, row: u64) {
+    let still = e.hover_cell == .Some((col, row))
+    e.hover_cell = .Some((col, row))
     e.over_top = row == 0
+    if still && e.menu is .Some(m) && m.names.is_some() && name_query(m.typed) { return }
     if e.menu is .Some(m) && in_page(m.kind) { if !e.back_to_insert(col, row) { e.page_hover(col, row) }; return }
     let .Some(m) = std.mem.take(mut e.menu) else { return }
     let kind = m.kind
@@ -733,6 +767,7 @@ fn Editor.hover(mut e: Editor, col: u64, row: u64) {
     let .Some(m) = std.mem.take(mut e.menu) else { return }
     m.first = e.menu_box(m, m.row_count()).first
     if m.kind is .Files | .Seek {
+        if m.names.is_some() && name_query(m.typed) { m.name_picked = true }
         if m.seek is .None || (m.seek is .Some(s) && i < s.rows.len() && !s.rows[i].heading) {
             m.pick = i
         }
@@ -779,9 +814,12 @@ fn Editor.menu_press(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
         if m.kind is .SaveTo | .ToFolder { m.pick = i; e.choose_save(move m); return }
         m.first = e.menu_box(m, count).first
         e.take_row(move m, i)
-    } else if m.kind == .Seek {
-        let b = e.menu_box(m, m.row_count())
-        if col >= b.left && col < b.left + b.wide && row >= b.top && row < b.top + b.ask + b.shown + b.foot {
+    } else if m.kind == .Seek || (m.names.is_some() && name_query(m.typed)) {
+        let count = m.row_count()
+        let b = e.menu_box(m, count)
+        let foot = b.top + b.ask + b.shown
+        let on_footer = row == foot && row < e.head() + e.text_rows() && !e.menu_status(m, count).is_empty()
+        if col >= b.left && col < b.left + b.wide && (on_footer || (m.kind == .Seek && b.has(col, row))) {
             e.menu = .Some(m)
         }
     } else if m.kind == .SaveTo {
@@ -1051,15 +1089,24 @@ priv fn Editor.add_menu(mut e: Editor, mut out: Vec<Sheet>) {
         sheet.lines.push(Line { bits, on: i == m.pick })
     }
     if b.foot > 0 {
-        let status = if seeker { e.seek_status(m) } else if m.names is .Some(n) && n.busy() { e.t("Recherche…", "Searching…") }
-            else if m.names is .Some(n) && n.walk.more { e.t("Dossier parcouru en partie", "Folder partly searched") }
-            else if count == 0 { e.t("Aucun résultat", "No matches") } else { "" }
+        let status = e.menu_status(m, count)
         if !status.is_empty() && b.top + b.ask + b.shown < e.head() + e.text_rows() {
             sheet.lines.push(Line { bits: [Bit { col: 1, text: fitted(status, b.wide.saturating_sub(1)), ink: .Faint }] })
         }
     }
     out.push(sheet)
     e.menu = .Some(m)
+}
+
+/// The line below the matches, when there is something to tell.
+priv fn Editor.menu_status(e: Editor, m: Menu, count: u64) -> str {
+    if m.kind == .Seek { return e.seek_status(m) }
+    if m.names is .Some(n) {
+        if n.busy() { return e.t("Recherche…", "Searching…") }
+        if n.walk.more { return e.t("Dossier parcouru en partie", "Folder partly searched") }
+        if count == 0 { return e.t("Aucun résultat", "No matches") }
+    }
+    ""
 }
 
 /// Draws the menus and the panels in the cells of `g`.

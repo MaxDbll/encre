@@ -185,3 +185,76 @@ test "seek is in the commands and does not take the Mac format shortcut" {
         }
     }
 }
+
+priv fn plan_notes() -> Editor needs { std.sys.Fs } {
+    put("/h/current.md", "")
+    put("/h/a/mon plan.md", "first")
+    put("/h/z/plan.md", "best")
+    open_at("/h/current.md")
+}
+
+test "seek names picks a better file as each step arrives" {
+    provide { std.sys.MemFs } {
+        let e = plan_notes()
+        // The mouse is already where the first result will appear.
+        e.mouse(terminal.MOUSE_MOVE, 10, 2, 0, 0)
+        e.key('o', CTRL)
+        write_keys(mut e, "plan")
+        while e.has_seek_work() && picked(e) == "" { let _ = e.seek_slice(0) }
+        assert picked(e) == "mon plan.md"
+        e.mouse(terminal.MOUSE_MOVE, 10, 2, 0, 1)
+        while e.has_seek_work() { let _ = e.seek_slice(0) }
+        assert picked(e) == "plan.md"
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.full == "/h/z/plan.md"
+    }
+}
+
+test "seek names keeps the file picked by keys or mouse until the next letter" {
+    provide { std.sys.MemFs } {
+        for by_mouse in [false, true] {
+            let e = plan_notes()
+            e.key('o', CTRL)
+            write_keys(mut e, "pla")
+            while e.has_seek_work() && picked(e) == "" { let _ = e.seek_slice(0) }
+            assert picked(e) == "mon plan.md"
+            if by_mouse { e.mouse(terminal.MOUSE_MOVE, 10, 2, 0, 0) }
+            else { e.key(terminal.KEY_DOWN, 0) }
+            while e.has_seek_work() { let _ = e.seek_slice(0) }
+            assert e.menu is .Some(m) && m.items()[0].name == "plan.md"
+            assert picked(e) == "mon plan.md"
+            e.key('n', 0)
+            while e.has_seek_work() { let _ = e.seek_slice(0) }
+            assert picked(e) == "plan.md"
+        }
+    }
+}
+
+test "seek names leaves the list open when its status is clicked" {
+    provide { std.sys.MemFs } {
+        for floating in [false, true] {
+            let e = plan_notes()
+            e.floating = floating
+            e.key('o', CTRL)
+            write_keys(mut e, "plan")
+            let sheet = e.sheets()[0]
+            assert sheet.lines[1].bits[0].text == "Recherche…"
+            e.mouse(terminal.MOUSE_PRESS, sheet.left + 1, sheet.top + sheet.ask, 0, 0)
+            assert e.menu is .Some(m) && m.kind == .Files && m.typed == "plan"
+            assert e.has_seek_work()
+            while e.has_seek_work() { let _ = e.seek_slice(0) }
+            let done = e.sheets()[0]
+            e.mouse(terminal.MOUSE_PRESS, done.left + 1, done.top + done.ask + 2, 0, 0)
+            assert e.menu.is_none()
+        }
+    }
+}
+
+test "seek names commands and settings use the same letters without accents" {
+    assert bare("Ärger Łódź Œuvre") == "arger lodz oeuvre"
+    let list: Vec<Item> = [Item { name: "Ärger", hint: "", words: "Łódź", act: .Marks }]
+    for kind in [MenuKind.Commands, MenuKind.Page] {
+        let m = Menu { kind, list: list.clone(), typed: "arger lodz", pick: 0 }
+        assert m.items().len() == 1
+    }
+}
