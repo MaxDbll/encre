@@ -8,6 +8,7 @@ What each version brings. The programs are on the [releases page](https://github
 - **Italic leans in the window** with the system's font too, bold or not. The window uses the italic of the font when it has one. On Linux, the letters of a font without italic are made to lean.
 - **A divider is a line** with the Markdown marks shown too. `---` shows when the cursor or the selection is on it.
 - **Alerts and footnotes** are drawn when the marks are hidden: `> [!NOTE]` and the four others of GitHub show their name and colour, `[^1]` a small ¹. With the marks shown, the marks themselves take these colours.
+- **Marks inside marks.** `**bold with *italic***`, and code and links inside bold, italic or struck text, show as they do on GitHub.
 
 ## 0.8.0 (2026-12-31)
 

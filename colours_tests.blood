@@ -44,6 +44,107 @@ test "markdown inside a paragraph" {
     assert painted("md", ["é **à** é"]) == "<**à**>"
 }
 
+/// A line as shown without its marks: pieces after their style, `b`, `i`, `s` and `u` for bold, italic,
+/// struck and underlined, `c` and `l` for the colours of code and links.
+priv fn shown(line: str) -> str {
+    let c = Colours.for_ext("md")
+    let spans: Vec<syntax.Span> = []
+    let out: Vec<Paint> = []
+    c.line(line, mut spans, mut out)
+    let text: str = ""
+    let last: str = ""
+    let k: u64 = 0
+    for at in 0..line.len() {
+        if !line.is_char_boundary(at) { continue }
+        while k < out.len() && out[k].end <= at { k += 1 }
+        let on = k < out.len() && out[k].start <= at
+        if on && out[k].swap != .Keep { continue }
+        let style: terminal.Style = if on { out[k].style } else { terminal.default_style() }
+        let name: str = ""
+        if terminal.attr_has(style.attr, terminal.ATTR_BOLD) { name.push("b") }
+        if terminal.attr_has(style.attr, terminal.ATTR_ITALIC) { name.push("i") }
+        if terminal.attr_has(style.attr, terminal.ATTR_STRIKE) { name.push("s") }
+        if terminal.attr_has(style.attr, terminal.ATTR_UNDERLINE) { name.push("u") }
+        if style.fg == terminal.ansi(terminal.ANSI_CYAN) { name.push("c") }
+        if style.fg == terminal.ansi(terminal.ANSI_RED) { name.push("l") }
+        if name != last {
+            text.push("<$name>")
+            last = name.clone()
+        }
+        text.push(line[at..line.cluster_at(at).end])
+    }
+    text
+}
+
+test "emphasis inside emphasis" {
+    assert shown("un **gras avec *italique* dedans** fin") == "un <b>gras avec <bi>italique<b> dedans<> fin"
+    assert shown("*italique avec **gras** dedans*") == "<i>italique avec <bi>gras<i> dedans"
+    assert shown("__gras _italique_ là__ et _un **deux**_") == "<b>gras <bi>italique<b> là<> et <i>un <bi>deux"
+    assert shown("***les deux*** et *a *b* c*") == "<bi>les deux<> et <i>a b c"
+    assert shown("~~barré *italique* et **gras**~~") == "<s>barré <is>italique<s> et <bs>gras"
+    assert shown("**gras ~~barré~~**") == "<b>gras <bs>barré"
+    // The marks are grey with the marks shown, and each is in a piece of its own.
+    assert painted("md", ["a **b *c* d** e"]) == "<**b > <*c*> < d**>"
+}
+
+test "marks that end together" {
+    assert shown("**a *b***") == "<b>a <bi>b"
+    assert shown("*a **b***") == "<i>a <bi>b"
+    assert shown("***a* b**") == "<bi>a<b> b"
+    assert shown("***a** b*") == "<bi>a<i> b"
+    assert shown("**a _b_**, *(*b*)*") == "<b>a <bi>b<>, <i>(b)"
+}
+
+test "marks without a pair stay text" {
+    assert shown("*a **b*") == "*a *<i>b"
+    assert shown("*a _b* c_") == "<i>a _b<> c_"
+    assert shown("***a*") == "**<i>a"
+    assert shown("*a**b*") == "<i>a**b"
+    assert shown("2 * 3 * 4, mon_nom_long, ** a **, ~a~") == "2 * 3 * 4, mon_nom_long, ** a **, ~a~"
+    assert shown("**a \\* b *c\\** d**") == "<b>a * b <bi>c*<b> d"
+    // The blank that French puts before a sign.
+    assert shown("*\u{a0}a* « *b* » «*c*»") == "*\u{a0}a* « <i>b<> » «<i>c<>»"
+}
+
+test "code and links inside emphasis" {
+    assert shown("**gras `a *b*` et [lien](a.md)**") == "<b>gras <bc>a *b*<b> et <bl>lien"
+    assert shown("*un `mot`* ~~[x](y)~~") == "<i>un <ic>mot<> <sl>x"
+    assert shown("[un **gras** et `mot`](a_b_c.md) *fin*") == "<l>un <bl>gras<l> et <c>mot<> <i>fin"
+    assert shown("*a [b* c](d)*") == "<i>a <il>b* c"
+    assert shown("**https://a.fr/b_c**, *voir https://a.fr.*") == "<bul>https://a.fr/b_c<>, <i>voir <iul>https://a.fr<i>."
+    assert shown("**![image|400](p.png)**") == "<bl>image"
+}
+
+test "emphasis inside a heading" {
+    assert shown("## Un *deux* **trois *quatre***") == "<bl>Un <bil>deux<bl> trois <bil>quatre"
+    assert shown("## Un *`mot`*") == "<bl>Un <bic>mot"
+}
+
+test "emphasis inside a table cell" {
+    let line = "| **a *b* `c`** | x |"
+    let paints: Vec<Paint> = []
+    let cell = cell_display(line, 1, 15, false, mut paints)
+    let text: str = ""
+    for p in cell.pieces { text.push(line[p.at..p.end]) }
+    assert text == "a b c" && cell.width == 5
+    let both = terminal.attr_with(terminal.ATTR_BOLD, terminal.ATTR_ITALIC)
+    assert cell.pieces[0].style.attr == terminal.ATTR_BOLD && cell.pieces[2].style.attr == both
+    assert cell.pieces[4].style == inked(terminal.ANSI_CYAN, terminal.ATTR_BOLD)
+}
+
+test "a long line full of marks" {
+    // Each asks for a search of the whole line when nothing is remembered.
+    for bit in ["*", "* ", "*a ", "a* ", "*a **b _c ", "**a *b", "[*", "[a](*b", "*a* ", "`*", "~~a ", "***a** "] {
+        let text: str = ""
+        while text.len() < 20_000 { text.push(bit) }
+        let c = Colours.for_ext("md")
+        let spans: Vec<syntax.Span> = []
+        let out: Vec<Paint> = []
+        c.line(text, mut spans, mut out)
+        for i in 1..out.len() { assert out[i].start >= out[i - 1].end }
+    }
+}
+
 test "a fence colours its own language, then closes" {
     assert painted("md", ["```rust", "let x"]) == "<let>"
     assert painted("md", ["```", "# pas un titre"]) == ""

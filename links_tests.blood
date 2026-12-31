@@ -10,6 +10,7 @@ test "where links lead" {
     let bare = s.find("https://b")?
     assert link_at(s, bare - 1) is .None && link_at(s, bare + 5) == .Some("https://b.fr/c")
     assert link_at(s, s.len() - 1) is .None && link_at(s, s.len()) is .None
+    assert link_at("**gras et [x](c.md)**", 13) == .Some("c.md")
     // A picture that is a link, a sentence, escapes, and what is not a link.
     assert link_at("[![x](p.png)](https://c.fr)", 5) == .Some("https://c.fr")
     assert link_at("(voir http://d.fr/a?b=1.)", 10) == .Some("http://d.fr/a?b=1")
