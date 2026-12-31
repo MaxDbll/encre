@@ -1,0 +1,112 @@
+namespace encre_desktop
+
+priv const TIP_NS: u64 = 400_000_000
+
+@derive(Copy, Eq)
+priv enum Button { Menu, Flip }
+
+/// A press keeps the button quiet until the mouse leaves its place.
+@derive(Copy)
+priv enum Tip {
+    Still,
+    Waiting { button: Button, until: u64 },
+    Showing(Button),
+    Pressed(ui.Rect),
+}
+
+priv fn tip_button(tip: Tip) -> Option<Button> {
+    match tip { .Waiting { button, .. } | .Showing(button) => .Some(button), _ => .None }
+}
+
+priv fn tip_shown(tip: Tip) -> Option<Button> {
+    if tip is .Showing(button) { .Some(button) } else { .None }
+}
+
+priv fn tip_hover(mut tip: Tip, over: Option<Button>, x: f32, y: f32, now: u64) {
+    if tip is .Pressed(at) && at.contains(x, y) { return }
+    if over is .None { tip = .Still }
+    else if over is .Some(button) && over != tip_button(tip) {
+        tip = if tip_shown(tip).is_some() { .Showing(button) } else { .Waiting { button, until: now + TIP_NS } }
+    }
+}
+
+priv fn tip_dismiss(mut tip: Tip) {
+    if !(tip is .Pressed(_)) { tip = .Still }
+}
+
+priv fn tip_tick(mut tip: Tip, now: u64) {
+    if tip is .Waiting { button, until } && now >= until { tip = .Showing(button) }
+}
+
+priv fn tip_wait(tip: Tip, now: u64) -> Option<u64> {
+    if tip is .Waiting { until, .. } { .Some((until.saturating_sub(now) + 999_999) / 1_000_000) } else { .None }
+}
+
+/// The buttons of the band, in the same columns where the words draw them.
+priv fn button_rect(face: Face, button: Button) -> Option<ui.Rect> {
+    let m = face.top.metrics
+    let sign = if button == .Menu { encre.SIGN } else { encre.FLIP }
+    for (col, word, _) in face.words {
+        if word == sign { return .Some(ui.Rect.new(m.pad_x + col.to_f32() * m.cell_w, 0.0, columns(word).to_f32() * m.cell_w, band_of(face.pane.metrics))) }
+    }
+    .None
+}
+
+priv fn button_at(editor: encre.Editor, face: Face, x: f32, y: f32) -> Option<Button> {
+    if x < 0.0 || x >= face.width || y < 0.0 || y >= band_of(face.pane.metrics) || y >= face.height || on_edge(editor, face, x, y) { return .None }
+    for button in [Button.Menu, Button.Flip] {
+        if button_rect(face, button) is .Some(at) && at.contains(x, y) { return .Some(button) }
+    }
+    .None
+}
+
+priv fn tips_closed(editor: encre.Editor, face: Face) -> bool {
+    !face.focused || editor.is_open() || !(editor.prompt is .None)
+}
+
+priv fn tip_event(mut face: Face, editor: encre.Editor, mouse: Mouse, event: ui.engine.HostEvent, now: u64) {
+    let kind = event.kind
+    if kind == ui.engine.EV_MOVE || kind == ui.engine.EV_DOWN {
+        let (x, y) = (event.a.to_f32() / 16.0, event.b.to_f32() / 16.0)
+        let over: Option<Button> = if tips_closed(editor, face) { .None } else { button_at(editor, face, x, y) }
+        if kind == ui.engine.EV_DOWN {
+            tip_dismiss(mut face.tip)
+            if over is .Some(button) && button_rect(face, button) is .Some(at) { face.tip = .Pressed(at) }
+        } else {
+            tip_hover(mut face.tip, if mouse.held || mouse.edge.is_some() { .None } else { over }, x, y, now)
+        }
+    } else if kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT || kind == ui.engine.EV_COMMIT ||
+        kind == ui.engine.EV_PREEDIT || kind == ui.engine.EV_SCROLL || kind == ui.engine.EV_BLUR {
+        tip_dismiss(mut face.tip)
+    }
+}
+
+priv fn tip_words(editor: encre.Editor, button: Button) -> (str, str) {
+    if button == .Menu { ("Menu", editor.keys("F2")) } else { (editor.flip_tip(), editor.keys("F4")) }
+}
+
+/// Fits the label under the button, shrinking the text only when the window is too narrow.
+priv fn tip_place(face: Face, button: ui.Rect, letters: u64) -> (ui.Rect, f32) {
+    let m = face.pane.metrics
+    let gap = 4.0
+    let text = letters.to_f32() * m.cell_w
+    let scale = std.num.min(1.0, std.num.max(face.width - 2.0 * (PAD + gap), 1.0) / text)
+    let wide = text * scale + 2.0 * PAD
+    let tall = m.cell_h * scale + PAD
+    let x = std.num.max(gap, std.num.min(button.x, face.width - wide - gap))
+    let y = std.num.max(0.0, std.num.min(button.y + button.h + gap, face.height - tall))
+    (ui.Rect.new(x, y, wide, tall), scale)
+}
+
+priv fn draw_tip(face: Face, button: Button, coat: Coat, mut view: ui.View<u8>) {
+    let .Some(anchor) = button_rect(face, button) else { return }
+    let (name, hint) = face.tip_words
+    let before = columns(name) + 2
+    let (at, scale) = tip_place(face, anchor, before + columns(hint))
+    let _ = view.paint_rect(ui.PaintRect { at, radius: CORNER, fill: coat.sheet, border_w: 1.0, border_color: coat.edge })
+    let dots: Vec<Dot> = []
+    let x = at.x + PAD
+    write(face, mut view, name, x, at.y, at.h, coat.text, false, mut dots, scale)
+    write(face, mut view, hint, x + before.to_f32() * face.pane.metrics.cell_w * scale, at.y, at.h, coat.faint, false, mut dots, scale)
+    draw_dots(dots, true, mut view)
+}

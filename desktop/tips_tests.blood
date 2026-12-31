@@ -1,0 +1,80 @@
+namespace encre_desktop
+
+test "a tip waits once, then follows the mouse between the buttons" {
+    let tip: Tip = .Still
+    assert tip_wait(tip, 0).is_none()
+    tip_hover(mut tip, .Some(.Menu), 16.0, 10.0, 0)
+    assert tip_wait(tip, 0) == .Some(400)
+    tip_hover(mut tip, .Some(.Menu), 17.0, 10.0, 300_000_000)
+    assert tip_wait(tip, 399_999_999) == .Some(1)
+    tip_tick(mut tip, 399_999_999)
+    assert tip_shown(tip).is_none()
+    tip_tick(mut tip, 400_000_000)
+    assert tip_shown(tip) == .Some(.Menu) && tip_wait(tip, 400_000_000).is_none()
+    tip_hover(mut tip, .Some(.Flip), 40.0, 10.0, 410_000_000)
+    assert tip_shown(tip) == .Some(.Flip)
+    tip_hover(mut tip, .None, -1.0, -1.0, 420_000_000)
+    assert tip_shown(tip).is_none() && tip_wait(tip, 420_000_000).is_none()
+    tip_hover(mut tip, .Some(.Flip), 40.0, 10.0, 430_000_000)
+    assert tip_shown(tip).is_none() && tip_wait(tip, 430_000_000) == .Some(400)
+}
+
+test "a press silences its tip until the mouse leaves the button" {
+    let tip: Tip = .Pressed(ui.Rect.new(0.0, 0.0, 30.0, 40.0))
+    tip_dismiss(mut tip)
+    tip_hover(mut tip, .None, 16.0, 10.0, 1)
+    tip_hover(mut tip, .Some(.Menu), 17.0, 10.0, 2)
+    assert tip_wait(tip, 2).is_none()
+    tip_hover(mut tip, .Some(.Flip), 40.0, 10.0, 3)
+    assert tip_wait(tip, 3) == .Some(400)
+    tip_dismiss(mut tip)
+    tip_tick(mut tip, 500_000_000)
+    assert tip_shown(tip).is_none() && tip_wait(tip, 500_000_000).is_none()
+}
+
+test "tips belong to drawn buttons in the band, including the panel in an always visible bar" {
+    let face = Face.new(ui.terminal.CellMetrics.default_mono(), 14, ui.FACE_MONO, Faces { bold: ui.FACE_MONO }, false)
+    let e = encre.Editor.new("Hello", "a.md", 80, 30)
+    e.in_window = true
+    let m = face.top.metrics
+    let x = m.pad_x + 2.0 * m.cell_w
+    let y = m.pad_y + m.cell_h / 2.0
+    e.prefs.bar = .Burger
+    face.words = e.top_words()
+    assert button_at(e, face, x, y) == .Some(.Menu)
+    assert button_at(e, face, x + 3.0 * m.cell_w, y) == .Some(.Flip)
+    assert button_at(e, face, x, band_of(face.pane.metrics)).is_none()
+    assert button_at(e, face, -1.0, y).is_none()
+    e.prefs.bar = .Always
+    face.words = e.top_words()
+    assert button_at(e, face, x, y) == .Some(.Flip)
+    assert button_at(e, face, x + 3.0 * m.cell_w, y).is_none()
+}
+
+test "the tips give the shortcuts of the two buttons and the panel's next action" {
+    provide { std.sys.MemFs } {
+        let e = encre.Editor.new("Hello", "a.md", 80, 30)
+        e.in_window = true
+        for english in [false, true] {
+            e.prefs.english = english
+            e.on_mac = english
+            assert tip_words(e, .Menu) == ("Menu", "F2")
+            assert tip_words(e, .Flip) == (if english { "Show the folder panel" } else { "Afficher le panneau du dossier" }, "F4")
+            e.key(terminal.KEY_F1 + 3, 0)
+            assert tip_words(e, .Flip) == (if english { "Hide the folder panel" } else { "Masquer le panneau du dossier" }, "F4")
+            e.key(terminal.KEY_F1 + 3, 0)
+        }
+    }
+}
+
+test "a long tip stays within a narrow window" {
+    let face = Face.new(ui.terminal.CellMetrics.default_mono(), 14, ui.FACE_MONO, Faces { bold: ui.FACE_MONO }, false)
+    let anchor = ui.Rect.new(55.0, 0.0, 25.0, 40.0)
+    let (usual, full) = tip_place(face, anchor, 35)
+    assert full == 1.0 && usual.x == anchor.x && usual.y > anchor.h
+    face.width = 240.0
+    face.height = 140.0
+    let (narrow, scale) = tip_place(face, anchor, 35)
+    assert scale < 1.0 && narrow.x >= 0.0 && narrow.x + narrow.w <= face.width
+    assert narrow.y > anchor.h && narrow.y + narrow.h <= face.height
+}

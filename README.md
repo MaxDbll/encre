@@ -183,6 +183,8 @@ Emoji show in their colours when the computer has a colour font, such as *Noto C
 
 Click the ≡ at the left of the top row, or press F2 (F10 works too, where the terminal does not keep it). The menu bar shows in its place; Escape, or a click elsewhere, closes it. **Menu bar**, in the [settings](#settings), keeps the bar in sight, or shows it when the mouse is on the top row.
 
+In the window, rest the mouse on the ≡ or the folder panel button to see its shortcut.
+
 The **View** menu has what changes often: the Markdown marks, the line numbers, the full path, the text size, the colours and the file type. **View → Settings…** opens [all the settings](#settings).
 
 Ctrl+Shift+P finds any command of the menus, and any setting, by its name. **View → Colours** changes those of the window: Encre dark or light, Catppuccin, Tokyo Night or Nord.

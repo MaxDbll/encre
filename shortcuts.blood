@@ -3,7 +3,7 @@ namespace encre
 
 /// A shortcut, or a text that tells some, in the writing of the system: `^Shift S` is `⇧⌘S` in the window
 /// on macOS, and stays as it is everywhere else.
-fn Editor.keys(e: Editor, text: str) -> str { if e.on_mac { mac_keys(text) } else { text.clone() } }
+pub fn Editor.keys(e: Editor, text: str) -> str { if e.on_mac { mac_keys(text) } else { text.clone() } }
 
 /// The keys that macOS or its menus keep for themselves with Cmd (Spotlight, the next program, Hide,
 /// Minimize). They work with the Control key.

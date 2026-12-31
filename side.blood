@@ -318,6 +318,14 @@ fn Editor.signs_end(e: Editor) -> u64 {
 /// Where the button shows: the open menus take its place when they take that of the ≡.
 fn Editor.flip_shows(e: Editor) -> Option<u64> { if e.prefs.bar == .Burger && e.shows_bar() { .None } else { e.flip_at() } }
 
+/// What a click on the panel's button will do, in the words of the View menu.
+pub fn Editor.flip_tip(e: Editor) -> str {
+    let (fr, en, _) = setting_name(FOLDER_PANEL)
+    let name = std.text.lower(e.t(fr, en))
+    let start = if e.side.shown { e.t("Masquer le", "Hide the") } else { e.t("Afficher le", "Show the") }
+    "$start $name"
+}
+
 /// A press on the top row. False when it is not on the button.
 fn Editor.flip_press(mut e: Editor, col: u64) -> bool needs { std.sys.Fs } {
     let .Some(at) = e.flip_shows() else { return false }
