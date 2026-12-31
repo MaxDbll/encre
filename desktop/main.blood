@@ -597,9 +597,9 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let sun = daylight.pump(editor.prefs.look, now)
         if sun != 0 && (back == 0 || sun < back) { back = sun }
         if editor.pump_seek() { changed = true }
-        // Not under letters still being composed, nor while the edge of the panel is dragged.
-        let (other, look) = if face.typing.text.is_empty() && mouse.edge.is_none() { editor.pump_disk(now) } else { (false, 0u64) }
-        if look != 0 && (back == 0 || look < back) { back = look }
+        // Not under letters still being composed, nor while the edge of the panel is dragged. The window wakes
+        // often enough by itself: to wake for this too would only draw it once more.
+        let other = face.typing.text.is_empty() && mouse.edge.is_none() && editor.pump_disk(now).0
         if editor.pump_words() || told || found || other { changed = true }
         if pump_letters(mut face.letters, mut asking, 0) { changed = true }
         if face.open_italics(mut window) { changed = true }

@@ -274,6 +274,37 @@ test "the text waits for the end of a menu, a question, a drag or a name" {
     }
 }
 
+test "the text waits behind the search of the folder and the list of files, then a result leads to its line" {
+    provide { std.sys.MemFs } {
+        elsewhere("/h/n/a.md", "un\ndeux\nmot ici\n", 1)
+        elsewhere("/h/n/b.md", "rien\n", 1)
+        for unsaved in [false, true] {
+            let e = open_at("/h/n/a.md")
+            if unsaved { e.go(Pos { line: 0, col: 0 }, false); write_in(mut e, "x") }
+            let was = body(e)
+            // With Ctrl+O first.
+            e.key('o', terminal.MOD_CTRL)
+            elsewhere("/h/n/a.md", "en haut\nun\ndeux\nmot ici\n", 2)
+            assert e.menu.is_some() && !looks(mut e, 10) && body(e) == was
+            e.key(terminal.KEY_ESCAPE, 0)
+            e.key('f', terminal.MOD_CTRL)
+            e.key('f', terminal.MOD_CTRL)
+            write_in(mut e, "mot")
+            while e.has_seek_work() { let _ = e.pump_seek() }
+            assert e.menu is .Some(m) && m.seek.is_some() && !looks(mut e, 20) && body(e) == was
+            e.key(terminal.KEY_ENTER, 0)
+            assert e.menu is .None && e.cur == (Pos { line: 2, col: 3 })
+            assert looks(mut e, 30)
+            if unsaved {
+                assert e.note == CHOOSE && body(e) == was && e.cur == (Pos { line: 2, col: 3 })
+            } else {
+                assert e.note == HERE && e.cur == (Pos { line: 3, col: 3 }) && e.range() is .Some((a, b)) && e.doc.text_range(a, b) == "mot"
+            }
+            elsewhere("/h/n/a.md", "un\ndeux\nmot ici\n", 1)
+        }
+    }
+}
+
 priv fn offers_reload(move e: Editor) -> bool {
     e.open_bar(0)
     let .Some(m) = e.menu else { return false }
