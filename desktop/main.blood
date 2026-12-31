@@ -41,6 +41,8 @@ struct Face {
     slide: Option<Slide> = .None,
     shown: f32 = 1.0,
     slide_text: f32 = 0.0,
+    /// Whether the mouse is on its edge, which then has a line.
+    edged: bool = false,
     /// Where the drop of the welcome page is, when it shows.
     drop: Option<(u64, u64)> = .None,
     /// Where the cursor is drawn on its way, `None` at rest.
@@ -576,7 +578,10 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let fades = light != face.rail.light
         face.rail.light = light
         set_pointer(mut mouse, editor, face, mut window)
-        if redraw || changed || glides || slides || fades || face.pane.dirty || face.pane.has_pending_media_sync() {
+        let edged = mouse.cursor == .ResizeEW
+        let lines = edged != face.edged
+        face.edged = edged
+        if redraw || changed || glides || slides || fades || lines || face.pane.dirty || face.pane.has_pending_media_sync() {
             render(mut face, editor, mut scene, mut window, false)
         }
         actions.clear()

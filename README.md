@@ -131,7 +131,7 @@ In the window, F4 or the button beside the ≡ shows the files of the folder at 
 
 One click opens a file, or unfolds a folder in place. encre first asks what to do with unsaved changes. After F4, the arrows go round the list, → and ← unfold and fold, Enter opens the file, and Escape goes back to the text. Names that start with a dot are left out. In a window under 70 columns, the panel lies over the text until you choose a file.
 
-Drag its right edge to make it wider or narrower, from 14 columns to half of the window. encre keeps that width; a double click on the edge gives the usual one back.
+Drag its right edge, which shows a line under the mouse, to make it wider or narrower, from 14 columns to half of the window. encre keeps that width; a double click on the edge gives the usual one back.
 
 `encreui ~/notes` opens a folder, and so does **File → Open a folder…**: the panel then shows for that time only.
 

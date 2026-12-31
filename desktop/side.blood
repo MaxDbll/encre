@@ -75,7 +75,7 @@ priv fn draw_shelf(face: Face, shelf: encre.Shelf, shown: f32, mut view: ui.View
     let place = shelf_rect(m, shelf, face.screen.grid.rows, face.height)
     let x = place.w * (shown - 1.0)
     let _ = view.paint_rect(ui.PaintRect { at: place.offset(x, 0.0), fill: ui.Color.mix_srgb(of(face.pane.theme.bg), coat.text, 0.035) })
-    let _ = view.paint_rect(ui.PaintRect { at: edge_line(face, shelf).offset(x, 0.0), fill: coat.edge })
+    if face.edged { let _ = view.paint_rect(ui.PaintRect { at: edge_line(face, shelf).offset(x, 0.0), fill: coat.edge }) }
     let dots: Vec<Dot> = []
     for r in 0..shelf.lines.len() {
         let y = m.pad_y + (shelf.top + r).to_f32() * h
