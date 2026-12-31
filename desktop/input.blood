@@ -3,6 +3,8 @@ namespace encre_desktop
 struct Mouse {
     held: bool = false,
     selecting: bool = false,
+    /// The edge of the panel of the folder, while one drags it.
+    edge: Option<Grip> = .None,
     cursor: ui.PointerCursor = .Default,
     x: f32 = 0.0,
     y: f32 = 0.0,
@@ -15,7 +17,7 @@ fn Mouse.end_drag(mut mouse: Mouse) {
     mouse.selecting = false
 }
 
-priv fn Mouse.locate(mut mouse: Mouse, event: ui.engine.HostEvent) {
+fn Mouse.locate(mut mouse: Mouse, event: ui.engine.HostEvent) {
     mouse.x = event.a.to_f32() / 16.0
     mouse.y = event.b.to_f32() / 16.0
 }

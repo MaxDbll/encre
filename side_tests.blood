@@ -417,3 +417,102 @@ test "a long list scrolls with the wheel and with the keys" {
         assert body(e) == "106"
     }
 }
+
+/// Drags the edge to `col` and lets it go there, as the window does.
+priv fn drag_to(mut e: Editor, col: u64, now: u64) needs { std.sys.Fs } {
+    let was = e.prefs.folder_width
+    assert e.press_edge(now)
+    let _ = e.drag_edge(col)
+    e.keep_edge(was)
+}
+
+test "its edge goes from 14 columns to half of the window, and the text follows" {
+    provide { std.sys.MemFs } {
+        for cols in [70u64, 100, 200] {
+            let e = notes(cols)
+            assert !e.drag_edge(30)
+            e.flip_side(false)
+            let usual = e.side_cols()
+            // Until it moves, nothing is chosen.
+            assert !e.drag_edge(usual) && e.prefs.folder_width == 0
+            for col in 0..cols {
+                let _ = e.drag_edge(col)
+                assert e.side_cols() == std.num.min(std.num.max(col, 14), cols / 2) && e.gutter() >= e.side_cols()
+                let g = terminal.new_grid(cols, 24)
+                e.draw(mut g)
+                if e.shelf() is .Some(s) { for line in s.lines { for bit in line.bits { assert bit.col + wide_of(bit.text) <= s.wide } } }
+                assert g.cursor_col >= e.beside() && g.cursor_col < cols
+            }
+            assert body(e) == "# Idées\n\nun texte" && e.cur == Pos { line: 0, col: 0 } && e.range() is .None
+        }
+        // Over the text of a narrow window, it goes as well, and in a tiny one nothing breaks.
+        for cols in 1..70u64 {
+            let e = notes(cols)
+            e.flip_side(false)
+            for col in [0u64, 14, 25, cols] {
+                let _ = e.drag_edge(col)
+                assert e.side_cols() <= cols / 2 && e.beside() == 0 && (e.prefs.folder_width == 0 || e.prefs.folder_width >= 14)
+                let _ = rows_of(mut e, cols, 24)
+            }
+        }
+    }
+}
+
+test "a smaller window narrows the panel for as long as it is small" {
+    provide { std.sys.MemFs } {
+        let e = notes(120)
+        e.flip_side(false)
+        drag_to(mut e, 50, 1)
+        for (cols, wide) in [(120u64, 50u64), (80, 40), (60, 30), (20, 10), (100, 50), (120, 50)] {
+            let _ = rows_of(mut e, cols, 24)
+            assert e.side_cols() == wide
+        }
+        // A press alone does not take the width of the small window for a choice.
+        let _ = rows_of(mut e, 80, 24)
+        drag_to(mut e, 40, 9_000_000_000)
+        assert e.prefs.folder_width == 50
+        drag_to(mut e, 39, 19_000_000_000)
+        assert e.prefs.folder_width == 39
+    }
+}
+
+test "the width is kept once the edge is let go, and two presses give the usual one back" {
+    provide { std.sys.MemFs } {
+        let e = notes(120)
+        e.key(F4, 0)
+        assert !kept().contains("folder-width")
+        let before = kept()
+        assert e.press_edge(1) && e.drag_edge(40) && e.drag_edge(41)
+        assert kept() == before
+        e.keep_edge(0)
+        assert kept().contains("folder-width = 41\n")
+        // The next text and the next window have it.
+        open_from(mut e, "/h/ailleurs/autre.md")
+        assert e.side_cols() == 41
+        let f = in_window("/h/notes/idees.md")
+        f.read_config()
+        let _ = rows_of(mut f, 120, 24)
+        f.start_side()
+        assert f.side_cols() == 41
+        // A press soon after a drag, or long after another, is not a second one.
+        assert e.press_edge(2) && e.press_edge(9_000_000_000) && e.side_cols() == 41
+        assert !e.press_edge(9_100_000_000) && e.side_cols() == 28 && kept().contains("folder = on") && !kept().contains("folder-width")
+        assert e.press_edge(9_200_000_000)
+        // Silly values give the usual width.
+        for (value, wide) in [("14", 14u64), ("60", 60), ("13", 28), ("0", 28), ("-20", 28), ("401", 28), ("99999999999999999999999", 28), ("large", 28), ("", 28)] {
+            put("/h/c/config", "folder = on\nfolder-width = $value\n")
+            let g = in_window("/h/notes/idees.md")
+            g.read_config()
+            let _ = rows_of(mut g, 120, 24)
+            g.start_side()
+            assert g.side_cols() == wide
+        }
+        // A terminal leaves the line as it is.
+        put("/h/c/config", "folder-width = 33\n")
+        let t = open_at("/h/notes/idees.md")
+        t.config_file = "/h/c/config"
+        t.read_config()
+        t.write_config()
+        assert t.prefs.folder_width == 0 && kept().contains("folder-width = 33\n")
+    }
+}

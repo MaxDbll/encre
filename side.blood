@@ -2,8 +2,11 @@
 /// nothing of the folder is read.
 namespace encre
 
-/// How wide it is at most. It never takes more than a third of the window.
+/// How wide it is until one drags its edge, but a third of the window at most.
 const SIDE_WIDTH: u64 = 28
+/// The widths one may choose. It never takes more than half of the window.
+const SIDE_LEAST: u64 = 14
+const SIDE_MOST: u64 = 400
 /// In a window narrower than this, it lies over the text.
 const SIDE_BESIDE: u64 = 70
 /// The rows one step of the wheel scrolls.
@@ -35,6 +38,8 @@ struct SidePanel {
     rows: Vec<Entry> = [],
     pick: u64 = 0,
     first: u64 = 0,
+    /// When its edge was last pressed, 0 once it has moved.
+    pressed: u64 = 0,
 }
 
 // --- The list ---
@@ -163,7 +168,10 @@ fn Editor.side_follows(mut e: Editor) needs { std.sys.Fs } {
 // --- Its place ---
 
 /// The columns it covers, 0 when it is hidden.
-fn Editor.side_cols(e: Editor) -> u64 { if e.side.shown && e.head() > 0 { std.num.min(SIDE_WIDTH, e.cols / 3) } else { 0 } }
+pub fn Editor.side_cols(e: Editor) -> u64 {
+    if !e.side.shown || e.head() == 0 { return 0 }
+    if e.prefs.folder_width == 0 { std.num.min(SIDE_WIDTH, e.cols / 3) } else { std.num.min(e.prefs.folder_width, e.cols / 2) }
+}
 
 /// The columns it takes from the text: none when it lies over it.
 fn Editor.beside(e: Editor) -> u64 { if e.cols >= SIDE_BESIDE { e.side_cols() } else { 0 } }
@@ -241,6 +249,33 @@ fn Editor.side_mouse(mut e: Editor, kind: u8, col: u64, row: u64) -> bool needs 
     // A drag that comes from the text goes on selecting.
     kind != terminal.MOUSE_DRAG
 }
+
+// --- Its edge ---
+
+/// A press on the edge. False when there is nothing to drag: a second press gives back the usual width.
+pub fn Editor.press_edge(mut e: Editor, now: u64) -> bool needs { std.sys.Fs } {
+    let again = e.side.pressed != 0 && now >= e.side.pressed && now - e.side.pressed < CLICK_NS
+    e.side.pressed = if again { 0 } else { now }
+    if !again { return true }
+    let was = e.prefs.folder_width
+    e.prefs.folder_width = 0
+    e.keep_edge(was)
+    false
+}
+
+/// Moves the edge to column `col`, or as near as it may go. False when it stays where it is.
+pub fn Editor.drag_edge(mut e: Editor, col: u64) -> bool {
+    let half = e.cols / 2
+    let wide = std.num.max(std.num.min(col, std.num.min(half, SIDE_MOST)), SIDE_LEAST)
+    // A width that waits for a larger window stays as it was chosen.
+    if e.side_cols() == 0 || std.num.min(wide, half) == e.side_cols() { return false }
+    e.prefs.folder_width = wide
+    e.side.pressed = 0
+    true
+}
+
+/// Keeps the width in the settings file, once the edge is let go. It was `was` before.
+pub fn Editor.keep_edge(mut e: Editor, was: u64) needs { std.sys.Fs } { if e.prefs.folder_width != was { e.write_config() } }
 
 // --- Its button ---
 

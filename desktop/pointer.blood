@@ -7,7 +7,7 @@ priv fn selection_press(editor: encre.Editor, face: Face, event: ui.engine.HostE
 }
 
 priv fn set_pointer(mut mouse: Mouse, editor: encre.Editor, face: Face, mut window: ui.Window) needs { ui.WindowHost } {
-    let kind = if mouse.selecting { ui.PointerCursor.Text } else { pointer_at(editor, face, mouse.x, mouse.y) }
+    let kind = if mouse.edge.is_some() { ui.PointerCursor.ResizeEW } else if mouse.selecting { ui.PointerCursor.Text } else { pointer_at(editor, face, mouse.x, mouse.y) }
     if kind != mouse.cursor {
         mouse.cursor = kind
         let _ = window.set_cursor(kind)
@@ -19,6 +19,7 @@ priv fn pointer_at(editor: encre.Editor, face: Face, x: f32, y: f32) -> ui.Point
     let metrics = face.pane.metrics
     if x < 0.0 || x >= face.width || y < band_of(metrics) || y >= face.height { return .Default }
     if face.rail.light > 0.0 && rail_place(face) is .Some(at) && at.contains(x, y) { return .Default }
+    if on_edge(editor, face, x, y) { return .ResizeEW }
     if editor.panel != .None { return .Default }
     if editor.menu is .Some(menu) {
         if menu.kind is .Page | .Choices { .. } | .Fonts || face.sheets.is_empty() { return .Default }
