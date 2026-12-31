@@ -4,6 +4,7 @@ What each version brings. The programs are on the [releases page](https://github
 
 ## 0.8.0 (2026-12-31)
 
+- **The files of the folder beside the text**, in the window: F4, the button beside the ≡ or the View menu shows them, and a click opens one. Folders unfold in place. `encreui FOLDER` and File → Open a folder… show another folder. Hidden until you ask for it.
 - **Shortcuts written the Mac way** in the window on macOS: `⌘N`, `⇧⌘S`, `⌥⏎` in the menus, the page of shortcuts and the messages. Those that macOS keeps for itself with Cmd are shown with the Control key, as `⌃H`. Cmd+click opens a link.
 - **Every letter and emoji shows in the window on Linux** when a font of the computer has it, as in a terminal: Chinese, Korean, Thai, 🙂 or 🇫🇷, in the text, the title, the menus and the panels. Emoji are in their colours with `pango-view` and a colour font, and in one colour without. A thin box stands for what no font has.
 

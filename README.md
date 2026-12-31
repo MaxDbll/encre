@@ -24,7 +24,7 @@ encre opens before you notice, shows your Markdown formatted while you write it,
 - [Why encre](#why-encre)
 - [What encre is not](#what-encre-is-not)
 - [Speed](#speed)
-- [Install](#install): [the window](#the-window), [updates](#updates), [remove it](#remove-it), [from the source](#from-the-source), [what some features need](#what-some-features-need)
+- [Install](#install): [the window](#the-window), [the folder panel](#the-folder-panel), [updates](#updates), [remove it](#remove-it), [from the source](#from-the-source), [what some features need](#what-some-features-need)
 - [Menus](#menus)
 - [Shortcuts](#shortcuts): [files](#files), [editing](#editing), [Markdown](#markdown), [mouse](#mouse)
 - [Settings](#settings): [unsaved text](#unsaved-text)
@@ -125,6 +125,14 @@ In the window on macOS, Cmd does what Ctrl does here, and encre writes its short
 
 On Linux, `encre-window` opens the terminal version in a bare Kitty window instead.
 
+### The folder panel
+
+In the window, F4 or the button beside the ≡ shows the files of the folder at the left of the text, and hides them again. encre starts without it, and keeps your last choice.
+
+One click opens a file, or unfolds a folder in place. encre first asks what to do with unsaved changes. After F4, the arrows go round the list, → and ← unfold and fold, Enter opens the file, and Escape goes back to the text. Names that start with a dot are left out. In a window under 70 columns, the panel lies over the text until you choose a file.
+
+`encreui ~/notes` opens a folder, and so does **File → Open a folder…**: the panel then shows for that time only.
+
 ### Updates
 
 Once a day, encre asks GitHub for the number of its last version, after your text is on the screen. When there is a new one, a line at the bottom says so, once, and **Help → Install encre X.Y.Z** puts it in place for the next time you open it.
@@ -190,6 +198,7 @@ F1 shows the main ones inside encre, with its version. `encre --version` prints 
 | Ctrl+Shift+P | all the commands: type a few letters of one (where the terminal does not tell it from Ctrl+P, press Ctrl+P then `>`) |
 | Ctrl+N, Ctrl+O, Ctrl+R | new text, open a file, recent files |
 | Ctrl+Tab | back to the previous file |
+| F4 | show or hide the files of the folder, in the window |
 | Ctrl+, (Cmd+, on macOS) | the settings, in the window |
 | Ctrl+S, Ctrl+Shift+S | save, save under another name |
 | Ctrl+Q or Ctrl+W | quit |
@@ -249,11 +258,11 @@ Click, drag, double-click for a word, triple-click for a line, Shift+click, whee
 | Group | Settings |
 |---|---|
 | Text | font, text size, text width, line spacing, Markdown marks, line numbers |
-| Appearance | colours, menu bar, smooth cursor, full path |
+| Appearance | colours, menu bar, folder panel, smooth cursor, full path |
 | Info shown | where the line, column and file type show, and which of them |
 | General | language of the interface (English or French), updates, hint at start |
 
-In a terminal, the font, the size, the width, the line spacing, the colours and the smooth cursor have no row: they are the terminal's, or for the window only. encre follows the language of your system until you choose.
+In a terminal, the font, the size, the width, the line spacing, the colours, the folder panel and the smooth cursor have no row: they are the terminal's, or for the window only. encre follows the language of your system until you choose.
 
 A choice applies at once and the page stays open, with some of your text in sight, so that you can change several in a row.
 
@@ -282,6 +291,7 @@ size = 14
 width = 120
 spacing = airy
 colours = dark
+folder = off
 language = en
 updates = tell
 ```
@@ -295,6 +305,7 @@ updates = tell
 - `glide`: `on` lets the cursor glide to its new place, in the window only; `off` makes it jump
 - `words`: `on` shows how many words the text has, and the selection of it; not for code, nor past 20 MB
 - `colours`: the colours of the window: `system` for light or dark as your system goes, `dark`, `light`, `catppuccin`, `tokyo-night` or `nord`; a terminal keeps its own
+- `folder`: `on` shows the panel of the folder when the window opens
 - `size`: the size of the text in the window, from 8 to 32
 - `font`: an installed fixed-width family for the window, for example `font = Liberation Mono`. Omit this line to use the system font. If the saved family is unavailable, the window uses the system font until that family is available again.
 - `width`: how many characters a line of Markdown has at most in the window, from 40 to 400, or `full`; the text is in the middle, and code keeps all the width
