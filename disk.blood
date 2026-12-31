@@ -225,7 +225,9 @@ fn Editor.take_text(mut e: Editor, text: str, st: std.sys.Stat) {
         let empty = e.doc.lines.len() == 1 && e.doc.lines[0].is_empty()
         let (cur, skip, want) = (e.cur, e.skip, e.want)
         let to = if empty { cur } else { place_in(e.doc.lines, new.lines, p, cur) }
-        let top = if empty { 0 } else { line_in(e.doc.lines, new.lines, p, std.num.min(e.top, e.doc.lines.len() - 1)) }
+        // A text that fits shows from its start.
+        let fits = empty || new.lines.len() <= e.text_rows()
+        let top = if fits { 0 } else { line_in(e.doc.lines, new.lines, p, std.num.min(e.top, e.doc.lines.len() - 1)) }
         let same = e.doc.lines[cur.line] == new.lines[to.line] && cur.col == to.col
         // What is selected stays so when it is the same text.
         let held: Option<(Pos, str)> = .None
@@ -240,7 +242,7 @@ fn Editor.take_text(mut e: Editor, text: str, st: std.sys.Stat) {
             if !(e.range() is .Some((from, until)) && e.doc.text_range(from, until) == chosen) { e.anchor = .None }
         }
         e.top = top
-        e.skip = skip
+        e.skip = if fits { 0 } else { skip }
         // No table was edited by hand.
         e.table_hand = .None
         e.table_lines = .None

@@ -422,6 +422,9 @@ test "an empty file that gets a text shows it from its start, and a longer one k
         let e = open_at("/h/a.md")
         elsewhere("/h/a.md", "un\ndeux\n", 2)
         assert looks(mut e, 10) && e.cur == (Pos { line: 0, col: 0 }) && e.top == 0
+        // A line above all the others is not left out of sight when there is room.
+        elsewhere("/h/a.md", "zéro\nun\ndeux\n", 2)
+        assert looks(mut e, 15) && e.cur == (Pos { line: 1, col: 0 }) && rows_of(mut e, 40, 10)[1].ends_with("zéro")
         let end = e.doc.end()
         e.go(end, false)
         elsewhere("/h/a.md", "un\ndeux\ntrois\n", 3)
