@@ -904,11 +904,13 @@ test "a picture from another folder is copied next to the file, under a free nam
         let folder = slashed(temp.path())
         for name in ["n", "far"] { std.sys.Fs.make_dir_all("$folder/$name")? }
         std.sys.write_text("$folder/far/my (photo).png", "far")?
+        // Windows writes `file:///C:/…`.
+        let root = if on_windows() { "/" } else { "" }
         for (text, want) in [
             ("![a](../far/my%20%28photo%29.png)", "![a](my%20%28photo%29.png)"),
             // The width, the title, the mark of the list and the brackets stay.
             ("- ![b|300](<$folder/far/my%20%28photo%29.png> \"Title\")", "- ![b|300](<my%20%28photo%29-2.png> \"Title\")"),
-            ("![c](file://$folder/far/my%20%28photo%29.png)", "![c](my%20%28photo%29-3.png)"),
+            ("![c](file://$root$folder/far/my%20%28photo%29.png)", "![c](my%20%28photo%29-3.png)"),
         ] {
             let e = Editor.new(text, "$folder/n/n.md", 80, 24)
             e.go(e.doc.end(), false)
@@ -952,7 +954,8 @@ test "the copy of a picture is only offered where it helps, by a right click too
         let folder = slashed(temp.path())
         for name in ["n/img", "far"] { std.sys.Fs.make_dir_all("$folder/$name")? }
         for name in ["n/a.png", "n/img/b.png", "far/c.png"] { std.sys.write_text("$folder/$name", "x")? }
-        std.sys.Fs.symlink("$folder/far/c.png", "$folder/n/link.png")?
+        // Windows keeps links for administrators: there, the line that needs one leads nowhere.
+        if !on_windows() { std.sys.Fs.symlink("$folder/far/c.png", "$folder/n/link.png")? }
         for (line, path, offers) in [
             ("![c](../far/c.png)", "n/n.md", true), ("![c]($folder/far/c.png)", "n/n.md", true),
             // Already with the file, also as a link to another one or by its whole path.
