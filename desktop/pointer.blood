@@ -34,6 +34,7 @@ priv fn pointer_at(editor: encre.Editor, face: Face, x: f32, y: f32) -> ui.Point
         }
         return .Default
     }
+    if editor.is_naming() && face.shelf is .Some(shelf) && shelf.field is .Some(f) && field_rect(metrics, shelf, f).contains(x, y) { return .Text }
     if face.drop is .Some(place) && drop_rect(metrics, place).contains(x, y) { return .Default }
     let g = face.screen.grid
     if x < metrics.pad_x || x >= metrics.pad_x + g.cols.to_f32() * metrics.cell_w ||

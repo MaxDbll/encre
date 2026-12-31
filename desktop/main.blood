@@ -425,7 +425,7 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
         render(mut face, editor, mut scene, mut window, false)
         // macOS forgets to show a window whose program is given a file before its first draw.
         if std.os.macos() { window.set_visible(true) }
-        face.typing.tell(mut window, typing_place(face.pane.metrics, face.cell, face.sheets.view_of()))
+        face.typing.tell(mut window, typing_place(face.pane.metrics, face.cell, face.sheets.view_of(), field_place(face.pane.metrics, face.shelf)))
         editor.remember()
         encre.Courier.leave(std.mem.replace(mut courier, edit(mut editor, mut keeper, mut daylight, mut face, mut window, mut scene, move events, early)))
         editor.keep_place()
@@ -508,6 +508,8 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                         mouse.selecting = true
                     }
                     respond(mut editor, mut keeper, window)
+                    if editor.take_bin() is .Some(path) { let done = move_to_bin(path); editor.binned(path, done) }
+                    keeper.follow(mut editor)
                     if editor.wants_fonts() { fill_fonts(mut editor) }
                     let side = editor.take_side_change()
                     if side is .Some(.Flip) && editor.prefs.glide && editor.era == era && mouse.edge.is_none() {
@@ -585,7 +587,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let glides = face.moving.is_some()
         if redraw || changed {
             draw_editor(mut editor, mut face, now, mut actions)
-            face.typing.tell(mut window, typing_place(face.pane.metrics, face.cell, face.sheets.view_of()))
+            face.typing.tell(mut window, typing_place(face.pane.metrics, face.cell, face.sheets.view_of(), field_place(face.pane.metrics, face.shelf)))
             editor.remember()
             if tip_button(face.tip) is .Some(button) &&
                 (tips_closed(editor, face) || button_at(editor, face, mouse.x, mouse.y) != .Some(button)) { tip_dismiss(mut face.tip) }

@@ -169,3 +169,31 @@ test "the edge of the panel is caught near its line, and dragging it does nothin
         }
     }
 }
+
+test "the field of a name takes the pointer of a text, what is composed and the right button" {
+    provide { std.sys.MemFs } {
+        let face = pointer_face()
+        std.sys.Fs.make_dir_all("/n")?
+        std.sys.write_text("/n/a.md", "Hello")?
+        let e = encre.Editor.open_in_window("/n/a.md")?
+        e.in_window = true
+        e.key(terminal.KEY_F1 + 3, 0)
+        face.shelf = e.shelf()
+        let m = face.pane.metrics
+        assert field_place(m, face.shelf) is .None && pointer_cell(e, face, 3, 2) == .Default
+        e.key('n', 0)
+        for c in "été".chars() { e.key(c, 0) }
+        face.shelf = e.shelf()
+        assert pointer_cell(e, face, 3, 2) == .Text && pointer_cell(e, face, 3, 3) == .Default
+        let .Some(at) = field_place(m, face.shelf) else { assert false; return }
+        assert (at.x - m.pad_x - 4.0 * m.cell_w).abs() < 0.01 && (at.y - m.pad_y - 2.0 * m.cell_h).abs() < 0.01
+        assert typing_place(m, (30, 5), [], field_place(m, face.shelf)) == at
+        if face.shelf is .Some(s) && s.field is .Some(f) {
+            let box = field_rect(m, s, f)
+            assert box.x >= 0.0 && box.x + box.w <= m.pad_x + s.wide.to_f32() * m.cell_w
+        }
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.right_click(3, 5)
+        assert e.menu.is_some() && !e.is_naming()
+    }
+}

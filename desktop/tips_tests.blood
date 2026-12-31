@@ -78,3 +78,31 @@ test "a long tip stays within a narrow window" {
     assert scale < 1.0 && narrow.x >= 0.0 && narrow.x + narrow.w <= face.width
     assert narrow.y > anchor.h && narrow.y + narrow.h <= face.height
 }
+
+test "the + of the panel has its label, and gives way to its edge" {
+    provide { std.sys.MemFs } {
+        let face = Face.new(ui.terminal.CellMetrics.default_mono(), 14, ui.FACE_MONO, Faces { bold: ui.FACE_MONO }, false)
+        std.sys.Fs.make_dir_all("/n")?
+        std.sys.write_text("/n/a.md", "Hello")?
+        let e = encre.Editor.open_in_window("/n/a.md")?
+        e.in_window = true
+        assert button_rect(face, .Plus) is .None
+        e.key(terminal.KEY_F1 + 3, 0)
+        face.shelf = e.shelf()
+        let at = button_rect(face, .Plus) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+        let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+        assert at.w > 0.0 && at.y >= band_of(face.pane.metrics) && button_at(e, face, x, y) == .Some(.Plus) && pointer_at(e, face, x, y) == .Default
+        // The cell under the mouse is one that the editor takes for the +.
+        for point in [at.x + 1.0, x, at.x + at.w - 1.0] {
+            let (col, row) = face.pane.metrics.hit_cell(point, y, vt.GridSize.new(e.rows, e.cols))
+            e.mouse(terminal.MOUSE_PRESS, col, row, 0, 1)
+            assert e.is_naming()
+            e.key(terminal.KEY_ESCAPE, 0)
+            assert !e.is_naming() && button_at(e, face, point, y) == .Some(.Plus)
+        }
+        assert button_at(e, face, x, y + at.h).is_none()
+        assert tip_words(e, .Plus) == ("Nouveau document", "")
+        e.prefs.english = true
+        assert tip_words(e, .Plus) == ("New document", "")
+    }
+}

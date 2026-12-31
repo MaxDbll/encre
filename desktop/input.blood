@@ -142,7 +142,7 @@ priv fn input(mut editor: encre.Editor, mut mouse: Mouse, mut typing: Typing, me
         mouse.locate(event)
         let mods = ui.terminal.mods_from_host(event.mods)
         let (col, row) = metrics.hit_cell(mouse.x, mouse.y, vt.GridSize.new(editor.rows, editor.cols))
-        if !mods.ctrl { editor.right_click(col, row) }
+        if !mods.ctrl || editor.on_side(col, row) { editor.right_click(col, row) }
         else { editor.mouse(terminal.MOUSE_PRESS, col, row, modifiers(mods), now); editor.end_mouse() }
         return true
     }
@@ -167,7 +167,7 @@ priv fn respond(mut editor: encre.Editor, mut keeper: encre.Keeper, window: ui.W
     if std.mem.take(mut editor.clip_out) is .Some(text) { let _ = window.clipboard_write(text) }
     if editor.clip_wanted {
         let text = window.clipboard_read()
-        let picture: Option<Vec<u8>> = if !editor.takes_picture() { .None }
+        let picture: Option<Vec<u8>> = if !editor.takes_picture() || editor.is_naming() { .None }
             else if std.os.macos() { mac_picture(text) }
             else { encre.copied_picture() }
         if move picture is .Some(png) { keeper.paste_png(mut editor, png) }

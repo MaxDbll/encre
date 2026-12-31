@@ -90,8 +90,8 @@ fn Typing.tell(mut t: Typing, mut window: ui.Window, at: ui.Rect) needs { ui.Win
     if window.set_ime_cursor(ui.ImeCursor.at(at, 0, 0)) { t.told = .Some(at) }
 }
 
-/// Where the next letter goes: in the search of the highest menu, else at the cursor of the text.
-fn typing_place(metrics: ui.terminal.CellMetrics, cell: (u64, u64), sheets: [encre.Sheet]) -> ui.Rect {
+/// Where the next letter goes: in the search of the highest menu, in the `field` of a name, else at the cursor of the text.
+fn typing_place(metrics: ui.terminal.CellMetrics, cell: (u64, u64), sheets: [encre.Sheet], field: Option<ui.Rect> = .None) -> ui.Rect {
     let (w, h) = (metrics.cell_w, metrics.cell_h)
     if sheets.len > 0 {
         let s = sheets[sheets.len - 1]
@@ -101,13 +101,14 @@ fn typing_place(metrics: ui.terminal.CellMetrics, cell: (u64, u64), sheets: [enc
             return ui.Rect.new(metrics.pad_x + (s.left + col).to_f32() * w, metrics.pad_y + s.top.to_f32() * h + (high - h) / 2.0, BAR, h)
         }
     }
+    if sheets.len == 0 && field is .Some(at) { return at }
     ui.Rect.new(metrics.pad_x + cell.0.to_f32() * w, metrics.pad_y + cell.1.to_f32() * h, BAR, h)
 }
 
 /// What is composed, underlined over the place where it will be written.
 priv fn draw_typing(face: Face, coat: Coat, mut view: ui.View<u8>) {
     let metrics = face.pane.metrics
-    let at = typing_place(metrics, face.cell, face.sheets.view_of())
+    let at = typing_place(metrics, face.cell, face.sheets.view_of(), field_place(metrics, face.shelf))
     let text = face.typing.text
     let wide = columns(text).to_f32() * metrics.cell_w
     let x = std.num.max(std.num.min(at.x, face.width - wide - metrics.pad_x), metrics.pad_x)

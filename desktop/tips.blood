@@ -3,7 +3,7 @@ namespace encre_desktop
 priv const TIP_NS: u64 = 400_000_000
 
 @derive(Copy, Eq)
-priv enum Button { Menu, Flip }
+priv enum Button { Menu, Flip, Plus }
 
 /// A press keeps the button quiet until the mouse leaves its place.
 @derive(Copy)
@@ -42,8 +42,9 @@ priv fn tip_wait(tip: Tip, now: u64) -> Option<u64> {
     if tip is .Waiting { until, .. } { .Some((until.saturating_sub(now) + 999_999) / 1_000_000) } else { .None }
 }
 
-/// The buttons of the band, in the same columns where the words draw them.
+/// The buttons of the band, in the same columns where the words draw them, and the + of the panel.
 priv fn button_rect(face: Face, button: Button) -> Option<ui.Rect> {
+    if button == .Plus { return if face.shelf is .Some(shelf) { plus_rect(face.pane.metrics, shelf) } else { .None } }
     let m = face.top.metrics
     let sign = if button == .Menu { encre.SIGN } else { encre.FLIP }
     for (col, word, _) in face.words {
@@ -53,8 +54,8 @@ priv fn button_rect(face: Face, button: Button) -> Option<ui.Rect> {
 }
 
 priv fn button_at(editor: encre.Editor, face: Face, x: f32, y: f32) -> Option<Button> {
-    if x < 0.0 || x >= face.width || y < 0.0 || y >= band_of(face.pane.metrics) || y >= face.height || on_edge(editor, face, x, y) { return .None }
-    for button in [Button.Menu, Button.Flip] {
+    if x < 0.0 || x >= face.width || y < 0.0 || y >= face.height || on_edge(editor, face, x, y) { return .None }
+    for button in [Button.Menu, Button.Flip, Button.Plus] {
         if button_rect(face, button) is .Some(at) && at.contains(x, y) { return .Some(button) }
     }
     .None
@@ -82,7 +83,7 @@ priv fn tip_event(mut face: Face, editor: encre.Editor, mouse: Mouse, event: ui.
 }
 
 priv fn tip_words(editor: encre.Editor, button: Button) -> (str, str) {
-    if button == .Menu { ("Menu", editor.keys("F2")) } else { (editor.flip_tip(), editor.keys("F4")) }
+    if button == .Plus { (editor.new_tip(), "") } else if button == .Menu { ("Menu", editor.keys("F2")) } else { (editor.flip_tip(), editor.keys("F4")) }
 }
 
 /// Fits the label under the button, shrinking the text only when the window is too narrow.
@@ -101,7 +102,7 @@ priv fn tip_place(face: Face, button: ui.Rect, letters: u64) -> (ui.Rect, f32) {
 priv fn draw_tip(face: Face, button: Button, coat: Coat, mut view: ui.View<u8>) {
     let .Some(anchor) = button_rect(face, button) else { return }
     let (name, hint) = face.tip_words
-    let before = columns(name) + 2
+    let before = columns(name) + if hint.is_empty() { 0 } else { 2 }
     let (at, scale) = tip_place(face, anchor, before + columns(hint))
     let _ = view.paint_rect(ui.PaintRect { at, radius: CORNER, fill: coat.sheet, border_w: 1.0, border_color: coat.edge })
     let dots: Vec<Dot> = []

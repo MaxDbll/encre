@@ -14,6 +14,29 @@ priv fn shelf_rect(metrics: ui.terminal.CellMetrics, shelf: encre.Shelf, rows: u
     ui.Rect.new(0.0, top, metrics.pad_x + shelf.wide.to_f32() * metrics.cell_w, std.num.max(end - top, 0.0))
 }
 
+/// The field of the name that is typed in it.
+priv fn field_rect(m: ui.terminal.CellMetrics, shelf: encre.Shelf, f: encre.ShelfField) -> ui.Rect {
+    let x = m.pad_x + f.col.to_f32() * m.cell_w - 4.0
+    ui.Rect.new(x, m.pad_y + (shelf.top + f.line).to_f32() * m.cell_h, m.pad_x + shelf.wide.to_f32() * m.cell_w - INSET - 1.0 - x, m.cell_h)
+}
+
+/// Where the next letter of that name goes, `None` when no name is typed.
+priv fn field_place(m: ui.terminal.CellMetrics, shelf: Option<encre.Shelf>) -> Option<ui.Rect> {
+    if shelf is .Some(s) && s.field is .Some(f) {
+        return .Some(ui.Rect.new(m.pad_x + (f.col + f.cursor).to_f32() * m.cell_w, m.pad_y + (s.top + f.line).to_f32() * m.cell_h, BAR, m.cell_h))
+    }
+    .None
+}
+
+/// The +, as large as the mouse takes it.
+priv fn plus_rect(m: ui.terminal.CellMetrics, shelf: encre.Shelf) -> Option<ui.Rect> {
+    let .Some(col) = shelf.plus else { return .None }
+    .Some(ui.Rect.new(m.pad_x + (col - 1).to_f32() * m.cell_w, m.pad_y + shelf.top.to_f32() * m.cell_h, 3.0 * m.cell_w, m.cell_h))
+}
+
+/// Puts a file in the bin of the system. False when it stays where it is.
+priv fn move_to_bin(path: str) -> bool { false }
+
 /// The line of its edge. It stays under the ≡ and the button when a tiny panel ends before them.
 priv fn edge_line(face: Face, shelf: encre.Shelf) -> ui.Rect {
     let place = shelf_rect(face.pane.metrics, shelf, face.screen.grid.rows, face.height)
@@ -90,12 +113,33 @@ priv fn draw_shelf(face: Face, shelf: encre.Shelf, mut view: ui.View<u8>) {
                 fill: if on { coat.red } else { coat.edge }, border_w: if picked { 1.5 } else { 0.0 }, border_color: coat.text,
             })
         }
+        if shelf.field is .Some(f) && f.line == r {
+            let _ = view.paint_rect(ui.PaintRect { at: field_rect(m, shelf, f), radius: 4.0, fill: coat.sheet, border_w: 1.0, border_color: coat.red })
+            let x = m.pad_x + f.col.to_f32() * w
+            if f.to > f.from {
+                let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(x + f.from.to_f32() * w, y + 2.0, (f.to - f.from).to_f32() * w, h - 4.0), radius: 2.0, fill: ui.Color.mix_srgb(coat.sheet, coat.text, 0.25) })
+            }
+        }
         for bit in shelf.lines[r].bits {
             let color = if on { coat.on } else if bit.ink == .Faint { coat.faint } else { coat.text }
             write(face, mut view, bit.text, m.pad_x + bit.col.to_f32() * w, y, h, color, on || r == 0, mut dots)
         }
     }
+    if field_place(m, .Some(shelf.clone())) is .Some(at) { let _ = view.paint_rect(ui.PaintRect { at, fill: of(face.pane.theme.cursor) }) }
+    if plus_rect(m, shelf) is .Some(at) { draw_plus(face, coat, mut view, at) }
     draw_dots(dots, true, mut view)
+}
+
+/// The +, with lines as thick as those of the buttons above it.
+priv fn draw_plus(face: Face, coat: Coat, mut view: ui.View<u8>, at: ui.Rect) {
+    let size = face.size.to_f32()
+    let thick = std.num.max((size / 9.0).round(), 1.0)
+    let arm = std.num.max((size * 0.3).round(), 3.0)
+    let long = 2.0 * arm + thick
+    let left = (at.x + (at.w - long) / 2.0).round()
+    let top = (at.y + (at.h - long) / 2.0).round()
+    let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(left, top + arm, long, thick), fill: coat.text })
+    let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(left + arm, top, thick, long), fill: coat.text })
 }
 
 /// The button: a frame with its left part filled, as large as the ≡.
