@@ -219,7 +219,7 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | Ctrl+B, Ctrl+I | bold, italic |
 | Ctrl+T, or a click on the box | tick a to-do |
 | Enter, Tab in a list | continue the list (an empty item ends it), make a sub-item |
-| Tab, Shift+Tab in a table | next and previous cell; columns line up again, and a row is added after the last |
+| Tab, Shift+Tab in a table | next and previous cell; columns line up again, and a row is added after the last. A table edited in any other way lines up in the file once the cursor is past the line under it, or above it: one Ctrl+Z takes only that back |
 | Enter in a table cell | line up the columns and select the cell below in the same column, or leave the table after an empty line |
 | Shift+Enter in a table cell | insert `<br>` at the cursor or after the selected cell's text (requires a terminal that reports Shift+Enter, or the window) |
 | Ctrl+Space, then `image` | pick a picture from your folders; type `~/` or `/` to jump |

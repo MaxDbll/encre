@@ -1,4 +1,4 @@
-/// The display of Markdown tables and the bytes under each piece.
+/// The display of Markdown tables and the bytes under each piece, then lining up an edited one.
 namespace encre
 
 struct TableDrawing { rows: Vec<Vec<Piece>>, width: u64 }

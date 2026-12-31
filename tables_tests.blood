@@ -518,6 +518,30 @@ test "the selection, what is copied and the column stay as the user has them" {
     }
 }
 
+test "a paste edits the table, and a right click leaves it" {
+    provide { std.sys.MemFs } {
+        let e = in_table("top\n\n", "\n\n$ROUGH")
+        e.paste_clip(.Some("long"))
+        assert e.doc.lines[4] == "| longc | d |"
+        let _ = rows_of(mut e, 40, 12)
+        e.right_click(e.gutter() + 2, 9)
+        assert e.menu.is_some() && e.cur.line == 8
+        assert body(e) == "top\n\n$LINED\n\n$ROUGH"
+        // A picture goes under the row, on lines of its own.
+        e = in_table("top\n\n", "")
+        write_keys(mut e, "long")
+        e.insert_picture("/a.png")
+        assert body(e) == "top\n\n$LINED\n\n![a](/a.png)"
+        // Lines pasted whole above the cursor's row.
+        e = in_table()
+        e.key('c', CTRL)
+        e.paste_clip(.None)
+        e.key('X', 0)
+        e.key(terminal.KEY_HOME, CTRL)
+        assert body(e) == around("| a   | b   |\n|-----|-----|\n| c   | d   |\n| Xc  | d   |")
+    }
+}
+
 test "saving, leaving or finding a text again lines nothing up" {
     provide { std.sys.MemFs } {
         std.sys.write_text("a.md", around(ROUGH))?
