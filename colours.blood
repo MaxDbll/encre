@@ -234,7 +234,8 @@ priv fn Colours.markdown_line(mut c: Colours, line: str, mut out: Vec<Paint>) ->
             let text = std.num.min(at + level + 1, n)
             let mark = base
             mark.attr = terminal.ATTR_BOLD
-            out.push(Paint { start: 0, end: text, style: mark, swap: if level == 1 { .Pad } else { .Hide } })
+            // Its marks stay when the others are hidden: they tell the level.
+            out.push(Paint { start: 0, end: text, style: if level == 1 { mark } else { grey() } })
             // The title's own style fills what its inner marks leave.
             let inner: Vec<Paint> = []
             inline_marks(line, text, mut inner)

@@ -9,6 +9,7 @@ What each version brings. The programs are on the [releases page](https://github
 - **A divider is a line** with the Markdown marks shown too. `---` shows when the cursor or the selection is on it.
 - **Alerts and footnotes** are drawn when the marks are hidden: `> [!NOTE]` and the four others of GitHub show their name and colour, `[^1]` a small ¹. With the marks shown, the marks themselves take these colours.
 - **Insert an alert or a footnote** with Ctrl+Space or the Insert menu. An alert goes around the line, the selected lines or the quote at the cursor. A footnote takes the next free number, and the cursor goes to the end of the text to write it.
+- **Titles keep their `#`** when the marks are hidden, in grey, so that their level stays in sight.
 - **Marks inside marks.** `**bold with *italic***`, and code and links inside bold, italic or struck text, show as they do on GitHub.
 
 ## 0.8.0 (2026-12-31)

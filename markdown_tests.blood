@@ -817,8 +817,8 @@ test "the welcome leaves with the first letter, and a title is a label" {
         write_keys(mut e, "# T\n")
         let g = terminal.new_grid(80, 24)
         e.draw(mut g)
-        // A blank on both sides, in place of the mark.
-        assert terminal.cell_text(g, 5, 1) == " " && terminal.cell_text(g, 6, 1) == "T"
+        // Its mark stays, on the label.
+        assert terminal.cell_text(g, 5, 1) == "#" && terminal.cell_text(g, 7, 1) == "T"
         assert !rows_of(mut e, 80, 24)[14].contains("ENCRE")
     }
 }
@@ -1444,7 +1444,7 @@ test "footnotes are small numbers, or a name in brackets" {
     let cases = [
         ("un mot[^12] et[^3].", "un mot¹² et³."), ("dit[^source] là", "dit[source] là"), ("[^4567890]", "⁴⁵⁶⁷⁸⁹⁰"),
         ("[^1]: La note.", "¹ La note."), ("[^été]: La **note**[^2].", "[été] La note²."), ("> [^1]: dedans", "▎ ¹ dedans"),
-        ("**gras[^1]** et *penché[^b]*", "gras¹ et penché[b]"), ("- a[^1]", "• a¹"), ("## Titre[^1]", "Titre¹"),
+        ("**gras[^1]** et *penché[^b]*", "gras¹ et penché[b]"), ("- a[^1]", "• a¹"), ("## Titre[^1]", "## Titre¹"),
         ("a[^1] et [b](c)", "a¹ et b"), ("[^1](c)", "^1"),
         // Not in code, not after a backslash, not without a name.
         ("`a[^1]`", "a[^1]"), ("a\\[^1]", "a[^1]"), ("**a `b[^1]` c[^2]**", "a b[^1] c²"), ("a[^] b[^c d] e[^", "a[^] b[^c d] e[^"),

@@ -249,7 +249,7 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | Alt+←/→ (Option on a Mac) on a picture | make it smaller or larger; the width is kept in the text, as `![name\|400](photo.png)` |
 | A click under a web picture | load it |
 | Ctrl+click on a link, or Alt+Enter in it | open it: a website in your browser, a note or a heading in encre |
-| Ctrl+E | show or hide the marks, as `#` and `**` |
+| Ctrl+E | show or hide the marks, as `**` and `>`. The `#` of titles stay |
 
 ### Mouse
 
@@ -305,7 +305,7 @@ updates = tell
 - `bar`: the menu bar: `burger` for a ≡ that opens it, `always`, or `hover` to show it when the mouse is on the top row
 - `numbers`: `on` or `off`, the line numbers on the left
 - `hint`: `on` shows the main keys at the bottom when encre starts, until the first key or click
-- `marks`: `on` keeps `#`, `**` and the others in sight, in grey; with `off`, only the line you are on shows them
+- `marks`: `on` keeps `#`, `**` and the others in sight, in grey; with `off`, only the line you are on shows them, and titles keep their `#`
 - `glide`: `on` lets the cursor glide to its new place, in the window only; `off` makes it jump
 - `words`: `on` shows how many words the text has, and the selection of it; not for code, nor past 20 MB
 - `colours`: the colours of the window: `system` for light or dark as your system goes, `dark`, `light`, `catppuccin`, `tokyo-night` or `nord`; a terminal keeps its own

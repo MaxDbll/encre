@@ -27,7 +27,7 @@ priv fn painted(ext: str, lines: Vec<str>) -> str {
 
 test "markdown blocks" {
     assert painted("md", ["# Un `mot`"]) == "<# Un `mot`>"
-    assert painted("md", ["## Titre"]) == "<## Titre>"
+    assert painted("md", ["## Titre"]) == "<## > <Titre>"
     assert painted("md", ["#hashtag"]) == ""
     assert painted("md", ["- [x] fait"]) == "<-> <[x]>"
     assert painted("md", ["12. douze"]) == "<12.>"
@@ -116,8 +116,8 @@ test "code and links inside emphasis" {
 }
 
 test "emphasis inside a heading" {
-    assert shown("## Un *deux* **trois *quatre***") == "<bl>Un <bil>deux<bl> trois <bil>quatre"
-    assert shown("## Un *`mot`*") == "<bl>Un <bic>mot"
+    assert shown("## Un *deux* **trois *quatre***") == "## <bl>Un <bil>deux<bl> trois <bil>quatre"
+    assert shown("## Un *`mot`*") == "## <bl>Un <bic>mot"
 }
 
 test "emphasis inside a table cell" {
