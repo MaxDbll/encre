@@ -227,7 +227,7 @@ fn Editor.follow_link(mut e: Editor, to: str) needs { std.sys.Fs } {
         e.open_out = .Some(path)
         return
     }
-    e.leave(.Open { path, heading })
+    e.leave(.Open { path, heading, recent: false })
 }
 
 // --- Headings ---

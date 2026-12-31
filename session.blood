@@ -127,7 +127,7 @@ pub fn Editor.receive(mut e: Editor, paths: Vec<str>) -> Vec<str> needs { std.sy
     let told: Vec<str> = []
     if here is .Some(path) {
         e.note = ""
-        e.leave(.Open { path, heading: "" })
+        e.leave(.Open { path, heading: "", recent: false })
         if !e.note.is_empty() { told.push(e.note.clone()) }
     }
     if left > 0 {

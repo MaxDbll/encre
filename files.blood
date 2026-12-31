@@ -8,8 +8,8 @@ pub struct Recent { pub path: str, pub at: Pos }
 pub enum Next {
     Quit,
     New,
-    /// A file, and the heading to go to when a link named one.
-    Open { path: str, heading: str },
+    /// A file, the heading to go to when a link named one, and whether it comes from the recent ones.
+    Open { path: str, heading: str, recent: bool },
     /// A new file, which is not there yet.
     Create { path: str },
 }
@@ -160,14 +160,14 @@ fn Editor.go_next(mut e: Editor) needs { std.sys.Fs } {
             let fresh = Editor.open("") catch { _ => return }
             e.become(move fresh)
         },
-        .Open { path, heading } => {
+        .Open { path, heading, recent } => {
             let other = Editor.open(path) catch {
                 std.Malformed { .. } => { e.note = e.t("${e.short(path)} n'est pas du texte", "${e.short(path)} is not text"); return },
                 std.sys.IoError { .. } => { e.note = e.t("Impossible d'ouvrir ${e.short(path)}", "Cannot open ${e.short(path)}"); return },
             }
             e.become(move other)
             e.find_place()
-            e.side_follows()
+            e.side_follows(recent)
             if !heading.is_empty() { e.go_heading(heading) }
         },
         .Create { path } => {
@@ -187,7 +187,7 @@ fn Editor.go_next(mut e: Editor) needs { std.sys.Fs } {
             e.drop_name()
             e.become(move fresh)
             let _ = e.reread_side()
-            e.side_follows()
+            e.side_follows(false)
         },
     }
 }
@@ -509,7 +509,7 @@ fn Editor.list_recents(mut e: Editor) needs { std.sys.Fs } {
     let list: Vec<Item> = []
     for r in e.recents {
         if r.path == e.full || !is_there(r.path) { continue }
-        list.push(Item { name: e.short(r.path), hint: "", words: "", act: .File, path: r.path.clone() })
+        list.push(Item { name: e.short(r.path), hint: "", words: "", act: .RecentFile, path: r.path.clone() })
     }
     if list.is_empty() { e.note = e.t("Aucun autre fichier récent", "No other recent file"); return }
     list.push(Item { name: e.t("Effacer cette liste", "Clear this list"), hint: "", words: "", act: .Forget })
@@ -525,7 +525,7 @@ fn Editor.open_last(mut e: Editor) needs { std.sys.Fs } {
     let last = ""
     for r in e.recents { if last.is_empty() && r.path != e.full && is_there(r.path) { last = r.path.clone() } }
     if last.is_empty() { e.note = e.t("Aucun autre fichier récent", "No other recent file"); return }
-    e.leave(.Open { path: last, heading: "" })
+    e.leave(.Open { path: last, heading: "", recent: true })
 }
 
 /// Reads the list. A line is `LINE:COLUMN PATH`, both counted from 0, or only a path.

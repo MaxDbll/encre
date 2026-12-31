@@ -102,7 +102,7 @@ test "copies wait for a rest, but not for ever, and follow the text of the windo
         e.key('x', 0)
         assert e.pump_copy(mut k, 20 * SECOND) == (false, 0) && copies_in("/h/state/unsaved").len() == 1
         // Given up for another file: gone.
-        e.leave(.Open { path: "/h/b.md", heading: "" })
+        e.leave(.Open { path: "/h/b.md", heading: "", recent: false })
         e.key('n', 0)
         assert body(e) == "deux"
         let _ = e.pump_copy(mut k, 21 * SECOND)
@@ -125,7 +125,7 @@ test "copies wait for a rest, but not for ever, and follow the text of the windo
         let m = Keeper.new()
         let _ = m.recover(mut g)
         // Opened from inside, it comes back as well.
-        g.leave(.Open { path: "/h/b.md", heading: "" })
+        g.leave(.Open { path: "/h/b.md", heading: "", recent: false })
         assert g.pump_copy(mut m, 30 * SECOND) == (true, 0) && body(g) == "zdeux"
         g.done = true
         Keeper.leave(move m, g)
@@ -463,7 +463,7 @@ test "the pictures of a text come back with it after a crash, and go when it is 
         let _ = g.pump_copy(mut m, 300 * SECOND)
         assert body(g).is_empty() && pictures_in(COPIES).len() == 2
         g.key('y', terminal.MOD_CTRL)
-        g.leave(.Open { path: "/h/n/b.md", heading: "" })
+        g.leave(.Open { path: "/h/n/b.md", heading: "", recent: false })
         g.key('n', 0)
         assert body(g) == "b"
         let _ = g.pump_copy(mut m, 301 * SECOND)
@@ -479,7 +479,7 @@ test "opening another file after the save, or a crash after it, leaves no kept p
         let k = Keeper.new()
         k.paste_png(mut e, "y")
         save_as(mut e, "/h/n/a.md")
-        e.leave(.Open { path: "/h/n/b.md", heading: "" })
+        e.leave(.Open { path: "/h/n/b.md", heading: "", recent: false })
         let _ = e.pump_copy(mut k, 100 * SECOND)
         assert body(e) == "b" && is_bare(COPIES) && read("/h/n/a-image-1.png") == "y"
         // A new text, and a picture before the next frame: it is not of the text before.

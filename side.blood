@@ -185,8 +185,10 @@ priv fn Editor.show_folder(mut e: Editor, folder: str) needs { std.sys.Fs } {
 }
 
 /// The window has taken a file: the panel keeps its folder when the file is under it, else it shows
-/// the file's. The folders on the way unfold. Over the text, it has done its work.
-fn Editor.side_follows(mut e: Editor) needs { std.sys.Fs } {
+/// the file's. The folders on the way unfold, but not from the user's own folder or above, which hold too
+/// much to work in: the file's folder shows then too. So it does for a `recent` file that was not in the
+/// list already. Over the text, it has done its work.
+fn Editor.side_follows(mut e: Editor, recent: bool) needs { std.sys.Fs } {
     e.drop_name()
     e.side.keys = false
     let top = e.side.folder.clone()
@@ -199,8 +201,11 @@ fn Editor.side_follows(mut e: Editor) needs { std.sys.Fs } {
         up = above(up) catch { _ => break }
         if up != top && !e.side.open.contains(up) { way.push(up.clone()) }
     }
-    let moved = !top.is_empty() && (hidden || !is_under(top, e.full))
-    if moved { e.side = SidePanel { shown: e.side.shown, folder: above(e.full) catch { _ => top_of(e.full) } } }
+    let wide = top == e.home || is_under(top, e.home)
+    let own = above(e.full) catch { _ => top_of(e.full) }
+    let leaves = !way.is_empty() || (recent && wide && own != top)
+    let moved = !top.is_empty() && (hidden || !is_under(top, e.full) || (leaves && (wide || recent)))
+    if moved { e.side = SidePanel { shown: e.side.shown, folder: own } }
     if e.cols < SIDE_BESIDE { e.side.shown = false }
     if !moved { e.side.open.append_cloned(way) }
     if moved || !way.is_empty() { let _ = e.reread_side() }
@@ -254,14 +259,14 @@ priv fn Editor.take_side(mut e: Editor, i: u64) needs { std.sys.Fs } {
     e.side.pick = i
     let it = e.side.rows[i].clone()
     if it.folder { e.fold(i, !it.open); return }
-    if e.is_open_row(i) { e.side_follows(); return }
+    if e.is_open_row(i) { e.side_follows(false); return }
     // Opening a lost file would start an empty text under its name.
     if !is_there(it.path) {
         e.note = e.t("${e.short(it.path)} n'existe plus", "${e.short(it.path)} is no longer there")
         let _ = e.reread_side()
         return
     }
-    e.leave(.Open { path: it.path, heading: "" })
+    e.leave(.Open { path: it.path, heading: "", recent: false })
 }
 
 /// A key while the panel has them. False gives them back to the text and lets the key do its usual work.

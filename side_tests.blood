@@ -48,7 +48,7 @@ priv fn click(mut e: Editor, name: str) needs { std.sys.Fs } {
     assert false
 }
 
-priv fn open_from(mut e: Editor, path: str) needs { std.sys.Fs } { e.leave(.Open { path: path.clone(), heading: "" }) }
+priv fn open_from(mut e: Editor, path: str) needs { std.sys.Fs } { e.leave(.Open { path: path.clone(), heading: "", recent: false }) }
 
 /// The file of settings.
 priv fn kept() -> str needs { std.sys.Fs } { std.sys.Fs.read_text("/h/c/config") catch { _ => "" } }
@@ -212,6 +212,40 @@ test "a file under the folder keeps it, another changes it" {
         open_from(mut e, "/h/notes/idees.md")
         assert e.side.rows.is_empty() && e.side.folder == "/h/notes"
         assert is_under("/", "/a") && is_under("/a", "/a/b") && !is_under("/a", "/ab") && !is_under("/a", "/a")
+    }
+}
+
+test "a recent file shows its own folder, unless the list already has it" {
+    provide { std.sys.MemFs } {
+        let e = notes(100)
+        e.recents_file = "/h/s/recents"
+        std.sys.Fs.make_dir_all("/h/s")?
+        std.sys.write_text("/h/s/recents", "0:0 /h/notes/recettes/crepes.md\n0:0 /h/notes/idees.md\n")?
+        e.key(F4, 0)
+        // By the menu, from a folder that is folded there.
+        e.key('r', CTRL)
+        write_keys(mut e, "crepes")
+        e.key(terminal.KEY_ENTER, 0)
+        assert shelf_text(e) == "~/notes/recettes [crepes.md]"
+        // Unfolded in the list, it stays there.
+        e.side.folder = "/h/notes"
+        e.side.open = ["/h/notes/recettes"]
+        let _ = e.reread_side()
+        e.leave(.Open { path: "/h/notes/idees.md", heading: "", recent: true })
+        e.leave(.Open { path: "/h/notes/recettes/crepes.md", heading: "", recent: true })
+        assert shelf_text(e).starts_with("~/notes ") && shelf_text(e).contains("▾recettes/ [crepes.md]")
+        // From the user's own folder, which holds everything, never, and nor does another way to open unfold it.
+        for (recent, open) in [(true, true), (true, false), (false, false)] {
+            e.side = SidePanel { shown: true, folder: "/h", open: if open { ["/h/notes", "/h/notes/recettes"] } else { [] } }
+            let _ = e.reread_side()
+            e.leave(.Open { path: "/h/notes/recettes/crepes.md", heading: "", recent })
+            assert shelf_text(e) == "~/notes/recettes [crepes.md]"
+        }
+        // A click in the list keeps it.
+        e.side = SidePanel { shown: true, folder: "/h", open: ["/h/notes"] }
+        let _ = e.reread_side()
+        click(mut e, "idees.md")
+        assert shelf_text(e).starts_with("~ ") && shelf_text(e).contains("[idees.md]")
     }
 }
 
@@ -582,7 +616,7 @@ test "a question or a message too long for the room beside the panel takes the w
             let e = notes(cols)
             e.flip_side(false)
             write_keys(mut e, "x")
-            e.leave(.Open { path: "/h/notes/Courses.md", heading: "" })
+            e.leave(.Open { path: "/h/notes/Courses.md", heading: "", recent: false })
             let g = terminal.new_grid(cols, 24)
             e.draw(mut g)
             let fits = cols - e.beside() > wide_of(ask)
