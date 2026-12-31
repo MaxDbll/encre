@@ -988,13 +988,13 @@ fn note_to_count(marks: bool) -> Editor {
     e
 }
 
-fn count_all(mut e: Editor) {
+fn count_all(mut e: Editor) needs { std.sys.Fs } {
     let _ = e.part()
-    while e.count_rows(7) {}
+    while e.count_rows(7) { let _ = e.read_size() }
 }
 
 /// Whether what was kept through the edits is what a new count finds.
-fn counts_right(mut e: Editor) -> bool {
+fn counts_right(mut e: Editor) -> bool needs { std.sys.Fs } {
     count_all(mut e)
     let kept = e.tally.rows.clone()
     let total = e.tally.total
@@ -1022,6 +1022,92 @@ test "the bar at the right keeps its size and goes evenly past pictures and long
             }
             assert e.part() is .Some((at, _)) && (at + size - 1.0).abs() < 0.0001
             assert e.roll(true) && e.part() is .Some((end, same)) && same == size && (end + size - 1.0).abs() < 0.0001
+        }
+    }
+}
+
+fn flat(w: u32, h: u32) -> image.Image { image.Image { w, h, pixels: Vec.filled<u8>(w.to_u64() * h.to_u64() * 4, 255) } }
+
+/// The file of a white JPEG, `start` being what comes after the first two bytes.
+fn white_jpeg(w: u32, h: u32, start: [u8]) -> Vec<u8> fails { image.Error } {
+    let made = image.jpeg_encode(flat(w, h), 80)?
+    let out: Vec<u8> = []
+    for i in 0..2u64 { out.push(made[i]) }
+    for b in start { out.push(b) }
+    for i in 2..made.len() { out.push(made[i]) }
+    out
+}
+
+test "the size of a picture is known before it is loaded, and is the same after" {
+    provide { std.sys.MemFs } {
+        // Turned a quarter, as phones do.
+        let turned = b"\xff\xe1\x00\x22Exif\x00\x00II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00"
+        let files: Vec<(str, Vec<u8>)> = [
+            ("/a.png", image.png_encode(flat(1501, 40))?),
+            ("/b.jpg", white_jpeg(333, 101, b"")?),
+            ("/c.jpg", white_jpeg(1501, 77, b"")?),
+            ("/d.jpg", white_jpeg(2903, 45, turned)?),
+            ("/e.jpg", white_jpeg(6001, 21, turned)?),
+            ("/f.ppm", image.ppm_encode(flat(1601, 33))?),
+            ("/g.tga", image.tga_encode(flat(1601, 33))?),
+            ("/h.gif", image.gif_encode(flat(1601, 33))?),
+            ("/i.webp", image.webp_encode(flat(1601, 33))?),
+            ("/j.bmp", image.bmp_encode(flat(1601, 33))?),
+            ("/k.qoi", image.qoi_encode(flat(1601, 33))?),
+        ]
+        for (path, bytes) in files {
+            std.sys.Fs.write(path, bytes.clone())?
+            let e = Editor.new("a\n![x]($path)\nb", "/n.md", 60, 20)
+            e.cell_w = 10
+            e.cell_h = 20
+            count_all(mut e)
+            assert e.tally.sizes.len() == 1 && e.pics.is_empty()
+            let total = e.tally.total
+            let _ = rows_of(mut e, 60, 20)
+            assert e.load_picture() is .Some(_)
+            assert "$path ${e.tally.sizes[0].w} ${e.tally.sizes[0].h}" == "$path ${e.pics[0].w} ${e.pics[0].h}"
+            count_all(mut e)
+            assert e.tally.total == total && total > 3
+        }
+    }
+}
+
+test "the bar at the right keeps its size on the first way down a note with pictures" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/wide.png", image.png_encode(image.Image { w: 800, h: 300, pixels: Vec.filled<u8>(960_000, 9) })?)?
+        std.sys.Fs.write("/tall.jpg", white_jpeg(300, 420, b"")?)?
+        std.sys.write_text("/none.png", "no picture")?
+        let text = ""
+        for src in ["wide.png", "tall.jpg", "gone.png", "none.png", "https://a.b/c.png", "tall.jpg"] {
+            text.push("# Title\n\nsome words\n\n![|250]($src)\n\n![]($src)\n\n```\n![](wide.png)\n```\n\n")
+        }
+        for marks in [true, false] {
+            let e = Editor.new(text, "/n.md", 80, 24)
+            e.in_window = true
+            e.spare = 1
+            e.prefs.marks = marks
+            e.cell_w = 10
+            e.cell_h = 20
+            let _ = rows_of(mut e, 80, 25)
+            count_all(mut e)
+            // Nothing is loaded for it.
+            assert e.tally.sizes.len() == 4
+            for i in 0..e.pics.len() { assert e.pics[i].state == .Wanted }
+            let .Some((_, size)) = e.part() else { assert false; return }
+            let step = e.row_part()
+            e.rolling = true
+            let row: f32 = 0.0
+            while e.roll(true) {
+                row += 1.0
+                let _ = rows_of(mut e, 80, 25)
+                while e.wants_picture() {
+                    assert e.part() is .Some((_, same)) && same == size
+                    let _ = e.load_picture()
+                }
+                let _ = rows_of(mut e, 80, 25)
+                assert e.part() is .Some((at, same)) && same == size && (at - std.num.min(row * step, 1.0 - size)).abs() < 0.0001
+            }
+            assert e.pics.len() == 10 && !e.has_to_count()
         }
     }
 }

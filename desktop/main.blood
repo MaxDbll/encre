@@ -6,6 +6,8 @@ priv const HEIGHT: f32 = 600.0
 priv const BAR: f32 = 2.0
 /// How long the rows of a long text are counted for after each frame, until all are.
 priv const COUNT_NS: u64 = 2_000_000
+/// How many files of pictures tell their size in that time, at the most.
+priv const COUNT_FILES: u64 = 4
 /// The rows of the drawing under those of the window. They show only while the text moves.
 priv const SPARE: u64 = 1
 
@@ -635,7 +637,10 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         }
         if editor.has_to_count() {
             let from = std.sys.Clock.now()
-            while editor.count_rows(16) && std.sys.Clock.now() - from < COUNT_NS {}
+            let files: u64 = 0
+            while editor.count_rows(16) && files < COUNT_FILES && std.sys.Clock.now() - from < COUNT_NS {
+                if editor.read_size() { files += 1 }
+            }
             if !editor.has_to_count() {
                 face.rail.part = editor.part()
                 face.rail.row = editor.row_part()
