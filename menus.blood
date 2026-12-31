@@ -186,6 +186,7 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
         .Fonts => e.open_fonts(),
         .UseFont => if e.in_window {
             e.prefs.font = it.path.clone()
+            e.font_chosen = true
             e.write_config()
         },
         .Sizes => e.open_sizes(.Larger),

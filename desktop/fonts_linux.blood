@@ -18,12 +18,33 @@ priv fn linux_families(out: str) -> Vec<str> {
     let names: Vec<str> = []
     for line in out.lines() {
         let fields = line.split("\t")
-        if fields.len() == 2 && fixed_spacing(fields[0]) { names.push(fields[1].clone()) }
+        if fields.len() == 2 && fixed_spacing(fields[0], fields[1]) { names.push(fields[1].clone()) }
     }
     names
 }
 
-priv fn fixed_spacing(spacing: str) -> bool { spacing == "100" || spacing == "110" }
+priv fn fixed_spacing(spacing: str, family: str) -> bool {
+    if spacing == "100" || spacing == "110" { return true }
+    if spacing != "" && spacing != "90" { return false }
+    // A word or camel-case part, as in Noto Sans Mono and JetBrainsMono. The window checks the width.
+    let from: u64 = 0
+    let previous: u8 = 0
+    for at in 0..family.len() + 1 {
+        let c = if at < family.len() { family.byte(at) } else { 0u8 }
+        let upper = c >= 'A' && c <= 'Z'
+        let word = upper || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 128
+        let camel = upper && previous >= 'a' && previous <= 'z'
+        if !word || camel {
+            if from < at {
+                let part = std.text.lower(family[from..at])
+                if part == "mono" || part == "code" || part == "console" || part == "typewriter" { return true }
+            }
+            from = if word { at } else { at + 1 }
+        }
+        previous = c
+    }
+    false
+}
 
 /// Look up just the chosen family. The list of families is only needed by the menu.
 fn linux_styles(family: str) -> Option<FontStyles> needs { std.sys.Process } {
@@ -38,7 +59,7 @@ priv fn linux_members(family: str, out: str) -> Option<FontStyles> {
     let bold_italic: (i64, str) = (1000, "")
     for line in out.lines() {
         let fields = line.split("\t")
-        if fields.len() != 5 || std.text.lower(fields[0]) != wanted || !fixed_spacing(fields[1]) { continue }
+        if fields.len() != 5 || std.text.lower(fields[0]) != wanted || !fixed_spacing(fields[1], fields[0]) { continue }
         if fields[2] == "0" { regular = true; continue }
         if !encre.font_name(fields[4]) { continue }
         let weight = std.num.parse_i64(fields[3]) catch { _ => continue }
@@ -52,15 +73,16 @@ priv fn linux_members(family: str, out: str) -> Option<FontStyles> {
     if regular { .Some(FontStyles { regular: family.clone(), italic: italic.1.clone(), bold_italic: bold_italic.1.clone() }) } else { .None }
 }
 
-test "Fontconfig lists families with fixed spacing only" {
-    let names = sorted_fonts(linux_families("100\tMaple Mono\n90\tDual\n110\tTerminal\n100\tMaple Mono\n100\tmaple mono\n\tProportional\n100\t/tmp/font\n"))
-    let expected: Vec<str> = ["Maple Mono", "Terminal"]
+test "Fontconfig lists fixed spacing and named dual-width families" {
+    let names = sorted_fonts(linux_families("\tFiraCode\n\tJetBrainsMono Nerd Font\n90\tNoto Sans Mono CJK JP\n90\tDraft-Console\n\tExample Typewriter\n90\tDual\n110\tTerminal\n100\tMaple Mono\n100\tmaple mono\n\tMonotype\n\tMonoton\n\tMonospaced\n\tNoto Sans CJK JP\n0\tOther Mono\n"))
+    let expected: Vec<str> = ["Draft-Console", "Example Typewriter", "FiraCode", "JetBrainsMono Nerd Font", "Maple Mono", "Noto Sans Mono CJK JP", "Terminal"]
     assert names == expected
 }
 
 test "Fontconfig styles stay in the chosen family" {
-    let out = "Mono\t100\t0\t80\tMono-Regular\nOther\t100\t100\t80\tOther-Italic\nMono\t100\t100\t80\tMono-Italic\nMono\t100\t100\t200\tMono-BoldItalic\n"
+    let out = "Mono\t\t0\t80\tMono-Regular\nOther\t100\t100\t80\tOther-Italic\nMono\t90\t100\t80\tMono-Italic\nMono\t100\t100\t200\tMono-BoldItalic\nMonoton\t90\t0\t80\tMonoton-Regular\n"
     let .Some(styles) = linux_members("Mono", out) else { assert false; return }
     assert styles.regular == "Mono" && styles.italic == "Mono-Italic" && styles.bold_italic == "Mono-BoldItalic"
     assert linux_members("Missing", out).is_none()
+    assert linux_members("Monoton", out).is_none()
 }

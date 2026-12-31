@@ -422,10 +422,15 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         }
         if count == 0 { editor.keep_size() }
         let old_size = face.pane.term.size()
-        let font_changed = editor.prefs.font != face.font
+        let font_chosen = std.mem.take(mut editor.font_chosen)
+        let font_changed = font_chosen || editor.prefs.font != face.font
         if font_changed {
             face.font = editor.prefs.font.clone()
-            face.set_faces(window_faces(mut window, face.font, face.system_bold))
+            let fonts = window_faces(mut window, face.font, face.system_bold)
+            face.set_faces(fonts)
+            if font_chosen && !face.font.is_empty() && fonts.mono == ui.FACE_MONO {
+                editor.note = if editor.prefs.english { "${face.font} is not fixed-width" } else { "${face.font} n'a pas une largeur fixe" }
+            }
         }
         if font_changed || editor.prefs.size != face.size || editor.prefs.spacing != face.spacing {
             face.size = editor.prefs.size

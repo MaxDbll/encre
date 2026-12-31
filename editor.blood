@@ -65,6 +65,8 @@ pub struct Editor {
     pub recents_file: str = "",
     pub remembered: str = "",
     pub prefs: Prefs = Prefs {},
+    /// Whether the window should try the font just chosen in the menu.
+    pub font_chosen: bool = false,
     /// Whether the button went down on a to-do box.
     pub ticked: bool = false,
     /// Whether the main keys show at the bottom, until the first key or click.

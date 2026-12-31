@@ -993,7 +993,7 @@ test "the window font list opens lazily, filters, and saves the family" {
         write_keys(mut e, "nim")
         assert e.menu is .Some(m) && m.items().len() == 1
         e.key(terminal.KEY_ENTER, 0)
-        assert e.prefs.font == "Nimbus Mono PS"
+        assert e.prefs.font == "Nimbus Mono PS" && e.font_chosen
         let saved = std.sys.Fs.read_text(e.config_file)?
         assert saved.contains("font = Nimbus Mono PS\n")
 
@@ -1004,11 +1004,16 @@ test "the window font list opens lazily, filters, and saves the family" {
         f.write_config()
         f.in_window = true
         f.read_config()
-        assert f.prefs.font == "Nimbus Mono PS"
+        assert f.prefs.font == "Nimbus Mono PS" && !f.font_chosen
         f.list_commands()
         write_keys(mut f, "police\n")
         f.show_fonts(["Nimbus Mono PS"])
         assert f.menu is .Some(m) && m.pick == 1
+        f.key(terminal.KEY_ENTER, 0)
+        assert f.prefs.font == "Nimbus Mono PS" && f.font_chosen
+        f.list_commands()
+        write_keys(mut f, "police\n")
+        f.show_fonts(["Nimbus Mono PS"])
         f.key(terminal.KEY_UP, 0)
         f.key(terminal.KEY_ENTER, 0)
         assert f.prefs.font == ""
