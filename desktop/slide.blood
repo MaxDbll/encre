@@ -1,0 +1,48 @@
+/// The folder panel's passage from one edge to the other.
+namespace encre_desktop
+
+priv const SLIDE_NS: u64 = 160_000_000
+
+@derive(Copy)
+struct Slide {
+    from: f32,
+    open: bool,
+    since: u64,
+}
+
+/// The fraction of the panel in sight.
+fn Slide.at(s: Slide, now: u64) -> f32 {
+    let left = 1.0 - std.num.min(now.saturating_sub(s.since), SLIDE_NS).to_f32() / SLIDE_NS.to_f32()
+    let to = if s.open { 1.0 } else { 0.0 }
+    to + (s.from - to) * left * left * left
+}
+
+fn Slide.ended(s: Slide, now: u64) -> bool {
+    now.saturating_sub(s.since) >= SLIDE_NS
+}
+
+fn slide_turn(was: Option<Slide>, open: bool, now: u64) -> Option<Slide> {
+    let to = if open { 1.0 } else { 0.0 }
+    let from = if was is .Some(s) { s.at(now) } else { 1.0 - to }
+    if from == to { .None } else { .Some(Slide { from, open, since: now }) }
+}
+
+fn Face.stop_slide(mut face: Face) {
+    face.slide = .None
+    face.leaving = .None
+    face.shown = 1.0
+    face.slide_cols = 0
+}
+
+fn Face.flip(mut face: Face, editor: encre.Editor, was_beside: u64, now: u64) {
+    let open = editor.side_cols() >= 4
+    if !open && face.shelf.is_none() { face.stop_slide(); return }
+    face.slide = slide_turn(face.slide, open, now)
+    let .Some(s) = face.slide else { face.stop_slide(); return }
+    face.shown = s.at(now)
+    face.slide_cols = if open { editor.beside() } else { was_beside }
+    if open {
+        face.shelf = editor.shelf()
+        face.leaving = .None
+    } else { face.leaving = std.mem.take(mut face.shelf) }
+}

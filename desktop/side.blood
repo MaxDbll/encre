@@ -61,14 +61,21 @@ fn Mouse.drop_edge(mut mouse: Mouse, mut editor: encre.Editor) needs { std.sys.F
     if std.mem.take(mut mouse.edge) is .Some(grip) { editor.keep_edge(grip.was) }
 }
 
-priv fn draw_shelf(face: Face, shelf: encre.Shelf, mut view: ui.View<u8>) {
+priv fn paint_shelf(face: Face, shelf: Option<encre.Shelf>, box: ui.Box, mut view: ui.View<u8>) {
+    if face.shown > 0.0 && shelf is .Some(panel) {
+        view.col("shelf", box) { mut view => draw_shelf(face, panel, face.shown, mut view) }
+    }
+}
+
+priv fn draw_shelf(face: Face, shelf: encre.Shelf, shown: f32, mut view: ui.View<u8>) {
     let light = face.look == .Light
     let coat = coat_of(face.pane.theme, light)
     let m = face.pane.metrics
     let (w, h) = (m.cell_w, m.cell_h)
     let place = shelf_rect(m, shelf, face.screen.grid.rows, face.height)
-    let _ = view.paint_rect(ui.PaintRect { at: place, fill: ui.Color.mix_srgb(of(face.pane.theme.bg), coat.text, 0.035) })
-    let _ = view.paint_rect(ui.PaintRect { at: edge_line(face, shelf), fill: coat.edge })
+    let x = place.w * (shown - 1.0)
+    let _ = view.paint_rect(ui.PaintRect { at: place.offset(x, 0.0), fill: ui.Color.mix_srgb(of(face.pane.theme.bg), coat.text, 0.035) })
+    let _ = view.paint_rect(ui.PaintRect { at: edge_line(face, shelf).offset(x, 0.0), fill: coat.edge })
     let dots: Vec<Dot> = []
     for r in 0..shelf.lines.len() {
         let y = m.pad_y + (shelf.top + r).to_f32() * h
@@ -76,13 +83,13 @@ priv fn draw_shelf(face: Face, shelf: encre.Shelf, mut view: ui.View<u8>) {
         let picked = shelf.pick == .Some(r)
         if on || picked {
             let _ = view.paint_rect(ui.PaintRect {
-                at: ui.Rect.new(INSET, y, place.w - 2.0 * INSET - 1.0, h), radius: 6.0,
+                at: ui.Rect.new(x + INSET, y, place.w - 2.0 * INSET - 1.0, h), radius: 6.0,
                 fill: if on { coat.red } else { coat.edge }, border_w: if picked { 1.5 } else { 0.0 }, border_color: coat.text,
             })
         }
         for bit in shelf.lines[r].bits {
             let color = if on { coat.on } else if bit.ink == .Faint { coat.faint } else { coat.text }
-            write(face, mut view, bit.text, m.pad_x + bit.col.to_f32() * w, y, h, color, on || r == 0, mut dots)
+            write(face, mut view, bit.text, x + m.pad_x + bit.col.to_f32() * w, y, h, color, on || r == 0, mut dots)
         }
     }
     draw_dots(dots, true, mut view)

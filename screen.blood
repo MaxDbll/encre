@@ -407,7 +407,7 @@ pub fn Editor.part(mut e: Editor) -> Option<(f32, f32)> {
 }
 
 /// Scrolls as little as possible to show the cursor.
-priv fn Editor.follow(mut e: Editor) {
+fn Editor.follow(mut e: Editor) {
     let rows = e.text_rows()
     let cur = e.cur
     if e.wraps() {
@@ -852,6 +852,21 @@ pub fn Editor.draw_head(e: Editor, mut g: terminal.Grid) {
     }
     if e.prefs.infos == .Top { e.draw_infos(mut g, 0, grey()) }
     e.draw_top(mut g)
+}
+
+/// The panel travels over a full-width drawing. Keep the final view for input.
+pub fn Editor.draw_slide(mut e: Editor, mut g: terminal.Grid) -> Option<(u64, u64)> {
+    e.follow()
+    let (top, skip, left, table_left) = (e.top, e.skip, e.left, e.table_left)
+    e.side.wide_body = true
+    e.draw(mut g)
+    let drop = e.drop_place()
+    e.side.wide_body = false
+    e.top = top
+    e.skip = skip
+    e.left = left
+    e.table_left = table_left
+    drop
 }
 
 /// Paints the whole screen into `g`. The terminal only receives what changed.

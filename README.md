@@ -306,7 +306,7 @@ updates = tell
 - `numbers`: `on` or `off`, the line numbers on the left
 - `hint`: `on` shows the main keys at the bottom when encre starts, until the first key or click
 - `marks`: `on` keeps `#`, `**` and the others in sight, in grey; with `off`, only the line you are on shows them, and titles keep their `#`
-- `glide`: `on` lets the cursor glide to its new place, in the window only; `off` makes it jump
+- `glide`: `on` lets the cursor glide and the folder panel slide open and shut in the window
 - `words`: `on` shows how many words the text has, and the selection of it; not for code, nor past 20 MB
 - `colours`: the colours of the window: `system` for light or dark as your system goes, `dark`, `light`, `catppuccin`, `tokyo-night` or `nord`; a terminal keeps its own
 - `folder`: `on` shows the panel of the folder when the window opens
