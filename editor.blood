@@ -5,7 +5,7 @@ namespace encre
 pub enum Prompt { None, Find, With, Goto, Link, RenamePicture { path: str }, Leave }
 
 /// The same as in `package.blood`, which a program cannot read once built. A test compares them.
-pub const VERSION: str = "0.7.0"
+pub const VERSION: str = "0.8.0"
 pub const SITE: str = "https://github.com/MaxDbll/encre"
 
 /// What is told over the text, until a key or a click.
