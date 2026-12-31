@@ -91,3 +91,34 @@ test "wheel steps retain their cell and direction" {
     let event = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: 0, a: 0, b: -24 * 16, t_ns: 1 }
     assert mouse_event(mut mouse, event, metrics, size) == .Some((terminal.MOUSE_SCROLL_DOWN, 2u64, 1u64, 0u8))
 }
+
+test "window motion within a drawn table cell leaves the clicked byte unselected" {
+    provide { std.sys.MemFs } {
+        let editor = encre.Editor.new("above\n| **City** | Text |\n| -- | -- |\n| Lyon | mots |\nbelow", "a.md", 40, 12)
+        editor.in_window = true
+        let g = terminal.new_grid(40, 12)
+        editor.draw(mut g)
+        let col: u64 = 14
+        let row: u64 = 4
+        assert terminal.cell_text(g, col, row) == "m"
+        let metrics = ui.terminal.CellMetrics { cell_w: 8.0, cell_h: 16.0, ..ui.terminal.CellMetrics.default_mono() }
+        let size = vt.GridSize.new(12, 40)
+        let mouse = Mouse {}
+        let x = metrics.pad_x + col.to_f32() * metrics.cell_w + 2.0
+        let y = metrics.pad_y + row.to_f32() * metrics.cell_h + 4.0
+        let down = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 1 }
+        for event in [down, ui.engine.HostEvent { kind: ui.engine.EV_MOVE, a: down.a + 32, ..down },
+                      ui.engine.HostEvent { kind: ui.engine.EV_UP, a: down.a + 32, ..down }] {
+            let .Some((kind, at, line, mods)) = mouse_event(mut mouse, event, metrics, size) else { assert false; return }
+            editor.mouse(kind, at, line, mods, event.t_ns)
+            editor.draw(mut g)
+            assert editor.cur == encre.Pos { line: 3, col: 9 } && editor.anchor.is_none()
+            if event.kind != ui.engine.EV_UP {
+                assert g.cursor_col == col && g.cursor_row == row
+                assert terminal.cell_text(g, 5, row) == "│"
+            } else { assert terminal.cell_text(g, 5, row) == "|" }
+        }
+        editor.key('X', 0)
+        assert editor.doc.lines[3] == "| Lyon | Xmots |"
+    }
+}

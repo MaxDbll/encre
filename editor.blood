@@ -12,6 +12,10 @@ pub const SITE: str = "https://github.com/MaxDbll/encre"
 @derive(Copy, Eq)
 pub enum Panel { None, Keys, Update, About }
 
+/// The cursor and selection that decided which tables were raw at the press.
+@derive(Copy)
+struct MouseHold { cur: Pos, sel: Option<(Pos, Pos)>, left: u64, cell: Option<(u64, u64)> }
+
 pub struct Editor {
     pub doc: Doc,
     pub path: str,
@@ -40,6 +44,7 @@ pub struct Editor {
     priv table_room: u64 = 0,
     priv table_changes: u64 = 0,
     priv table_left: u64 = 0,
+    priv mouse_hold: Option<MouseHold> = .None,
     priv row_left: u64 = 0,
     priv one_table_row: bool = false,
     priv table_frame: Option<(TableBlock, u64)> = .None,
@@ -764,6 +769,7 @@ fn shorter(s: str) -> str { s[0..prev_cluster(s, s.len())].clone() }
 fn is_text(code: u32) -> bool { code >= 32 && code != 127 && !(code >= 0xE000 && code <= 0xF8FF) }
 
 pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
+    e.end_mouse()
     let f3 = code == terminal.KEY_F1 + 2
     let f1 = code == terminal.KEY_F1
     // GNOME's terminals keep F10 for their own menu.
@@ -948,9 +954,13 @@ priv fn Editor.at_cell(mut e: Editor, col: u64, row: u64) -> Pos {
     e.under(std.num.min(row - e.head(), e.text_rows() - 1), e.left + if col > gut { col - gut } else { 0u64 })
 }
 
+/// Drops the table display held by a press.
+pub fn Editor.end_mouse(mut e: Editor) { e.mouse_hold = .None }
+
 /// The right button in a table opens its menu on the cell under the mouse. On a picture from another
 /// folder, it opens what can be done to it.
 pub fn Editor.right_click(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
+    defer e.end_mouse()
     if e.panel != .None || !(e.prompt is .None) { return }
     e.menu = .None
     let head = e.head()
@@ -972,6 +982,16 @@ pub fn Editor.right_click(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs 
 
 pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: u64) needs { std.sys.Fs } {
     let press = kind == terminal.MOUSE_PRESS
+    let drag = kind == terminal.MOUSE_DRAG
+    if kind == terminal.MOUSE_RELEASE { e.end_mouse(); return }
+    // A terminal can miss a release. Read the new press on the old frame before ending its hold.
+    let old: Option<Pos> = .None
+    if press {
+        if e.mouse_hold.is_some() && e.menu.is_none() && e.panel == .None && e.prompt is .None &&
+            row >= e.head() && row < e.head() + e.text_rows() { old = .Some(e.at_cell(col, row)) }
+        e.end_mouse()
+    }
+    if drag && (e.mouse_hold is .None || (e.mouse_hold is .Some(held) && held.cell == .Some((col, row)))) { return }
     if kind == terminal.MOUSE_MOVE { e.hover(col, row); return }
     e.over_top = row == 0
     if e.shows_hint() || e.shows_news() {
@@ -992,9 +1012,11 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
         }
         return
     }
-    if kind == terminal.MOUSE_SCROLL_UP { e.scroll(false) }
-    else if kind == terminal.MOUSE_SCROLL_DOWN { e.scroll(true) }
-    else if (press || kind == terminal.MOUSE_DRAG) && e.prompt is .None {
+    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+        if e.mouse_hold is .Some(held) { e.mouse_hold = .Some(MouseHold { cell: .None, ..held }) }
+        e.scroll(kind == terminal.MOUSE_SCROLL_DOWN)
+    }
+    else if (press || drag) && e.prompt is .None {
         let head = e.head()
         if row < head && press {
             if e.bar_press(col) { return }
@@ -1008,7 +1030,7 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
             if e.prefs.infos == .Bottom && e.on_lang(col) { e.list_langs() }
             return
         }
-        let p = e.at_cell(col, std.num.max(row, head))
+        let p = old ?? e.at_cell(col, std.num.max(row, head))
         if press && e.on_pic && e.pic is .Some(i) && e.ask_picture(i) { return }
         // The hand may shake while it ticks a box: that selects nothing.
         if press { e.ticked = false } else if e.ticked { return }
@@ -1021,6 +1043,9 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
                 return
             }
         }
+        let cell: Option<(u64, u64)> = .Some((col, row))
+        if e.mouse_hold is .Some(held) { e.mouse_hold = .Some(MouseHold { cell, ..held }) }
+        else { e.mouse_hold = .Some(MouseHold { cur: e.cur, sel: e.range(), left: e.table_left, cell }) }
         if press && mods & terminal.MOD_CTRL != 0 && link_at(e.doc.lines[p.line], p.col) is .Some(to) {
             e.go(p, false)
             // Moving before the button goes up selects nothing.
@@ -1028,7 +1053,7 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
             e.follow_link(to)
             return
         }
-        if kind == terminal.MOUSE_DRAG || mods & terminal.MOD_SHIFT != 0 {
+        if drag || mods & terminal.MOD_SHIFT != 0 {
             e.go(p, true)
             return
         }

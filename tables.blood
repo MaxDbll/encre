@@ -97,7 +97,8 @@ priv fn draw_cell(mut out: Vec<Piece>, cell: TableCell, width: u64, side: Side) 
     } else { used = cell.width }
     let spare = width - used
     let before = table_pad(side, spare)
-    table_blanks(mut out, before + 1, cell.from)
+    let start = if n > 0 { cell.pieces[0].at } else { cell.from }
+    table_blanks(mut out, before + 1, start)
     for i in 0..n { out.push(cell.pieces[i]) }
     if cut {
         let p: Piece = cell.pieces[n]
@@ -105,7 +106,8 @@ priv fn draw_cell(mut out: Vec<Piece>, cell: TableCell, width: u64, side: Side) 
         style.fg = grey().fg
         out.push(table_piece(p.at, cell.to, 1, style, .Ellipsis))
     }
-    table_blanks(mut out, spare - before + 1, cell.to)
+    let end = if cut || n == 0 { cell.to } else { cell.pieces[n - 1].end }
+    table_blanks(mut out, spare - before + 1, end)
 }
 
 /// Lays out a checked header, separator and body.
@@ -238,8 +240,9 @@ fn Editor.table_drawing(mut e: Editor, t: TableBlock, room: u64) {
 }
 
 fn Editor.table_active(e: Editor, t: TableBlock) -> bool {
-    if e.cur.line >= t.first && e.cur.line <= t.last { return true }
-    if e.range() is .Some((a, b)) {
+    let (cur, sel) = if e.mouse_hold is .Some(held) { (held.cur, held.sel) } else { (e.cur, e.range()) }
+    if cur.line >= t.first && cur.line <= t.last { return true }
+    if sel is .Some((a, b)) {
         return a.line <= t.last && (b.line > t.first || (b.line == t.first && b.col > 0))
     }
     false

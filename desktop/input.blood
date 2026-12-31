@@ -10,6 +10,11 @@ struct Mouse {
     tracker: ui.terminal.InputTracker = ui.terminal.InputTracker.new(),
 }
 
+fn Mouse.end_drag(mut mouse: Mouse) {
+    mouse.held = false
+    mouse.selecting = false
+}
+
 priv fn Mouse.locate(mut mouse: Mouse, event: ui.engine.HostEvent) {
     mouse.x = event.a.to_f32() / 16.0
     mouse.y = event.b.to_f32() / 16.0
@@ -81,8 +86,7 @@ fn mouse_event(mut mouse: Mouse, event: ui.engine.HostEvent, metrics: ui.termina
             .Some((terminal.MOUSE_PRESS, col, row, modifiers(mods)))
         },
         .Some(.PointerUp { button: .Left, col, row, mods, .. }) => {
-            mouse.held = false
-            mouse.selecting = false
+            mouse.end_drag()
             .Some((terminal.MOUSE_RELEASE, col, row, modifiers(mods)))
         },
         .Some(.PointerMove { col, row, mods, .. }) => {
@@ -109,6 +113,7 @@ priv fn input(mut editor: encre.Editor, mut mouse: Mouse, mut typing: Typing, me
     }
     if typing.must_settle(event) { typing.settle(mut editor, mut window) }
     if editor_key(event, std.os.target()) is .Some((code, mods)) {
+        mouse.end_drag()
         editor.key(code, mods)
         return true
     }
@@ -116,6 +121,8 @@ priv fn input(mut editor: encre.Editor, mut mouse: Mouse, mut typing: Typing, me
         let text = ui.field_ime_text(window.host_handle(), event)
         let composed = !typing.text.is_empty()
         typing.compose("", 0)
+        mouse.end_drag()
+        editor.end_mouse()
         write_text(mut editor, text)
         return composed || !text.is_empty()
     }
@@ -124,11 +131,12 @@ priv fn input(mut editor: encre.Editor, mut mouse: Mouse, mut typing: Typing, me
         return true
     }
     if event.kind == ui.engine.EV_DOWN && ui.engine.button_from_mods(event.mods) == .Right {
+        mouse.end_drag()
         mouse.locate(event)
         let mods = ui.terminal.mods_from_host(event.mods)
         let (col, row) = metrics.hit_cell(mouse.x, mouse.y, vt.GridSize.new(editor.rows, editor.cols))
         if !mods.ctrl { editor.right_click(col, row) }
-        else { editor.mouse(terminal.MOUSE_PRESS, col, row, modifiers(mods), now) }
+        else { editor.mouse(terminal.MOUSE_PRESS, col, row, modifiers(mods), now); editor.end_mouse() }
         return true
     }
     if event.kind != ui.engine.EV_DOWN && event.kind != ui.engine.EV_UP &&

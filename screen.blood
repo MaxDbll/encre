@@ -81,7 +81,8 @@ fn Editor.lay(mut e: Editor, line: u64, raw: bool, display: bool = false) {
                     e.table_frame = .Some((table, drawing.width))
                     return
                 }
-                if e.cur.line >= table.first && e.cur.line <= table.last { e.row_left = e.table_left }
+                let (cur, left) = if e.mouse_hold is .Some(held) { (held.cur, held.left) } else { (e.cur, e.table_left) }
+                if cur.line >= table.first && cur.line <= table.last { e.row_left = left }
             }
         }
         raw = true
@@ -142,12 +143,15 @@ fn Editor.height(mut e: Editor, line: u64) -> u64 {
 fn Editor.spot(e: Editor, col: u64) -> (u64, u64) {
     let row: u64 = 0
     let x: u64 = 0
+    let edge: Option<u64> = .None
     for i in 0..e.cells.len() {
         if row + 1 < e.starts.len() && e.starts[row + 1] == i { row += 1; x = e.hang }
-        if e.cells[i].end > col { return (row, x) }
-        x += e.cells[i].w
+        let c: Piece = e.cells[i]
+        if c.end > col { return (row, if c.at == col { x } else { edge ?? x }) }
+        if e.table_frame.is_some() && c.at == col && (edge.is_none() || c.swap == .Wall) { edge = .Some(x) }
+        x += c.w
     }
-    (row, x)
+    (row, edge ?? x)
 }
 
 /// The byte at column `want` of row `row` in the line just laid out.
@@ -198,7 +202,7 @@ fn Editor.screen_row(mut e: Editor) -> Option<u64> {
             row += e.height(l)
             if row >= rows + e.skip { return .None }
         }
-        e.lay(cur.line, true)
+        e.lay(cur.line, true, true)
         row += e.spot(cur.col).0
         if row < e.skip { return .None }
         row -= e.skip
@@ -359,7 +363,7 @@ pub struct View { pub era: u64 = 0, pub top: u64 = 0, pub skip: u64 = 0, pub lef
 
 /// The view last drawn, `None` when something else than the text has the cursor.
 pub fn Editor.view(e: Editor) -> Option<View> {
-    if !(e.menu is .None) || !(e.prompt is .None) || e.panel != .None { return .None }
+    if !(e.menu is .None) || !(e.prompt is .None) || e.panel != .None || e.mouse_hold.is_some() { return .None }
     .Some(View { era: e.era, top: e.top, skip: e.skip, left: e.left, cols: e.cols, rows: e.rows })
 }
 
@@ -396,7 +400,7 @@ priv fn Editor.follow(mut e: Editor) {
         let tall = e.height(std.num.min(e.top, e.doc.lines.len() - 1))
         if e.skip >= tall { e.skip = tall - 1 }
         if e.screen_row().is_some() { return }
-        e.lay(cur.line, true)
+        e.lay(cur.line, true, true)
         let row = e.spot(cur.col).0
         if cur.line < e.top || (cur.line == e.top && row < e.skip) {
             e.top = cur.line
@@ -445,7 +449,7 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
     let row = head
     let skip = e.skip
     let line = e.top
-    let frames = e.in_window && e.menu is .None && e.panel == .None
+    let frames = e.in_window
     while row < bottom && line < e.doc.lines.len() {
         let raw = !e.formatted(line)
         e.lay(line, raw, true)

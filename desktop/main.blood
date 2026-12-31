@@ -414,8 +414,9 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                 redraw = true
             } else if event.kind == ui.engine.EV_FOCUS || event.kind == ui.engine.EV_BLUR {
                 if event.kind == ui.engine.EV_BLUR {
-                    mouse.held = false
-                    mouse.selecting = false
+                    mouse.end_drag()
+                    editor.end_mouse()
+                    redraw = true
                 }
                 face.focused = event.kind == ui.engine.EV_FOCUS
                 // Back from the settings of the system, maybe.
