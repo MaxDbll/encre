@@ -40,7 +40,9 @@ fn Rail.wait(r: Rail, now: u64) -> Option<u64> {
 /// Where the bar goes along `tall` points: its start and its length.
 priv fn along(part: (f32, f32), tall: f32) -> (f32, f32) {
     let long = std.num.min(std.num.max(part.1 * tall, BAR_LEAST), tall)
-    (std.num.min(part.0 * tall, tall - long), long)
+    // The way of a bar at its least length is shorter: it still goes evenly from one end to the other.
+    let at = if part.1 < 1.0 { part.0 * (tall - long) / (1.0 - part.1) } else { 0.0 }
+    (std.num.min(at, tall - long), long)
 }
 
 /// `s` in pieces that each start on their own column: a sign from another font may have another width.

@@ -51,6 +51,7 @@ fn Editor.formatted(e: Editor, line: u64) -> bool { !e.prefs.marks && is_markdow
 
 /// Whether neither the cursor nor the selection is on `line`.
 priv fn Editor.is_apart(e: Editor, line: u64) -> bool {
+    if e.counting { return true }
     if line == e.cur.line { return false }
     match e.range() { .Some((a, b)) => line < a.line || line > b.line, .None => true }
 }
@@ -108,7 +109,7 @@ fn Editor.lay(mut e: Editor, line: u64, raw: bool, display: bool = false) {
     e.cells.clear()
     e.starts.clear()
     e.starts.push(0)
-    e.pic = if c.in_fence() || e.one_table_row { .None } else { e.pic_under(line) }
+    e.pic = if c.in_fence() || e.one_table_row { .None } else if e.counting { e.known_picture(line) } else { e.pic_under(line) }
     let s: view str = e.doc.lines[line]
     let n = s.len()
     let text = if c.in_fence() { blank_len(s) } else { lead_of(s).text }
@@ -390,27 +391,198 @@ pub fn Editor.view(e: Editor) -> Option<View> {
     .Some(View { era: e.era, top: e.top, skip: e.skip, left: e.left, cols: e.cols - e.beside(), rows: e.rows })
 }
 
-/// Which part of the text shows, as where it starts and how much it is, from 0 to 1. `None` when all
-/// of it does. It counts lines rather than rows, which only the ones on the screen have.
-pub fn Editor.part(mut e: Editor) -> Option<(f32, f32)> {
-    let all = e.doc.lines.len()
-    let rows = e.text_rows()
-    let tall = if e.wraps() { e.height(e.top) } else { 1 }
-    let top = e.top.to_f32() + e.skip.to_f32() / tall.to_f32()
-    let last = if e.wraps() {
-        let line = e.top
-        let row = tall - std.num.min(e.skip, tall)
-        while row < rows && line + 1 < all { line += 1; row += e.height(line) }
-        // The last line that shows may be cut.
-        if row > rows { line } else { line + 1 }
-    } else { std.num.min(e.top + rows, all) }
-    if e.top == 0 && e.skip == 0 && last == all { return .None }
-    let end = std.num.max(last.to_f32(), top)
-    .Some((top / all.to_f32(), (end - top) / all.to_f32()))
+// --- The rows of the whole text, for the bar at its right ---
+
+/// What the rows of a line depend on, besides its text and its picture.
+@derive(Copy, Eq)
+struct RowsFor { room: u64 = 0, marks: bool = false, english: bool = false }
+
+/// The rows of each line, as away from the cursor. Only the window asks for them.
+struct Tally {
+    rows: Vec<u64> = [],
+    total: u64 = 0,
+    of: RowsFor = RowsFor {},
+    ext: str = "",
+    /// `doc.changes`, and the rows of each picture, when it was last right.
+    changes: u64 = 0,
+    pics: Vec<u64> = [],
+    /// The lines still to count, and the rows of the first of them. These take their place all at once,
+    /// so that the bar does not move while it is counted.
+    from: u64 = 0,
+    to: u64 = 0,
+    fresh: Vec<u64> = [],
+    /// A line, and the rows above it.
+    line: u64 = 0,
+    above: u64 = 0,
 }
 
-/// The part of the text that the first row that shows is, from 0 to 1.
-pub fn Editor.row_part(mut e: Editor) -> f32 { 1.0 / (e.height(e.top) * e.doc.lines.len()).to_f32() }
+/// How many lines are counted at once after an edit. The others wait for `count_rows`.
+const COUNT_NOW: u64 = 64
+
+/// Which part of the text shows, as where it starts and how much it is, from 0 to 1. `None` when all of
+/// it fits. It counts rows, those of the pictures too, and stays at the end once the last row shows.
+pub fn Editor.part(mut e: Editor) -> Option<(f32, f32)> {
+    let rows = e.text_rows()
+    let (above, all) = e.rows_above()
+    if all <= rows { return .None }
+    let size = rows.to_f32() / all.to_f32()
+    .Some((std.num.min(above.to_f32() / all.to_f32(), 1.0 - size), size))
+}
+
+/// The part of the text that one row is, from 0 to 1.
+pub fn Editor.row_part(mut e: Editor) -> f32 { 1.0 / std.num.max(e.rows_above().1, 1).to_f32() }
+
+/// The rows above the screen, and those of the whole text.
+priv fn Editor.rows_above(mut e: Editor) -> (u64, u64) {
+    if !e.wraps() { return (e.top, e.doc.lines.len()) }
+    e.tally_up()
+    let (line, rows) = (e.tally.line, e.tally.above)
+    let top = std.num.min(e.top, e.tally.rows.len() - 1)
+    while line < top { rows += e.tally.rows[line]; line += 1 }
+    while line > top { line -= 1; rows -= e.tally.rows[line] }
+    e.tally.line = line
+    e.tally.above = rows
+    // The line of the cursor may have more rows than it counts for.
+    (rows + std.num.min(e.skip, e.tally.rows[top] - 1), e.tally.total)
+}
+
+/// Sees what changed since the rows were counted.
+priv fn Editor.tally_up(mut e: Editor) {
+    let all = e.doc.lines.len()
+    let of = RowsFor { room: e.row_room(), marks: e.prefs.marks, english: e.prefs.english }
+    let other = e.tally.rows.len() != all || e.tally.ext != e.ext
+    if other || e.tally.of != of || e.tally.changes != e.doc.changes {
+        if other {
+            e.tally.rows = Vec.with_capacity<u64>(all)
+            for i in 0..all { e.tally.rows.push(guess_rows(e.doc.lines[i], of.room)) }
+            e.tally.sum()
+        }
+        e.tally.of = of
+        e.tally.ext = e.ext.clone()
+        e.tally.changes = e.doc.changes
+        e.tally.from = 0
+        e.tally.to = all
+        e.tally.fresh = []
+    }
+    let pics: Vec<u64> = []
+    let shown = e.pic
+    for i in 0..e.pics.len() { e.pic = .Some(i); pics.push(e.pic_rows()) }
+    e.pic = shown
+    if pics != e.tally.pics {
+        e.tally.pics = pics
+        for i in 0..all {
+            if !e.doc.lines[i].contains("![") || picture_in(e.doc.lines[i]).is_none() { continue }
+            let n = e.count_line(i)
+            e.tally.rows[i] = n
+            if i >= e.tally.from && i - e.tally.from < e.tally.fresh.len() { e.tally.fresh[i - e.tally.from] = n }
+        }
+        e.tally.sum()
+    }
+    if e.tally.to - e.tally.from <= COUNT_NOW { let _ = e.count_rows(COUNT_NOW) }
+}
+
+priv fn Tally.sum(mut t: Tally) {
+    t.total = 0
+    for n in t.rows { t.total += n }
+    t.line = 0
+    t.above = 0
+}
+
+/// About how many rows a line takes, until it is counted.
+priv fn guess_rows(line: str, room: u64) -> u64 {
+    if line.starts_with("|") { return 1 }
+    // A row ends before the word that does not fit.
+    let wide = if room > 8 { room - 3 } else { room }
+    std.num.max((line.len() + wide - 1) / wide, 1)
+}
+
+/// The rows of `line` as away from the cursor. It asks for no picture.
+priv fn Editor.count_line(mut e: Editor, line: u64) -> u64 {
+    e.counting = true
+    let n = e.height(line)
+    e.counting = false
+    n
+}
+
+/// The picture of `line` when it is already known.
+priv fn Editor.known_picture(e: Editor, line: u64) -> Option<u64> {
+    if e.cell_w == 0 || e.cell_h == 0 { return .None }
+    let .Some(src) = picture_in(e.doc.lines[line]) else { return .None }
+    let wide = asked_width(e.doc.lines[line])
+    for i in 0..e.pics.len() { if e.pics[i].wide == wide && e.pics[i].src == src { return .Some(i) } }
+    .None
+}
+
+/// Whether some lines are still to count.
+pub fn Editor.has_to_count(e: Editor) -> bool { e.wraps() && e.tally.from < e.tally.to && e.tally.changes == e.doc.changes }
+
+/// Counts the rows of a few more lines, `most` at the most. Whether some are left.
+pub fn Editor.count_rows(mut e: Editor, most: u64) -> bool {
+    if !e.has_to_count() { return false }
+    let left = most
+    let at = e.tally.from + e.tally.fresh.len()
+    while at < e.tally.to {
+        if left == 0 { return true }
+        left -= 1
+        // The colours of the lines before tell whether this one is code.
+        if e.states.len() <= at { let _ = e.state_at(e.states.len(), true); continue }
+        let n = e.count_line(at)
+        e.tally.fresh.push(n)
+        at += 1
+    }
+    for i in 0..e.tally.fresh.len() { e.tally.rows[e.tally.from + i] = e.tally.fresh[i] }
+    e.tally.fresh = []
+    e.tally.from = 0
+    e.tally.to = 0
+    e.tally.sum()
+    false
+}
+
+/// Whether the lines after both take the same rows.
+priv fn same_start(a: Colours, b: Colours) -> bool {
+    a.fence == b.fence && a.fence_len == b.fence_len && a.quote == b.quote && a.alert == b.alert
+}
+
+/// Follows an edit, once made, of a text that had `had` lines: it wrote the lines `first` to `last`.
+/// To be called while the colours are still those from before.
+fn Editor.tally_edit(mut e: Editor, first: u64, last: u64, had: u64) {
+    let all = e.doc.lines.len()
+    if e.tally.rows.len() != had || e.tally.changes + 1 != e.doc.changes || !e.wraps() { return }
+    e.tally.changes = e.doc.changes
+    let was_last = last + had - all
+    let was: Option<Colours> = if was_last + 1 < e.states.len() { .Some(e.states[was_last + 1]) } else { .None }
+    if e.states.len() > first + 1 { e.states.truncate(first + 1) }
+    // The lines after change with it when it opens or shuts some code or a quote.
+    let to = last + 1
+    if to < all {
+        let same = if was is .Some(old) && last - first < COUNT_NOW { same_start(old, e.state_at(to, true)) } else { false }
+        if !same { to = all }
+    }
+    // So does the whole table around.
+    let from = first
+    while from > 0 && !table_cells(e.doc.lines[from - 1]).is_empty() { from -= 1 }
+    while to < all && !table_cells(e.doc.lines[to]).is_empty() { to += 1 }
+    if had != all {
+        let old = std.mem.take(mut e.tally.rows)
+        let rows = Vec.with_capacity<u64>(all)
+        for i in 0..first { rows.push(old[i]) }
+        for i in first..=last { rows.push(guess_rows(e.doc.lines[i], e.tally.of.room)) }
+        for i in was_last + 1..had { rows.push(old[i]) }
+        e.tally.rows = rows
+        e.tally.sum()
+    }
+    if e.tally.from < e.tally.to {
+        // Some were still to count: go on from there, or from here when this comes before.
+        let end = if e.tally.to > was_last { e.tally.to + all - had } else { e.tally.to }
+        to = std.num.max(to, end)
+        if from >= e.tally.from + e.tally.fresh.len() { from = e.tally.from } else {
+            from = std.num.min(from, e.tally.from)
+            e.tally.fresh = []
+        }
+    }
+    e.tally.from = from
+    e.tally.to = to
+}
 
 /// Scrolls as little as possible to show the cursor, but while the window moves the text.
 fn Editor.follow(mut e: Editor) {

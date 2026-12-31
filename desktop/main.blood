@@ -4,6 +4,8 @@ priv const WIDTH: f32 = 880.0
 priv const HEIGHT: f32 = 600.0
 /// The width of the cursor, as the pane draws it.
 priv const BAR: f32 = 2.0
+/// How long the rows of a long text are counted for after each frame, until all are.
+priv const COUNT_NS: u64 = 2_000_000
 /// The rows of the drawing under those of the window. They show only while the text moves.
 priv const SPARE: u64 = 1
 
@@ -463,6 +465,8 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
     let drawing: Option<Drawing> = .None
     let courier = encre.Courier {}
     let back: u64 = 0
+    // Whether the bar at the right just took the right size.
+    let counted = false
     while !editor.done {
         let now = std.sys.Clock.now()
         let deadline = face.pane.next_tick_deadline_ns(now) ?? (now + 250_000_000)
@@ -475,6 +479,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         if face.letters.colors.wait(drawing.is_some()) is .Some(ms) { wait = std.num.min(wait, ms) }
         if face.moving.is_some() || face.slide.is_some() { wait = std.num.min(wait, GLIDE_FRAME) }
         if face.roll.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
+        if counted || editor.has_to_count() { wait = 0 }
         if face.rail.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
         if tip_wait(face.tip, now) is .Some(ms) { wait = std.num.min(wait, ms) }
         let count = if waiting > 0 { std.mem.take(mut waiting) } else { window.poll(wait, mut events.view_of_mut()) }
@@ -616,6 +621,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
             if tip_button(face.tip) is .Some(button) &&
                 (tips_closed(editor, face) || button_at(editor, face, mouse.x, mouse.y) != .Some(button)) { tip_dismiss(mut face.tip) }
         } else if glides { face.moving = face.glide.at(now) }
+        let recount = std.mem.take(mut counted)
         let light = face.rail.at(now)
         let fades = light != face.rail.light
         face.rail.light = light
@@ -624,8 +630,17 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let lines = edged != face.edged
         face.edged = edged
         tip_tick(mut face.tip, now)
-        if redraw || changed || tip_was != tip_shown(face.tip) || glides || slides || rolls || fades || lines || face.pane.dirty || face.pane.has_pending_media_sync() {
+        if redraw || changed || tip_was != tip_shown(face.tip) || glides || slides || rolls || recount || fades || lines || face.pane.dirty || face.pane.has_pending_media_sync() {
             render(mut face, editor, mut scene, mut window, false)
+        }
+        if editor.has_to_count() {
+            let from = std.sys.Clock.now()
+            while editor.count_rows(16) && std.sys.Clock.now() - from < COUNT_NS {}
+            if !editor.has_to_count() {
+                face.rail.part = editor.part()
+                face.rail.row = editor.row_part()
+                counted = face.rail.light > 0.0
+            }
         }
         actions.clear()
     }

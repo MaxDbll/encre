@@ -969,6 +969,94 @@ test "the window knows which part of the text shows" {
     }
 }
 
+/// A note with long lines, pictures of ten rows, code and a table, 24 rows high in a window.
+fn note_to_count(marks: bool) -> Editor {
+    let text = ""
+    for i in 0..12u64 {
+        text.push("# Part $i\n\n")
+        for _k in 0..40u64 { text.push("some **long** words ") }
+        text.push("\n\n![](a$i.png)\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```\nlet x = 1\n```\n\n---\n")
+    }
+    let e = Editor.new(text, "a.md", 80, 24)
+    e.in_window = true
+    e.prefs.marks = marks
+    e.cell_w = 10
+    e.cell_h = 20
+    for i in 0..12u64 {
+        e.pics.push(Pic { src: "a$i.png", wide: 0, state: .Ready, why: "", w: 300, h: 200, cols: 0, rows: 0, placed: false })
+    }
+    e
+}
+
+fn count_all(mut e: Editor) {
+    let _ = e.part()
+    while e.count_rows(7) {}
+}
+
+/// Whether what was kept through the edits is what a new count finds.
+fn counts_right(mut e: Editor) -> bool {
+    count_all(mut e)
+    let kept = e.tally.rows.clone()
+    let total = e.tally.total
+    e.tally = Tally {}
+    count_all(mut e)
+    kept == e.tally.rows && total == e.tally.total
+}
+
+test "the bar at the right keeps its size and goes evenly past pictures and long lines" {
+    provide { std.sys.MemFs } {
+        for marks in [true, false] {
+            let e = note_to_count(marks)
+            let _ = rows_of(mut e, 80, 24)
+            count_all(mut e)
+            let .Some((start, size)) = e.part() else { assert false; return }
+            assert start == 0.0
+            let step = e.row_part()
+            let all = e.tally.total
+            assert all > 12 * 30 && (size - e.text_rows().to_f32() * step).abs() < 0.0001
+            // The cursor stays away: its own line may show its marks.
+            e.rolling = true
+            for row in 1..all - e.text_rows() + 1 {
+                assert e.roll(true)
+                assert e.part() is .Some((at, same)) && same == size && (at - row.to_f32() * step).abs() < 0.0001
+            }
+            assert e.part() is .Some((at, _)) && (at + size - 1.0).abs() < 0.0001
+            assert e.roll(true) && e.part() is .Some((end, same)) && same == size && (end + size - 1.0).abs() < 0.0001
+        }
+    }
+}
+
+test "the rows of the text stay right through edits, and ask for no picture" {
+    provide { std.sys.MemFs } {
+        let e = note_to_count(false)
+        e.pics.truncate(11)
+        let _ = rows_of(mut e, 80, 24)
+        count_all(mut e)
+        let had = e.pics.len()
+        assert counts_right(mut e) && e.pics.len() == had
+        let edits: Vec<(u64, str)> = [(2, "more words "), (2, "one\ntwo\n"), (6, "x"), (7, "|"), (9, "```\n"), (30, "> "), (0, "\n\n")]
+        for (line, text) in edits {
+            e.go(Pos { line, col: 0 }, false)
+            e.insert(text, false)
+            assert counts_right(mut e)
+        }
+        // Without waiting for the end of the count.
+        for line in [100u64, 3, 60, 61] {
+            e.go(Pos { line, col: 0 }, false)
+            e.insert("```\n", false)
+            let _ = e.part()
+            let _ = e.count_rows(20)
+        }
+        assert counts_right(mut e)
+        for _k in 0..11u64 { e.key('z', terminal.MOD_CTRL); let _ = e.part(); assert counts_right(mut e) }
+        for _k in 0..11u64 { e.key('y', terminal.MOD_CTRL); let _ = e.part(); assert counts_right(mut e) }
+        e.anchor = .Some(Pos { line: 4, col: 0 })
+        e.cur = Pos { line: 90, col: 0 }
+        e.insert("", false)
+        assert counts_right(mut e)
+    }
+}
+
 test "in the window, the drop keeps its shape whatever the room between the lines" {
     provide { std.sys.MemFs } {
         let e = Editor.new("", "", 100, 40)

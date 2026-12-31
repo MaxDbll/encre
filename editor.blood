@@ -61,6 +61,9 @@ pub struct Editor {
     /// Pictures of the text, and the one under the line last laid out.
     pub pics: Vec<Pic> = [],
     pub pic: Option<u64> = .None,
+    /// The rows of the whole text, and whether a line is laid out only to count its own.
+    tally: Tally = Tally {},
+    priv counting: bool = false,
     /// Whether `under` last fell on a picture rather than on text.
     priv on_pic: bool = false,
     priv marks: Vec<u32> = [],
@@ -301,7 +304,9 @@ fn Editor.change(mut e: Editor, a: Pos, b: Pos, text: str, typing: bool) {
     let steps = e.doc.undo.len()
     e.backs.retain(|b| b.0 <= steps)
     let (was_a, was_b) = (e.doc.lines[a.line].len(), e.doc.lines[b.line].len())
+    let had = e.doc.lines.len()
     let end = e.doc.replace(a, b, text, typing)
+    e.tally_edit(a.line, end.line, had)
     e.follow_table(a, b, end, a.col == was_a && (text.starts_with("\n") || (text.is_empty() && b.line > a.line && b.col == was_b)))
     e.forget_colours(a.line)
     e.anchor = .None
@@ -889,7 +894,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         else if c == 'r' { e.list_recents() }
         else if c == 'q' || c == 'w' { e.leave(.Quit) }
         else if c == 'z' && !shift { let step = e.undo_step(); e.jumped(step) }
-        else if c == 'y' || c == 'z' { let step = e.doc.redo_step(); e.jumped(step) }
+        else if c == 'y' || c == 'z' { let step = e.redo_step(); e.jumped(step) }
         else if c == 'c' { e.to_clip(false) }
         else if c == 'x' { e.to_clip(true) }
         else if c == 'v' { e.clip_wanted = true }
@@ -993,8 +998,17 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
 /// Undoes the last step. Tells where it starts and where the cursor goes.
 priv fn Editor.undo_step(mut e: Editor) -> Option<(Pos, Pos)> {
     let steps = e.doc.undo.len()
+    let had = e.doc.lines.len()
     let .Some((at, to)) = e.doc.undo_step() else { return .None }
+    e.tally_edit(at.line, to.line, had)
     for (n, from, back) in e.backs { if n == steps && from == at { return .Some((at, back)) } }
+    .Some((at, to))
+}
+
+priv fn Editor.redo_step(mut e: Editor) -> Option<(Pos, Pos)> {
+    let had = e.doc.lines.len()
+    let .Some((at, to)) = e.doc.redo_step() else { return .None }
+    e.tally_edit(at.line, to.line, had)
     .Some((at, to))
 }
 

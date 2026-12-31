@@ -22,6 +22,9 @@ test "the scroll bar stays in its track, and long enough to be seen" {
     let (at, long) = along((0.9999, 0.0001), 400.0)
     assert long == BAR_LEAST && at + long <= 400.0
     assert along((0.0, 1.0), 10.0) == (0.0, 10.0)
+    // At its least length, half of the way is still the middle.
+    let (half, least) = along((0.4995, 0.001), 400.0)
+    assert (half + least / 2.0 - 200.0).abs() < 0.01
 }
 
 test "each sign of another font starts on its own column" {
