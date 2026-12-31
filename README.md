@@ -35,7 +35,7 @@ encre opens before you notice, shows your Markdown formatted while you write it,
 
 - **Instant.** 2.3 ms from launch to text on screen, against 3.3 ms for `nano` and 3.4 ms for `vi`; [its window](#speed) opens before those of GNOME Text Editor, Zed, Obsidian and VS Code.
 - **Nothing to learn.** Ctrl+S, Ctrl+Z, Shift to select, a mouse that works, and a menu bar when you want one.
-- **Markdown as you mean it.** Headings, bold, code and pictures show formatted, with the marks in grey. Ctrl+E hides the marks and draws to-do boxes, alerts such as `> [!NOTE]` in their colour, and footnotes as a small ¹. Tables line up in both modes and show their Markdown when the cursor or selection enters them.
+- **Markdown as you mean it.** Headings, bold, code and pictures show formatted, with the marks in grey. Ctrl+E hides the marks and draws to-do boxes, alerts such as `> [!NOTE]` in their colour, and footnotes as a small ¹. In both modes, tables line up and a divider is a line, and they show their Markdown when the cursor or selection enters them.
 - **Your files stay yours.** Plain text, no account. Pictures from the web load only when you click, and all encre asks by itself is [the number of its last version](#updates), once a day, if you let it.
 - **A crash loses little.** encre keeps a copy of what you have not saved, and [brings it back](#unsaved-text) the next time.
 - **Code too.** Syntax colours for more than twenty languages.
@@ -275,7 +275,7 @@ A choice applies at once and the page stays open, with some of your text in sigh
 | Enter or a click on a choice | its list; Escape or ← comes back to the page |
 | Escape | empty the search, then close the page; a click outside closes it at once |
 
-**Font** lists the fixed-width fonts installed on your computer. Type a few letters to narrow the list. The window uses the new font as soon as you choose it. *The system's* is the first choice and the default.
+**Font** lists the fixed-width fonts installed on your computer. Type a few letters to narrow the list. The window uses the new font as soon as you choose it. *The system's* is the first choice and the default. Italic text takes the italic of the font; on Linux, when it has none, its own letters are made to lean.
 
 The choices are kept in `~/.config/encre/config` (on Windows, `%APPDATA%\encre\config`), which you can also edit:
 

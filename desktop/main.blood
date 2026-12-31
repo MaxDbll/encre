@@ -178,8 +178,11 @@ priv fn measure(window: ui.Window, headless: bool, points: u64, spacing: encre.S
 }
 
 priv fn draw(face: Face, mut view: ui.View<u8>) {
-    view.stack("window", ui.Box.fill()) { mut view =>
+    // The library makes letters thinner or thicker after the ground it knows under them.
+    let ground = view.style(ui.Style { bg: .Some(of(face.pane.theme.bg)) })
+    view.stack("window", ui.Box.fill().with_style(ground)) { mut view =>
         ui.terminal.view_pane(face.pane, mut view)
+        if !face.letters.lean.text.is_empty() { view.col("lean", ui.Box.fill()) { mut view => draw_lean(face, mut view) } }
         if !face.letters.text.is_empty() { view.col("letters", ui.Box.fill()) { mut view => draw_letters(face, face.letters.text, face.pane.metrics, mut view) } }
         if face.moving is .Some(at) {
             view.col("cursor", ui.Box.fill()) { mut view =>
@@ -234,6 +237,7 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     editor.draw_head(mut face.line.grid)
     terminal.hide_cursor(mut face.line.grid)
     face.find_letters()
+    face.find_italic()
     show(mut face.top, mut face.line, now, mut actions)
     let cell = (face.screen.grid.cursor_col, face.screen.grid.cursor_row)
     let ground = ground_of(face.screen.grid)
@@ -371,6 +375,7 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
         let drawing: Option<Drawing> = .None
         while face.letters.wait(asking) is .Some(_) || face.letters.colors.wait(drawing.is_some()) is .Some(_) {
             let found = pump_letters(mut face.letters, mut asking, 20_000_000)
+            if face.open_italics(mut window) { found = true }
             if pump_colors(mut face.letters.colors, mut drawing, std.sys.Clock.now(), 20_000_000) || found { draw_editor(mut editor, mut face, now, mut actions) }
         }
         drop_search(move asking)
@@ -506,6 +511,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         if sun != 0 && (back == 0 || sun < back) { back = sun }
         if editor.pump_words() || told || found { changed = true }
         if pump_letters(mut face.letters, mut asking, 0) { changed = true }
+        if face.open_italics(mut window) { changed = true }
         if pump_colors(mut face.letters.colors, mut drawing, now, 0) { changed = true }
         if face.lit != 0 && now >= face.lit {
             face.lit = 0
