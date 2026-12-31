@@ -5,7 +5,7 @@ What each version brings. The programs are on the [releases page](https://github
 ## Next
 
 - **Shortcut hints on hover** for the ≡ (F2) and the folder panel button (F4) in the window.
-- **The files of the folder beside the text**, in the window: F4, the button beside the ≡ or the View menu slides them in and out, and a click opens one. The text wraps for its new width as the slide starts. Folders unfold in place. `encreui FOLDER` and File → Open a folder… show another folder. Drag its edge to change its width, which encre keeps; a double click gives the usual one back. Hidden until you ask for it.
+- **The files of the folder beside the text**, in the window: F4, the button beside the ≡ or the View menu slides them in and out, and a click opens one. The text wraps for its new width as the slide starts. Folders unfold in place, and by themselves down to a file opened another way. `encreui FOLDER` and File → Open a folder… show another folder. Drag its edge to change its width, which encre keeps; a double click gives the usual one back. Hidden until you ask for it.
 - **Create, rename and bin files from the folder panel**: a right click, the + at its top, or N, R and Delete after F4. The name is typed in the list, never writes over another file, and the open text follows its own.
 - **Italic leans in the window** with the system's font too, bold or not. The window uses the italic of the font when it has one. On Linux, the letters of a font without italic are made to lean.
 - **A divider is a line** with the Markdown marks shown too. `---` shows when the cursor or the selection is on it.

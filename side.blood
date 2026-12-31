@@ -185,14 +185,25 @@ priv fn Editor.show_folder(mut e: Editor, folder: str) needs { std.sys.Fs } {
 }
 
 /// The window has taken a file: the panel keeps its folder when the file is under it, else it shows
-/// the file's. Over the text, it has done its work.
+/// the file's. The folders on the way unfold. Over the text, it has done its work.
 fn Editor.side_follows(mut e: Editor) needs { std.sys.Fs } {
     e.drop_name()
     e.side.keys = false
-    let moved = !e.side.folder.is_empty() && !is_under(e.side.folder, e.full)
+    let top = e.side.folder.clone()
+    let way: Vec<str> = []
+    let up = e.full.clone()
+    // Up to the folder shown. One whose name starts with a dot has no row there.
+    let hidden = false
+    while !top.is_empty() && up != top && is_under(top, up) {
+        if (std.path.file_name(up) catch { _ => "" }).starts_with(".") && up != e.full { hidden = true }
+        up = above(up) catch { _ => break }
+        if up != top && !e.side.open.contains(up) { way.push(up.clone()) }
+    }
+    let moved = !top.is_empty() && (hidden || !is_under(top, e.full))
     if moved { e.side = SidePanel { shown: e.side.shown, folder: above(e.full) catch { _ => top_of(e.full) } } }
     if e.cols < SIDE_BESIDE { e.side.shown = false }
-    if moved { let _ = e.reread_side() }
+    if !moved { e.side.open.append_cloned(way) }
+    if moved || !way.is_empty() { let _ = e.reread_side() }
     e.find_open()
 }
 

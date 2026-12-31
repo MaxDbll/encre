@@ -188,7 +188,16 @@ test "a file under the folder keeps it, another changes it" {
         e.key(F4, 0)
         click(mut e, "projet/")
         open_from(mut e, "/h/notes/recettes/crepes.md")
-        assert shelf_text(e) == "~/notes ▾projet/ ▸plus/ plan.md ▸recettes/ Courses.md idees.md photo.png"
+        assert shelf_text(e) == "~/notes ▾projet/ ▸plus/ plan.md ▾recettes/ [crepes.md] Courses.md idees.md photo.png"
+        // Every folder on the way unfolds, and one that has no row shows by itself.
+        std.sys.Fs.make_dir_all("/h/notes/projet/plus/loin")?
+        std.sys.write_text("/h/notes/projet/plus/loin/ici.md", "")?
+        open_from(mut e, "/h/notes/projet/plus/loin/ici.md")
+        assert shelf_text(e).contains("▾plus/ ▾loin/ [ici.md]")
+        std.sys.Fs.make_dir_all("/h/notes/.garde/a")?
+        std.sys.write_text("/h/notes/.garde/a/b.md", "")?
+        open_from(mut e, "/h/notes/.garde/a/b.md")
+        assert shelf_text(e) == "~/notes/.garde/a [b.md]"
         open_from(mut e, "/h/ailleurs/autre.md")
         assert shelf_text(e) == "~/ailleurs [autre.md]"
         // A new text keeps it, and is saved there.
