@@ -2,7 +2,7 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
-## Next
+## 0.9.0 (2026-12-31)
 
 - **The text scrolls smoothly** in the window with the wheel, and follows the fingers on a touchpad where the system tells their moves (not on X11). Smooth motion in the settings turns it off, with the glide of the cursor and of the folder panel.
 - **Shortcut hints on hover** for the ≡ (F2) and the folder panel button (F4) in the window.
@@ -14,6 +14,7 @@ What each version brings. The programs are on the [releases page](https://github
 - **Insert an alert or a footnote** with Ctrl+Space or the Insert menu. An alert goes around the line, the selected lines or the quote at the cursor. A footnote takes the next free number, and the cursor goes to the end of the text to write it.
 - **Titles keep their `#`** when the marks are hidden, in grey, so that their level stays in sight.
 - **Marks inside marks.** `**bold with *italic***`, and code and links inside bold, italic or struck text, show as they do on GitHub.
+- **The wheel goes past a tall picture**, in the window and in a terminal. It could stay stuck on one.
 
 ## 0.8.0 (2026-12-31)
 
