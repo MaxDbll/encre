@@ -90,7 +90,8 @@ priv fn Editor.write(mut e: Editor) -> Option<bool> needs { std.sys.Fs } fails {
     let there = std.sys.Fs.exists(e.path)?
     let target = if there { std.sys.Fs.resolve(e.path)? } else { e.path.clone() }
     let mode: u32 = 0o644
-    if there {
+    // A link may lead to a file that is gone: it is put back there.
+    if there && std.sys.Fs.exists(target)? {
         let now = std.sys.Fs.stat(target)?
         if now.mode != 0 { mode = now.mode.to_u32() & 0o777 }
         if !e.knows_disk(now) {

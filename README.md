@@ -27,7 +27,7 @@ encre opens before you notice, shows your Markdown formatted while you write it,
 - [Install](#install): [the window](#the-window), [the folder panel](#the-folder-panel), [updates](#updates), [remove it](#remove-it), [from the source](#from-the-source), [what some features need](#what-some-features-need)
 - [Menus](#menus)
 - [Shortcuts](#shortcuts): [files](#files), [editing](#editing), [Markdown](#markdown), [mouse](#mouse)
-- [Settings](#settings): [unsaved text](#unsaved-text)
+- [Settings](#settings): [unsaved text](#unsaved-text), [a file changed elsewhere](#a-file-changed-elsewhere)
 - [Development](#development)
 - [License](#license)
 
@@ -339,6 +339,14 @@ The copies are in `~/.local/state/encre/unsaved` (on Windows, `%LOCALAPPDATA%\en
 
 A picture pasted in a text without a file waits in the same folder, readable by you alone too, and comes back with the text. The first save writes it beside the file, as `notes-image-1.png` for `notes.md`, and corrects its link. The kept picture goes away when you leave the text, so Ctrl+Z still shows it until then. If it cannot be written beside the file, encre says so, saves the text, and keeps the picture as long as the file links to it.
 
+### A file changed elsewhere
+
+When another program changes the open file, as a sync, git or another editor does, encre shows the new text within about three seconds and tells you so. Ctrl+Z gives the former text back.
+
+If you have unsaved changes, encre leaves your text alone and says that the file changed. Ctrl+S then asks: keep your text, which replaces the one on disk, or take the one on disk, and Ctrl+Z brings yours back. If the file is gone, its text stays in the window as unsaved, and Ctrl+S puts the file back.
+
+File → Reload from disk takes the text on disk at once.
+
 ## Development
 
 ```sh
@@ -364,6 +372,7 @@ To release a version, change its number in `package.blood`, `desktop/package.blo
 | `files.blood` | opening, saving, folders and recent files |
 | `side.blood`, `desktop/side.blood` | the panel of the folder, and its drawing in the window |
 | `unsaved.blood` | the copies of what is not saved |
+| `disk.blood` | the open file changed by another program |
 | `menus.blood` | the menu bar, the lists and the page of shortcuts |
 | `shortcuts.blood` | how shortcuts are written in the window on macOS |
 | `settings_page.blood` | the page of settings |

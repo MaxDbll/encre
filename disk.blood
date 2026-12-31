@@ -24,7 +24,7 @@ struct Elsewhere {
     agreed: Option<Sight> = .None,
     /// Whether the text is in no file any more, even without a change here.
     lost: bool = false,
-    /// What was told, and until when keys leave it there.
+    /// What was told, and until when keys leave it there, 0 once they do not.
     word: str = "",
     until: u64 = 0,
 }
@@ -49,6 +49,8 @@ priv fn sight_of(path: str) -> Option<Sight> needs { std.sys.Fs } {
 /// The file on the disk is now this one, with the text of the window in it or behind it.
 fn Editor.know_disk(mut e: Editor, st: std.sys.Stat) {
     e.disk = .Some(st)
+    // What was told is over.
+    if e.note == e.elsewhere.word { e.note = "" }
     e.elsewhere = Elsewhere { next: e.elsewhere.next }
 }
 
@@ -60,7 +62,7 @@ pub fn Editor.look_now(mut e: Editor) { if e.elsewhere.seen is .None { e.elsewhe
 /// Looks at the file when it is time, once a frame. Whether the screen changes, and when to come back,
 /// 0 for after the next key or click.
 pub fn Editor.pump_disk(mut e: Editor, now: u64) -> (bool, u64) needs { std.sys.Fs } {
-    if now >= e.elsewhere.until { e.elsewhere.word = "" }
+    if now >= e.elsewhere.until { e.elsewhere.until = 0 }
     if !(e.disk is .Some(d) && d.kind == .File) { return (false, 0) }
     // The text does not change under a menu, a question, a drag or a name being typed.
     if e.is_open() || !(e.prompt is .None) || e.mouse_hold.is_some() || e.is_naming() || e.rolling { return (false, 0) }
@@ -76,10 +78,9 @@ priv fn Editor.look(mut e: Editor, now: u64) -> bool needs { std.sys.Fs } {
     let .Some(there) = sight_of(e.path) else { e.elsewhere.seen = .None; return false }
     if there is .There { is } && e.knows_disk(is) {
         // As it was, or back.
-        let was = e.elsewhere.lost
-        if e.elsewhere.told.is_some() && e.note == e.elsewhere.word { e.note = "" }
-        if e.elsewhere.told.is_some() || e.elsewhere.seen.is_some() { e.elsewhere = Elsewhere { next: e.elsewhere.next } }
-        return was
+        if e.elsewhere.told is .None { e.elsewhere.seen = .None; return false }
+        e.know_disk(is)
+        return true
     }
     // Told already, unless what would have been lost is undone.
     if e.elsewhere.told == .Some(there) && e.is_unsaved() { e.elsewhere.seen = .None; return false }
@@ -99,10 +100,10 @@ priv fn Editor.meet_change(mut e: Editor, there: Sight, now: u64) -> bool needs 
         // Written again meanwhile.
         if sight_of(e.path) != .Some(there) { return false }
         if text is .Some(new) {
+            let was = (e.is_unsaved(), e.note.clone())
             if e.has_text(new) {
-                let was = e.is_unsaved()
                 e.take_text(new, is)
-                return was != e.is_unsaved()
+                return was != (e.is_unsaved(), e.note.clone())
             }
             if !e.doc.is_dirty() {
                 e.take_text(new, is)
@@ -110,7 +111,7 @@ priv fn Editor.meet_change(mut e: Editor, there: Sight, now: u64) -> bool needs 
                 return true
             }
             // Only its time is new.
-            if e.was_text(new) { let was = e.elsewhere.lost; e.know_disk(is); return was }
+            if e.was_text(new) { e.know_disk(is); return was != (e.is_unsaved(), e.note.clone()) }
         }
         e.elsewhere.lost = text is .None
         e.tell(e.keys(e.t("Le fichier a changé ailleurs. Ctrl+S pour choisir", "The file changed elsewhere. Ctrl+S to choose")), now)
@@ -134,7 +135,7 @@ priv fn Editor.tell(mut e: Editor, word: str, now: u64) {
 
 /// Whether this key leaves what was just told about the file.
 fn Editor.word_stays(e: Editor, code: u32, mods: u8) -> bool {
-    !e.elsewhere.word.is_empty() && e.note == e.elsewhere.word && mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0 && code != terminal.KEY_ESCAPE
+    e.elsewhere.until != 0 && e.note == e.elsewhere.word && mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0 && code != terminal.KEY_ESCAPE
 }
 
 // --- Its text ---

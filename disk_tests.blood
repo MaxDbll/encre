@@ -180,9 +180,10 @@ test "a file that is gone leaves its text, which is no longer saved" {
         e.key('q', terminal.MOD_CTRL)
         assert e.prompt is .Leave && !e.done
         e.key(terminal.KEY_ESCAPE, 0)
-        // Back as it was: all is well.
+        // Back as it was: all is well, and the word goes, however long it was there.
+        e.note = GONE
         elsewhere("/h/a.md", "un", 1)
-        assert looks(mut e, 30) && !e.is_unsaved()
+        assert looks(mut e, 30) && !e.is_unsaved() && e.note.is_empty()
         let _ = e.pump_copy(mut k, 30 * S)
         assert !k.there
         // Back with another text.
@@ -196,6 +197,20 @@ test "a file that is gone leaves its text, which is no longer saved" {
         e.key('s', terminal.MOD_CTRL)
         assert read_back("/h/a.md") == "deux" && !e.is_unsaved() && !looks(mut e, 70)
         Keeper.leave(move k, e)
+    }
+}
+
+test "a file that is gone from behind a link is put back there" {
+    provide { std.sys.MemFs } {
+        elsewhere("/h/far/a.md", "un", 1)
+        std.sys.Fs.symlink("/h/far/a.md", "/h/a.md")?
+        let e = open_at("/h/a.md")
+        elsewhere("/h/far/a.md", "deux", 2)
+        assert looks(mut e, 10) && body(e) == "deux"
+        std.sys.Fs.remove("/h/far/a.md")?
+        assert looks(mut e, 20) && e.note == GONE
+        e.key('s', terminal.MOD_CTRL)
+        assert read_back("/h/far/a.md") == "deux" && std.sys.Fs.read_link("/h/a.md")? == "/h/far/a.md" && !e.is_unsaved()
     }
 }
 
