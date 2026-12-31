@@ -1,0 +1,154 @@
+namespace encre_desktop
+
+/// A picture of one line of 10 dots for each width of `wide`, full but for a dot around.
+priv fn lines_of(wide: [u64]) -> Raster {
+    let all = Raster { w: 40, h: wide.len * 10, dots: Vec.filled<u8>(wide.len * 1600, 0) }
+    for i in 0..wide.len {
+        for y in 1..9u64 { for x in 1..1 + wide[i] { for k in 0..4u64 { all.dots[((i * 10 + y) * 40 + x) * 4 + k] = (100 + i).to_u8() } } }
+    }
+    all
+}
+
+/// Colours that know their font, for a draw at 10 dots.
+priv fn ready_colors() -> Colors {
+    let c = Colors {}
+    c.begin(1, 10)
+    c.learn("NotoColorEmoji\tNoto Color Emoji\t0\tTrue\t/f.ttf\t23 2a 30-39 20e3 2600-27ff 1f000-1faff".split("\t"))
+    c
+}
+
+priv fn push_chunk(mut out: std.bytes.Bytes, name: str, data: [u8]) {
+    out.push_u32_be(data.len.to_u32())
+    out.push_str(name)
+    out.push_bytes(data)
+    out.push_u32_be(0)
+}
+
+/// A PNG of `lines`, each with how it is written first.
+priv fn png_of(w: u32, h: u32, lines: [u8], kind: u8) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be(0x89504E47)
+    out.push_u32_be(0x0D0A1A0A)
+    let head = std.bytes.Bytes.new()
+    head.push_u32_be(w)
+    head.push_u32_be(h)
+    for b in [8u8, kind, 0u8, 0u8, 0u8] { head.push_byte(b) }
+    push_chunk(mut out, "IHDR", head.view_of())
+    push_chunk(mut out, "IDAT", std.compress.deflate.deflate_zlib(lines).view_of())
+    push_chunk(mut out, "IEND", [])
+    out
+}
+
+test "emoji are those of Unicode, and the others with their variant" {
+    for s in ["🙂", "✅", "🇫🇷", "👨‍👩‍👧", "👍🏽", "❤️", "⚠️", "☑️", "1️⃣", "#️⃣", "©️", "🏳️‍🌈", "🏴󠁧󠁢󠁥󠁮󠁧󠁿", "☝🏽", "👩🏽‍❤️‍💋‍👨🏿"] { assert is_emoji(s) }
+    for s in ["", "a", "1", "é", "京", "❤", "⚠", "☑", "©", "→", "●", "1\u{20e3}", "🇫", "🙂\u{fe0e}", "❤\u{fe0e}", "a\u{fe0f}"] { assert !is_emoji(s) }
+    // Nothing else goes with one.
+    for s in ["🙂a", "🙂\u{301}", "🙂\u{e0041}", "🇫🇷🇧", "🙂\u{20e3}"] { assert !is_emoji(s) }
+}
+
+test "a PNG is read in each way its lines are written" {
+    // Two dots by five lines: as they are, then from the left, above, both, and the nearest.
+    let lines: Vec<u8> = [0, 10, 20, 30, 40, 50, 60, 70, 80, 1, 1, 2, 3, 4, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 1, 1, 1, 1, 1, 1, 1, 4, 1, 1, 1, 1, 250, 1, 1, 1]
+    let .Some(r) = raster_of(png_of(2, 5, lines.view_of(), 6).view_of()) else { assert false; return }
+    assert r.w == 2 && r.h == 5
+    assert r.dots.slice(0, 8) == [10u8, 20, 30, 40, 50, 60, 70, 80]
+    assert r.dots.slice(8, 16) == [1u8, 2, 3, 4, 2, 3, 4, 5]
+    assert r.dots.slice(16, 24) == [2u8, 3, 4, 5, 3, 4, 5, 6]
+    assert r.dots.slice(24, 32) == [2u8, 2, 3, 3, 3, 4, 5, 5]
+    assert r.dots.slice(32, 36) == [3u8, 3, 4, 4]
+    // Another kind, one cut short, and what is no picture.
+    assert raster_of(png_of(2, 5, lines.view_of(), 2).view_of()) is .None
+    assert raster_of(png_of(2, 6, lines.view_of(), 6).view_of()) is .None
+    assert raster_of(png_of(2, 5, lines.view_of(), 6).view_of()[0..40]) is .None
+    assert raster_of(std.bytes.of_str("pango-view: no").view_of()) is .None && raster_of([]) is .None
+}
+
+test "text without emoji asks nothing" {
+    let c = Colors {}
+    c.begin(1, 10)
+    for s in ["é", "京", "❤", "1", "→"] { assert !c.takes(s) }
+    assert !c.asks() && c.wait(false) is .None
+}
+
+test "an emoji is blank, then in colours, and in one colour when it takes long" {
+    let c = Colors {}
+    c.begin(1, 10)
+    assert c.takes("🙂") && c.asks() && c.shown("🙂", 1.0) is .Blank
+    c.learn("NotoColorEmoji\tNoto Color Emoji\t0\tTrue\t/f.ttf\t1f642".split("\t"))
+    assert !c.asks() && c.wait(false) == .Some(0)
+    c.since = 1
+    assert !c.tires(BLANK_NS) && c.tires(BLANK_NS + 1) && !c.tires(BLANK_NS + 2)
+    assert !c.takes("🙂") && c.shown("🙂", 1.0) is .Plain && c.wanted == ["🙂"]
+    assert c.paste(["🙂"], lines_of([8]), 10)
+    c.now.image = ui.ImageId { raw: 3 }
+    c.begin(2, 10)
+    assert c.takes("🙂") && c.wanted.is_empty()
+    assert c.shown("🙂", 2.0) is .Square { image, slot, lines, points } && image.raw == 3 && slot == 0 && lines == 1 && points == 6.0
+    // The font has not this one.
+    assert !c.takes("🚀") && c.failed.contains("🚀") && c.wanted.is_empty()
+}
+
+test "without a colour font, or with a drawing that is not theirs, they stay in one colour" {
+    let c = Colors {}
+    c.begin(1, 10)
+    let _ = c.takes("🙂")
+    c.learn("NotoEmoji\tNoto Emoji\t0\tFalse\t/f.ttf\t1f642".split("\t"))
+    assert c.off && !c.takes("🙂") && !c.asks() && c.wait(false) is .None && c.shown("🙂", 1.0) is .Plain
+    let c = Colors {}
+    c.learn("".split("\t"))
+    assert c.off
+    let c = ready_colors()
+    assert !c.paste(["🙂", "✅"], Raster { w: 4, h: 3, dots: Vec.filled<u8>(48, 0) }, 10)
+}
+
+priv fn Album.at(a: Album, x: u64, y: u64) -> u8 { a.dots[(y * a.side * ACROSS + x) * 4] }
+
+test "each emoji goes in the middle of its square" {
+    let c = ready_colors()
+    // The second is a family in pieces, the third has nothing.
+    assert c.paste(["🙂", "👨‍👩‍👧", "🚀", "✅"], lines_of([8, 30, 0, 6]), 10)
+    assert c.now.side == 12 && c.now.places.len() == 2 && c.now.changed
+    assert c.failed.contains("👨‍👩‍👧") && c.failed.contains("🚀")
+    assert c.now.at(1, 5) == 0 && c.now.at(2, 5) == 100 && c.now.at(9, 5) == 100 && c.now.at(10, 5) == 0
+    assert c.now.at(6, 1) == 0 && c.now.at(6, 2) == 100 && c.now.at(6, 9) == 100 && c.now.at(6, 10) == 0
+    assert c.now.at(14, 5) == 0 && c.now.at(15, 5) == 103 && c.now.at(20, 5) == 103 && c.now.at(21, 5) == 0
+}
+
+test "the size before serves until the new one comes" {
+    let c = ready_colors()
+    assert c.paste(["🙂"], lines_of([8]), 10)
+    c.now.image = ui.ImageId { raw: 3 }
+    c.begin(2, 20)
+    assert c.takes("🙂") && c.wanted == ["🙂"]
+    c.end()
+    assert c.shown("🙂", 1.0) is .Square { points, .. } && points == 24.0
+    // A drawing at the last size comes too late, and says nothing of the tool.
+    assert c.paste(["🙂"], lines_of([8]), 10) && c.now.names.is_empty()
+    assert c.paste(["🙂"], lines_of([8]), 20)
+    c.begin(3, 20)
+    assert c.takes("🙂")
+    c.end()
+    assert c.old is .None && c.gone.len() == 1 && c.gone[0].raw == 3
+}
+
+test "the emoji used the longest ago leaves its square, never one on the screen" {
+    let a = Album { side: 1 }
+    for i in 0..MOST_KEPT {
+        assert a.free_square(9) == .Some(i)
+        a.names[i] = "e$i"
+        a.places.insert("e$i", Kept { slot: i, used: 9 })
+    }
+    assert a.free_square(9) is .None && a.dots.len() == MOST_KEPT * 4
+    a.places.insert("e5", Kept { slot: 5, used: 4 })
+    a.places.insert("e7", Kept { slot: 7, used: 3 })
+    assert a.free_square(9) == .Some(7) && !a.places.contains("e7")
+}
+
+test "the emoji are found in the menus too, and a letter alone stays a letter" {
+    let l = Letters { family: "Mono" }
+    l.look("a 1️⃣ ©️ é 1 © ❤ 🙂", false)
+    assert l.colors.wanted == ["1️⃣", "©️", "🙂"]
+    assert l.next_question() is .Some(.Color)
+    l.learn(.Color, "NotoColorEmoji\tNoto Color Emoji\t0\tTrue\t/f.ttf\t1f642\n")
+    assert l.colors.font == "Noto Color Emoji" && !l.mute
+}

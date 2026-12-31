@@ -1,0 +1,432 @@
+/// The emoji in their colours, on Linux. The library draws in one colour only: encre has `pango-view`
+/// draw them in the background, several at once, and keeps them side by side in one picture.
+namespace encre_desktop
+
+/// How many emoji one drawing has, how many are kept, and how many stand on a line of their picture.
+priv const MOST_DRAWN: u64 = 64
+priv const MOST_KEPT: u64 = 768
+priv const ACROSS: u64 = 24
+/// How long an emoji stays blank before it shows in one colour, and how long a drawing may take.
+priv const BLANK_NS: u64 = 250_000_000
+priv const DRAWING_NS: u64 = 5_000_000_000
+/// More bytes than any emoji takes.
+priv const LONGEST: u64 = 48
+
+/// What Unicode 18 shows as emoji by itself, then what it does only with the emoji variant.
+priv const SHOWN: [(u32, u32); 80] = [
+    (0x231A, 0x231B), (0x23E9, 0x23EC), (0x23F0, 0x23F0), (0x23F3, 0x23F3), (0x25FD, 0x25FE), (0x2614, 0x2615), (0x2648, 0x2653), (0x267F, 0x267F),
+    (0x2693, 0x2693), (0x26A1, 0x26A1), (0x26AA, 0x26AB), (0x26BD, 0x26BE), (0x26C4, 0x26C5), (0x26CE, 0x26CE), (0x26D4, 0x26D4), (0x26EA, 0x26EA),
+    (0x26F2, 0x26F3), (0x26F5, 0x26F5), (0x26FA, 0x26FA), (0x26FD, 0x26FD), (0x2705, 0x2705), (0x270A, 0x270B), (0x2728, 0x2728), (0x274C, 0x274C),
+    (0x274E, 0x274E), (0x2753, 0x2755), (0x2757, 0x2757), (0x2795, 0x2797), (0x27B0, 0x27B0), (0x27BF, 0x27BF), (0x2B1B, 0x2B1C), (0x2B50, 0x2B50),
+    (0x2B55, 0x2B55), (0x1F004, 0x1F004), (0x1F0CF, 0x1F0CF), (0x1F18E, 0x1F18E), (0x1F191, 0x1F19A), (0x1F1E6, 0x1F1FF), (0x1F201, 0x1F201), (0x1F21A, 0x1F21A),
+    (0x1F22F, 0x1F22F), (0x1F232, 0x1F236), (0x1F238, 0x1F23A), (0x1F250, 0x1F251), (0x1F300, 0x1F320), (0x1F32D, 0x1F335), (0x1F337, 0x1F37C), (0x1F37E, 0x1F393),
+    (0x1F3A0, 0x1F3CA), (0x1F3CF, 0x1F3D3), (0x1F3E0, 0x1F3F0), (0x1F3F4, 0x1F3F4), (0x1F3F8, 0x1F43E), (0x1F440, 0x1F440), (0x1F442, 0x1F4FC), (0x1F4FF, 0x1F53D),
+    (0x1F54B, 0x1F54E), (0x1F550, 0x1F567), (0x1F57A, 0x1F57A), (0x1F595, 0x1F596), (0x1F5A4, 0x1F5A4), (0x1F5FB, 0x1F64F), (0x1F680, 0x1F6C5), (0x1F6CC, 0x1F6CC),
+    (0x1F6D0, 0x1F6D2), (0x1F6D5, 0x1F6D9), (0x1F6DC, 0x1F6DF), (0x1F6EB, 0x1F6EC), (0x1F6F4, 0x1F6FC), (0x1F7E0, 0x1F7EB), (0x1F7F0, 0x1F7F0), (0x1F90C, 0x1F93A),
+    (0x1F93C, 0x1F945), (0x1F947, 0x1F9FF), (0x1FA70, 0x1FA7C), (0x1FA80, 0x1FAC6), (0x1FAC8, 0x1FAC8), (0x1FACC, 0x1FADD), (0x1FADF, 0x1FAEB), (0x1FAEF, 0x1FAFA),
+]
+
+priv const ASKED_FOR: [(u32, u32); 116] = [
+    (0xA9, 0xA9), (0xAE, 0xAE), (0x203C, 0x203C), (0x2049, 0x2049), (0x2122, 0x2122), (0x2139, 0x2139), (0x2194, 0x2199), (0x21A9, 0x21AA),
+    (0x2328, 0x2328), (0x23CF, 0x23CF), (0x23ED, 0x23EF), (0x23F1, 0x23F2), (0x23F8, 0x23FA), (0x24C2, 0x24C2), (0x25AA, 0x25AB), (0x25B6, 0x25B6),
+    (0x25C0, 0x25C0), (0x25FB, 0x25FC), (0x2600, 0x2604), (0x260E, 0x260E), (0x2611, 0x2611), (0x2618, 0x2618), (0x261D, 0x261D), (0x2620, 0x2620),
+    (0x2622, 0x2623), (0x2626, 0x2626), (0x262A, 0x262A), (0x262E, 0x262F), (0x2638, 0x263A), (0x2640, 0x2640), (0x2642, 0x2642), (0x265F, 0x2660),
+    (0x2663, 0x2663), (0x2665, 0x2666), (0x2668, 0x2668), (0x267B, 0x267B), (0x267E, 0x267E), (0x2692, 0x2692), (0x2694, 0x2697), (0x2699, 0x2699),
+    (0x269B, 0x269C), (0x26A0, 0x26A0), (0x26A7, 0x26A7), (0x26B0, 0x26B1), (0x26C8, 0x26C8), (0x26CF, 0x26CF), (0x26D1, 0x26D1), (0x26D3, 0x26D3),
+    (0x26E9, 0x26E9), (0x26F0, 0x26F1), (0x26F4, 0x26F4), (0x26F7, 0x26F9), (0x2702, 0x2702), (0x2708, 0x2709), (0x270C, 0x270D), (0x270F, 0x270F),
+    (0x2712, 0x2712), (0x2714, 0x2714), (0x2716, 0x2716), (0x271D, 0x271D), (0x2721, 0x2721), (0x2733, 0x2734), (0x2744, 0x2744), (0x2747, 0x2747),
+    (0x2763, 0x2764), (0x27A1, 0x27A1), (0x2934, 0x2935), (0x2B05, 0x2B07), (0x3030, 0x3030), (0x303D, 0x303D), (0x3297, 0x3297), (0x3299, 0x3299),
+    (0x1F170, 0x1F171), (0x1F17E, 0x1F17F), (0x1F202, 0x1F202), (0x1F237, 0x1F237), (0x1F321, 0x1F321), (0x1F324, 0x1F32C), (0x1F336, 0x1F336), (0x1F37D, 0x1F37D),
+    (0x1F396, 0x1F397), (0x1F399, 0x1F39B), (0x1F39E, 0x1F39F), (0x1F3CB, 0x1F3CE), (0x1F3D4, 0x1F3DF), (0x1F3F3, 0x1F3F3), (0x1F3F5, 0x1F3F5), (0x1F3F7, 0x1F3F7),
+    (0x1F43F, 0x1F43F), (0x1F441, 0x1F441), (0x1F4FD, 0x1F4FD), (0x1F549, 0x1F54A), (0x1F56F, 0x1F570), (0x1F573, 0x1F579), (0x1F587, 0x1F587), (0x1F58A, 0x1F58D),
+    (0x1F590, 0x1F590), (0x1F5A5, 0x1F5A5), (0x1F5A8, 0x1F5A8), (0x1F5B1, 0x1F5B2), (0x1F5BC, 0x1F5BC), (0x1F5C2, 0x1F5C4), (0x1F5D1, 0x1F5D3), (0x1F5DC, 0x1F5DE),
+    (0x1F5E1, 0x1F5E1), (0x1F5E3, 0x1F5E3), (0x1F5E8, 0x1F5E8), (0x1F5EF, 0x1F5EF), (0x1F5F3, 0x1F5F3), (0x1F5FA, 0x1F5FA), (0x1F6CB, 0x1F6CB), (0x1F6CD, 0x1F6CF),
+    (0x1F6E0, 0x1F6E5), (0x1F6E9, 0x1F6E9), (0x1F6F0, 0x1F6F0), (0x1F6F3, 0x1F6F3),
+]
+
+priv fn among(all: [(u32, u32)], c: u32) -> bool {
+    let (low, high) = (0u64, all.len)
+    while low < high {
+        let mid = (low + high) / 2
+        if c < all[mid].0 { high = mid } else if c > all[mid].1 { low = mid + 1 } else { return true }
+    }
+    false
+}
+
+priv fn flag_letter(c: u32) -> bool { c >= 0x1F1E6 && c < 0x1F200 }
+priv fn skin(c: u32) -> bool { c >= 0x1F3FB && c < 0x1F400 }
+
+/// Whether `text`, one sign, is an emoji and nothing else.
+fn is_emoji(text: str) -> bool {
+    if text.is_empty() || text.len() > LONGEST { return false }
+    let first = std.text.decode_char(text, 0).c
+    let key = first == 0x23 || first == 0x2A || (first >= 0x30 && first < 0x3A)
+    let shown = among(SHOWN[..], first)
+    if !key && !shown && !among(ASKED_FOR[..], first) { return false }
+    let (count, letters, asked, toned, ringed) = (0u64, 0u64, false, false, false)
+    for c in text.chars() {
+        count += 1
+        if c == 0xFE0F { asked = true }
+        else if c == 0x20E3 { ringed = true }
+        else if flag_letter(c) { letters += 1 }
+        else if count == 2 && skin(c) { toned = true }
+        // The tags that name the flag of a region.
+        else if c >= 0xE0020 && c < 0xE0080 { if first != 0x1F3F4 { return false } }
+        else if c != 0x200D && count > 1 && !among(SHOWN[..], c) && !among(ASKED_FOR[..], c) { return false }
+    }
+    if key { return asked && ringed && count == 3 }
+    if ringed { return false }
+    if letters > 0 { return letters == 2 && count == 2 }
+    shown || asked || toned
+}
+
+/// A picture, four bytes a dot.
+struct Raster { w: u64, h: u64, dots: Vec<u8> }
+
+priv fn number(b: [u8], at: u64) -> u64 { b[at].to_u64() << 24 | b[at + 1].to_u64() << 16 | b[at + 2].to_u64() << 8 | b[at + 3].to_u64() }
+
+/// Reads a PNG as `pango-view` writes it: four bytes a dot, line after line. `None` for any other.
+fn raster_of(png: [u8]) -> Option<Raster> {
+    if png.len < 33 || number(png, 0) != 0x89504E47 || number(png, 12) != 0x49484452 { return .None }
+    let (w, h) = (number(png, 16), number(png, 20))
+    if png[24] != 8 || png[25] != 6 || png[28] != 0 || w == 0 || h == 0 || w > 4096 || h > 32768 { return .None }
+    let packed = std.bytes.Bytes.new()
+    let at: u64 = 8
+    while at + 12 <= png.len {
+        let long = number(png, at)
+        if long > png.len - at - 12 { return .None }
+        if number(png, at + 4) == 0x49444154 { packed.push_bytes(png[at + 8..at + 8 + long]) }
+        at += long + 12
+    }
+    let line = w * 4
+    let raw = std.compress.deflate.inflate_zlib(packed.view_of(), std.compress.deflate.Options { max_out: h * (line + 1) }) catch { _ => return .None }
+    if raw.len() != h * (line + 1) { return .None }
+    let dots = Vec.filled<u8>(h * line, 0)
+    for y in 0..h {
+        let from = y * (line + 1)
+        let how = raw[from]
+        if how > 4 { return .None }
+        for x in 0..line {
+            let left = if x >= 4 { dots[y * line + x - 4].to_i32() } else { 0i32 }
+            let up = if y > 0 { dots[(y - 1) * line + x].to_i32() } else { 0i32 }
+            let corner = if x >= 4 && y > 0 { dots[(y - 1) * line + x - 4].to_i32() } else { 0i32 }
+            let guess = match how { 0 => 0i32, 1 => left, 2 => up, 3 => (left + up) / 2, _ => nearest(left, up, corner) }
+            dots[y * line + x] = ((raw[from + 1 + x].to_i32() + guess) & 255).to_u8()
+        }
+    }
+    .Some(Raster { w, h, dots })
+}
+
+priv fn nearest(left: i32, up: i32, corner: i32) -> i32 {
+    let (a, b, c) = ((up - corner).abs(), (left - corner).abs(), (left + up - 2 * corner).abs())
+    if a <= b && a <= c { left } else if b <= c { up } else { corner }
+}
+
+struct Kept { slot: u64, used: u64 }
+
+/// The emoji drawn at one size, `px` dots, each in its square of `side` dots.
+struct Album {
+    px: u64 = 0,
+    side: u64 = 0,
+    dots: Vec<u8> = [],
+    places: Map<str, Kept> = Map.new<str, Kept>(),
+    /// The emoji of each square.
+    names: Vec<str> = [],
+    image: ui.ImageId = ui.ImageId { raw: 0 },
+    /// Whether the window has yet to take it.
+    changed: bool = false,
+}
+
+struct Colors {
+    /// The colour font, and what it has, once Fontconfig told.
+    font: str = "",
+    chars: Vec<Range> = [],
+    /// Nothing can draw them: they stay in one colour.
+    off: bool = false,
+    now: Album = Album {},
+    /// Those of the size before, until the new ones come.
+    old: Option<Album> = .None,
+    wanted: Vec<str> = [],
+    /// Those that the font has not, or only in pieces.
+    failed: Set<str> = Set.new<str>(),
+    /// Since when they are waited for, and whether that is too long to leave them blank.
+    since: u64 = 0,
+    late: bool = false,
+    /// All that is kept is on the screen.
+    full: bool = false,
+    draws: u64 = 0,
+    /// The pictures that the window can forget.
+    gone: Vec<ui.ImageId> = [],
+}
+
+/// A drawing on its way, and the private folder that leads it to encre.
+struct Drawing { texts: Vec<str>, px: u64, child: std.sys.IoChild, got: std.bytes.Bytes, folder: str, until: u64 }
+
+/// Marks `text` as on the screen. False when it is not there.
+priv fn Album.use(mut a: Album, text: str, draws: u64) -> bool {
+    let .Some(p) = a.places.lookup(text) else { return false }
+    if p.used != draws { a.places.insert(text.clone(), Kept { slot: p.slot, used: draws }) }
+    true
+}
+
+/// The square of the next emoji: a new one, else that of the one used the longest ago.
+fn Album.free_square(mut a: Album, draws: u64) -> Option<u64> {
+    if a.names.len() < MOST_KEPT {
+        a.names.push("")
+        let lines = (a.names.len() + ACROSS - 1) / ACROSS
+        let size = lines * a.side * a.side * ACROSS * 4
+        while a.dots.len() < size { a.dots.push(0) }
+        return .Some(a.names.len() - 1)
+    }
+    let oldest: Option<(u64, u64)> = .None
+    for i in 0..a.names.len() {
+        let used = if a.places.lookup(a.names[i]) is .Some(p) { p.used } else { 0u64 }
+        if used < draws && (oldest is .None || (oldest is .Some((_, least)) && used < least)) { oldest = .Some((i, used)) }
+    }
+    let .Some((slot, _)) = oldest else { return .None }
+    let _ = a.places.remove(a.names[slot])
+    .Some(slot)
+}
+
+/// Starts a draw where emoji are `px` dots high.
+fn Colors.begin(mut c: Colors, draws: u64, px: u64) {
+    c.wanted.clear()
+    let shown = 0u64
+    for name in c.now.names { if c.now.places.lookup(name) is .Some(p) && p.used == c.draws { shown += 1 } }
+    if shown < MOST_KEPT { c.full = false }
+    c.draws = draws
+    if c.failed.len() > MOST_SIGNS { c.failed = Set.new<str>() }
+    if px == c.now.px { return }
+    // One that has nothing yet leaves the older one in its place.
+    let last = std.mem.replace(mut c.now, Album { px })
+    if last.names.is_empty() { return }
+    if std.mem.replace(mut c.old, Option<Album>.Some(move last)) is .Some(older) { c.gone.push(older.image) }
+}
+
+/// Ends it: the size before goes once nothing is missing.
+fn Colors.end(mut c: Colors) {
+    if !c.wanted.is_empty() || c.old is .None { return }
+    if std.mem.take(mut c.old) is .Some(older) { c.gone.push(older.image) }
+}
+
+/// Whether `text` shows in colours, or stays blank until it does.
+fn Colors.takes(mut c: Colors, text: str) -> bool {
+    if c.off || !is_emoji(text) || c.failed.contains(text) { return false }
+    if c.now.use(text, c.draws) { return true }
+    let older = c.old is .Some(old) && old.places.contains(text)
+    if c.full { return older }
+    if !c.font.is_empty() {
+        for x in text.chars() { if !silent(x) && !has(c.chars.view_of(), x) { let _ = c.failed.insert(text.clone()); return false } }
+    }
+    if c.wanted.len() < MOST_DRAWN && !c.wanted.contains(text) { c.wanted.push(text.clone()) }
+    older || !c.late
+}
+
+fn Colors.asks(c: Colors) -> bool { !c.off && c.font.is_empty() && !c.wanted.is_empty() }
+
+/// Takes what Fontconfig says of the colour font.
+fn Colors.learn(mut c: Colors, fields: Vec<str>) {
+    if fields.len() != 6 || fields[3] != "True" || fields[1].is_empty() { c.off = true; return }
+    c.font = fields[1].clone()
+    c.chars = ranges(fields[5])
+}
+
+/// In how many milliseconds there is something to do, `None` when nothing is wanted.
+/// `draws` is whether a drawing is on its way.
+fn Colors.wait(c: Colors, draws: bool) -> Option<u64> {
+    if !draws && (c.off || c.wanted.is_empty()) { return .None }
+    .Some(if !draws && !c.font.is_empty() { 0u64 } else if c.late { LATE } else { SOON })
+}
+
+/// Starts the next drawing, or takes the one that ends within `patience` nanoseconds. True when the
+/// text is to be drawn again.
+fn pump_colors(mut c: Colors, mut drawing: Option<Drawing>, now: u64, patience: u64) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if drawing.is_none() && (c.off || c.wanted.is_empty()) { c.since = 0; return false }
+    if c.since == 0 { c.since = now }
+    let .Some(d) = std.mem.take(mut drawing) else {
+        if !c.font.is_empty() {
+            let .Some(next) = start_drawing(c, now) else { c.off = true; return true }
+            drop_drawing(std.mem.replace(mut drawing, Option<Drawing>.Some(move next)))
+        }
+        return c.tires(now)
+    }
+    let ended = d.ended(patience)
+    if !ended && now < d.until {
+        drop_drawing(std.mem.replace(mut drawing, Option<Drawing>.Some(move d)))
+        return c.tires(now)
+    }
+    let Drawing { texts, px, child, got, folder, .. } = move d
+    let end = if ended { std.sys.IoChild.close_exit(move child) catch { _ => .Unknown } } else { std.sys.IoChild.abort(move child); std.sys.Exit.Unknown }
+    leave_folder(folder)
+    let good = end == .Code(0) && raster_of(got.view_of()) is .Some(all) && c.paste(texts, all, px)
+    if !good { c.off = true }
+    c.since = 0
+    c.late = false
+    true
+}
+
+/// True once, when they have been blank for too long.
+fn Colors.tires(mut c: Colors, now: u64) -> bool {
+    if c.late || now < c.since + BLANK_NS { return false }
+    c.late = true
+    true
+}
+
+/// A folder that only the user can open. `pango-view` tells a picture by the end of its name: a link
+/// there with such a name leads to its output, and nothing is written on the disk.
+priv fn own_folder(now: u64) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let above = std.sys.temp_dir()
+    for k in 0..16u64 {
+        let folder = "$above/encre-emoji-${now + k}"
+        std.sys.Fs.create_dir_mode(folder, 0x1C0) catch { std.sys.IoError { kind, .. } => { if kind == .Exists { continue }; return .None } }
+        std.sys.Fs.symlink("/dev/stdout", "$folder/emoji.png") catch { _ => { leave_folder(folder); return .None } }
+        return .Some(folder)
+    }
+    .None
+}
+
+priv fn leave_folder(folder: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove_tree(folder)
+}
+
+/// Has the wanted emoji drawn, one a line. They go through its input: its arguments depend on the locale.
+priv fn start_drawing(c: Colors, now: u64) -> Option<Drawing> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let .Some(folder) = own_folder(now) else { return .None }
+    let px = c.now.px
+    let cmd = std.sys.command("pango-view")
+    cmd.args = ["--font=${c.font}, ${px}px", "--background=transparent", "--margin=0", "-q", "-o", "$folder/emoji.png", "/dev/stdin"]
+    let how = std.sys.SpawnOptions.piped()
+    how.stderr = .Null
+    let child = std.sys.spawn_io(cmd, how) catch { _ => { leave_folder(folder); return .None } }
+    // It may have stopped already: its end tells.
+    let _ = try child.write_all(std.bytes.of_str(std.text.join(c.wanted, "\n")))
+    child.close_stdin()
+    .Some(Drawing { texts: c.wanted.clone(), px, child, got: std.bytes.Bytes.new(), folder, until: now + DRAWING_NS })
+}
+
+priv fn Drawing.ended(mut d: Drawing, patience: u64) -> bool {
+    for _k in 0..256u64 {
+        let n = d.child.read_stdout_within(mut d.got, patience) catch { std.sys.IoError { kind, .. } => return kind != .TimedOut }
+        if n == 0 { return true }
+    }
+    false
+}
+
+fn drop_drawing(move drawing: Option<Drawing>) needs { std.sys.Process, std.sys.Fs } {
+    if move drawing is .Some(d) {
+        let Drawing { child, folder, .. } = move d
+        std.sys.IoChild.abort(move child)
+        leave_folder(folder)
+    }
+}
+
+/// Takes the emoji `texts` from their drawing, one a line. False when it cannot be theirs.
+fn Colors.paste(mut c: Colors, texts: Vec<str>, all: Raster, px: u64) -> bool {
+    let n = texts.len()
+    if n == 0 || all.h < n * 4 { return false }
+    // The size changed since: they are wanted again.
+    if px != c.now.px { return true }
+    if c.now.side == 0 { c.now.side = (all.h * 6 / n + 4) / 5 }
+    let side = c.now.side
+    let wide = side * ACROSS * 4
+    for i in 0..n {
+        if c.now.places.contains(texts[i]) { continue }
+        let (top, bottom) = ((all.h * i + n / 2) / n, (all.h * (i + 1) + n / 2) / n)
+        let (first, last) = all.ink(top, bottom)
+        // A family or a flag that the font does not join is too wide.
+        if last <= first || last - first > side { let _ = c.failed.insert(texts[i].clone()); continue }
+        let .Some(slot) = c.now.free_square(c.draws) else { c.full = true; break }
+        let corner = slot / ACROSS * side * wide + slot % ACROSS * side * 4
+        let high = std.num.min(bottom - top, side)
+        let (right, down) = ((side - (last - first)) / 2, (side - high) / 2)
+        for y in 0..side {
+            for x in 0..side {
+                let inside = y >= down && y < down + high && x >= right && x < right + last - first
+                let from = if inside { ((top + y - down) * all.w + first + x - right) * 4 } else { 0u64 }
+                for k in 0..4u64 { c.now.dots[corner + y * wide + x * 4 + k] = if inside { all.dots[from + k] } else { 0u8 } }
+            }
+        }
+        c.now.names[slot] = texts[i].clone()
+        c.now.places.insert(texts[i].clone(), Kept { slot, used: c.draws })
+        c.now.changed = true
+    }
+    true
+}
+
+/// The first column with something between two lines, and the one after the last.
+priv fn Raster.ink(r: Raster, top: u64, bottom: u64) -> (u64, u64) {
+    let (first, last) = (r.w, 0u64)
+    for y in top..bottom {
+        for x in 0..r.w {
+            if r.dots[(y * r.w + x) * 4 + 3] == 0 { continue }
+            first = std.num.min(first, x)
+            last = std.num.max(last, x + 1)
+        }
+    }
+    (first, last)
+}
+
+/// Gives the window the new pictures, and takes back the old ones.
+fn Colors.send(mut c: Colors, mut window: ui.Window) needs { ui.WindowHost } {
+    for image in std.mem.take(mut c.gone) { window.release_image(image) }
+    if !c.now.changed { return }
+    c.now.changed = false
+    let wide = c.now.side * ACROSS
+    let last = c.now.image
+    c.now.image = window.replace_image(last, c.now.dots.view_of(), wide, c.now.dots.len() / 4 / wide)
+    if c.now.image.is_none() { window.release_image(last); c.off = true }
+}
+
+/// How an emoji shows: its square in a picture, nothing yet, or in one colour.
+enum Shown { Square { image: ui.ImageId, slot: u64, lines: u64, points: f32 }, Blank, Plain }
+
+/// `dots` is how many the screen has for one point.
+fn Colors.shown(c: Colors, text: str, dots: f32) -> Shown {
+    if c.off || !is_emoji(text) || c.failed.contains(text) { return .Plain }
+    if c.now.square(text, c.now.px, dots) is .Some(s) { return s }
+    if c.old is .Some(old) && old.square(text, c.now.px, dots) is .Some(s) { return s }
+    if c.late || c.full { .Plain } else { .Blank }
+}
+
+priv fn Album.square(a: Album, text: str, px: u64, dots: f32) -> Option<Shown> {
+    let .Some(p) = a.places.lookup(text) else { return .None }
+    if a.image.is_none() { return .None }
+    .Some(.Square { image: a.image, slot: p.slot, lines: (a.names.len() + ACROSS - 1) / ACROSS, points: a.side.to_f32() * px.to_f32() / a.px.to_f32() / dots })
+}
+
+/// The size of the emoji on the screen, in dots: that of the letters, unless two cells have less room.
+fn emoji_px(m: ui.terminal.CellMetrics, size: f32) -> u64 {
+    std.num.max((std.num.min(size, m.cell_w * 2.0 * 0.92) * m.scale_factor).round(), 6.0).to_u64()
+}
+
+/// An emoji to paint: the corner of its square on the screen, and its place in the picture.
+struct Dot { image: ui.ImageId, x: f32, y: f32, side: f32, slot: u64, lines: u64 }
+
+/// Paints the emoji of a layer, in the order they came. The library cuts nothing out of a picture:
+/// each is a window on the whole, moved so that its square shows.
+priv fn draw_dots(dots: Vec<Dot>, above: bool, mut view: ui.View<u8>) {
+    if dots.is_empty() { return }
+    let over = view.style(ui.Style { overlay: above, blocks_input: false })
+    let cut = view.style(ui.Style { overlay: above, blocks_input: false, clip_children: true })
+    view.stack("emoji", ui.Box.fill().with_style(over)) { mut view =>
+        view.decorative()
+        for i in 0..dots.len() {
+            let d = dots[i]
+            let (wide, tall) = (d.side * ACROSS.to_f32(), d.side * d.lines.to_f32())
+            // In the middle, a blank on one side moves the picture by half of it.
+            let right = d.side * (ACROSS.to_f32() - 1.0 - 2.0 * (d.slot % ACROSS).to_f32())
+            let down = d.side * (d.lines.to_f32() - 1.0 - 2.0 * (d.slot / ACROSS).to_f32())
+            view.col_ix(i, ui.Box { style: over, w: .Fill, h: .Fill, pad: ui.Insets { left: d.x, top: d.y } }) { mut view =>
+                view.col("cut", ui.Box { style: cut, w: .Fixed { pt: d.side }, h: .Fixed { pt: d.side }, justify: .Center }) { mut view =>
+                    if down > 0.0 { view.spacer("up", .Fixed { pt: 1.0 }, .Fixed { pt: down }) }
+                    view.row("line", ui.Box { style: over, w: .Fixed { pt: d.side }, h: .Fixed { pt: tall }, justify: .Center }) { mut view =>
+                        if right > 0.0 { view.spacer("left", .Fixed { pt: right }, .Fixed { pt: 1.0 }) }
+                        view.image_styled("all", ui.Size { w: wide, h: tall }, d.image, over)
+                        if right < 0.0 { view.spacer("right", .Fixed { pt: -right }, .Fixed { pt: 1.0 }) }
+                    }
+                    if down < 0.0 { view.spacer("down", .Fixed { pt: 1.0 }, .Fixed { pt: -down }) }
+                }
+            }
+        }
+    }
+}

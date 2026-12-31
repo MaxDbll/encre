@@ -363,8 +363,13 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
             actions.clear()
         }
         let asking: Option<Search> = .None
-        while face.letters.wait(asking) is .Some(_) { if pump_letters(mut face.letters, mut asking, 20_000_000) { draw_editor(mut editor, mut face, now, mut actions) } }
+        let drawing: Option<Drawing> = .None
+        while face.letters.wait(asking) is .Some(_) || face.letters.colors.wait(drawing.is_some()) is .Some(_) {
+            let found = pump_letters(mut face.letters, mut asking, 20_000_000)
+            if pump_colors(mut face.letters.colors, mut drawing, std.sys.Clock.now(), 20_000_000) || found { draw_editor(mut editor, mut face, now, mut actions) }
+        }
         drop_search(move asking)
+        drop_drawing(move drawing)
         render(mut face, editor, mut scene, mut window, true)
         if !window.screenshot(path) {
             std.sys.Stdio.eprintln("encre-desktop: cannot write screenshot $path")
@@ -397,6 +402,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
     let mouse = Mouse {}
     let coming: Option<encre.Fetch> = .None
     let asking: Option<Search> = .None
+    let drawing: Option<Drawing> = .None
     let courier = encre.Courier {}
     let back: u64 = 0
     while !editor.done {
@@ -408,6 +414,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         }
         if face.lit != 0 { wait = std.num.min(wait, (face.lit.saturating_sub(now) + 999_999) / 1_000_000) }
         if face.letters.wait(asking) is .Some(ms) { wait = std.num.min(wait, ms) }
+        if face.letters.colors.wait(drawing.is_some()) is .Some(ms) { wait = std.num.min(wait, ms) }
         if face.moving.is_some() { wait = std.num.min(wait, GLIDE_FRAME) }
         if face.rail.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
         let count = if waiting > 0 { std.mem.take(mut waiting) } else { window.poll(wait, mut events.view_of_mut()) }
@@ -491,6 +498,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         if sun != 0 && (back == 0 || sun < back) { back = sun }
         if editor.pump_words() || told || found { changed = true }
         if pump_letters(mut face.letters, mut asking, 0) { changed = true }
+        if pump_colors(mut face.letters.colors, mut drawing, now, 0) { changed = true }
         if face.lit != 0 && now >= face.lit {
             face.lit = 0
             face.pane.feed_deferred("\x1b[5 q", now, mut actions)
@@ -515,6 +523,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
     }
     encre.stop_fetch(move coming)
     drop_search(move asking)
+    drop_drawing(move drawing)
     courier
 }
 

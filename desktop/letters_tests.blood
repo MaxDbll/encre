@@ -3,9 +3,10 @@ namespace encre_desktop
 /// What Fontconfig answers for a font with `chars`.
 priv fn answer(name: str, chars: str) -> str { "$name-Regular\t$name\t0\tFalse\t/fonts/$name.ttf\t$chars\n" }
 
-/// A window whose font has our letters, and whose second font has a few signs and an emoji.
+/// A window whose font has our letters, and whose second font has a few signs and an emoji. Nothing
+/// draws emoji in colour.
 priv fn informed() -> Letters {
-    let l = Letters { family: "Mono", rare: true }
+    let l = Letters { family: "Mono", rare: true, colors: Colors { off: true } }
     l.learn(.Own { family: "Mono" }, answer("Mono", "20-7e a0-24f"))
     l.learn(.Second, answer("DejaVu Sans", "20-7e a0-24f 5d0-5ea 2611 1f600"))
     l

@@ -113,8 +113,10 @@ priv fn draw_typing(face: Face, coat: Coat, mut view: ui.View<u8>) {
     let x = std.num.max(std.num.min(at.x, face.width - wide - metrics.pad_x), metrics.pad_x)
     let ground = if face.sheets.is_empty() { of(face.pane.theme.bg) } else { coat.sheet }
     let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(x, at.y, wide + BAR, at.h), fill: ground })
-    write(face, mut view, text, x, at.y, at.h, coat.text, false)
+    let dots: Vec<Dot> = []
+    write(face, mut view, text, x, at.y, at.h, coat.text, false, mut dots)
     let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(x, at.y + at.h - 2.0, wide, 1.0), fill: coat.text })
     let caret = x + columns(text[0..face.typing.caret]).to_f32() * metrics.cell_w
     let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(caret, at.y, BAR, at.h), fill: of(face.pane.theme.cursor) })
+    draw_dots(dots, true, mut view)
 }
