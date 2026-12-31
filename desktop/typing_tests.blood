@@ -89,7 +89,7 @@ test "each system keeps its keys" {
         let mac = system == .MacOs
         assert editor_key(event_of(ui.engine.EV_TEXT, 4, 0, 'x'), system) == .Some(('x', if mac { 0u8 } else { terminal.MOD_ALT }))
         assert editor_key(event_of(ui.engine.EV_KEY, 8, 'a', 0), system) == (if mac { .Some(('a', terminal.MOD_CTRL)) } else { .None })
-        assert editor_key(event_of(ui.engine.EV_KEY, 4, ui.engine.HOST_KEY_SPACE, 0), system) == .Some(if mac { (0xA0u32, 0u8) } else { (32u32, terminal.MOD_ALT) })
+        assert editor_key(event_of(ui.engine.EV_KEY, 4, ui.engine.HOST_KEY_SPACE, 0), system) == .Some((32u32, if mac { 0u8 } else { terminal.MOD_ALT }))
     }
 }
 

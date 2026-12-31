@@ -56,8 +56,9 @@ fn editor_key(event: ui.engine.HostEvent, system: std.os.Os) -> Option<(u32, u8)
         return .None
     }
     if mods.super_key && !mac { return .None }
-    // On macOS, Space always comes as a key. With Option it writes a space that does not break.
-    if mac && event.a == ui.engine.HOST_KEY_SPACE && mods.alt && !mods.ctrl && !mods.super_key { return .Some((0xA0u32, 0u8)) }
+    // On macOS, Space always comes as a key. With Option, often still down after a `[`, it writes a plain
+    // space: the one that does not break looks the same, and a to-do box would not work with it.
+    if mac && event.a == ui.engine.HOST_KEY_SPACE && mods.alt && !mods.ctrl && !mods.super_key { return .Some((32u32, 0u8)) }
     let .Some(code) = key_code(key) else { return .None }
     .Some((code, modifiers(mods) | if mods.super_key { terminal.MOD_CTRL } else { 0u8 }))
 }
