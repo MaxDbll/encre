@@ -127,7 +127,7 @@ On Linux, `encre-window` opens the terminal version in a bare Kitty window inste
 
 Once a day, encre asks GitHub for the number of its last version, after your text is on the screen. When there is a new one, a line at the bottom says so, once, and **Help → Install encre X.Y.Z** puts it in place for the next time you open it.
 
-**View → Updates** changes that: *Tell me* (as above), *Install them* by itself, or *Do nothing*. `encre --update` does it from the terminal, and so does the line that installed encre.
+**Updates**, in the [settings](#settings), changes that: *Tell me* (as above), *Install them* by itself, or *Do nothing*. `encre --update` does it from the terminal, and so does the line that installed encre.
 
 The [changelog](CHANGELOG.md) tells what each version brings. Only a copy put in place by the installer looks for updates by itself. The one you build does not.
 
@@ -165,9 +165,11 @@ In a terminal, pictures need Kitty or Ghostty; the window shows them everywhere.
 
 ## Menus
 
-Click the ≡ at the left of the top row, or press F2 (F10 works too, where the terminal does not keep it). The menu bar shows in its place; Escape, or a click elsewhere, closes it. **View → Menu bar** keeps the bar in sight, or shows it when the mouse is on the top row.
+Click the ≡ at the left of the top row, or press F2 (F10 works too, where the terminal does not keep it). The menu bar shows in its place; Escape, or a click elsewhere, closes it. **Menu bar**, in the [settings](#settings), keeps the bar in sight, or shows it when the mouse is on the top row.
 
-Ctrl+Shift+P finds any command of the menus by its name, and **View → Colours** changes those of the window: Encre dark or light, Catppuccin, Tokyo Night or Nord.
+The **View** menu has what changes often: the Markdown marks, the line numbers, the full path, the text size, the colours and the file type. **View → Settings…** opens [all the settings](#settings).
+
+Ctrl+Shift+P finds any command of the menus, and any setting, by its name. **View → Colours** changes those of the window: Encre dark or light, Catppuccin, Tokyo Night or Nord.
 
 ![The View menu over Encre light, then Catppuccin, Tokyo Night and Nord](docs/themes.png)
 
@@ -182,6 +184,7 @@ F1 shows the main ones inside encre, with its version. `encre --version` prints 
 | Ctrl+Shift+P | all the commands: type a few letters of one (where the terminal does not tell it from Ctrl+P, press Ctrl+P then `>`) |
 | Ctrl+N, Ctrl+O, Ctrl+R | new text, open a file, recent files |
 | Ctrl+Tab | back to the previous file |
+| Ctrl+, (Cmd+, on macOS) | the settings, in the window |
 | Ctrl+S, Ctrl+Shift+S | save, save under another name |
 | Ctrl+Q or Ctrl+W | quit |
 
@@ -233,11 +236,29 @@ Click, drag, double-click for a word, triple-click for a line, Shift+click, whee
 
 ## Settings
 
-Everything is in the **View** menu: where the line, column and file type show, which of them show, how the menu bar shows, the line numbers, the hint at the start, the Markdown marks, the smooth cursor, the text size, the font, the text width, the line spacing and the colours of the window, the language of the interface (English or French), and what to do about updates. encre follows the language of your system until you choose.
+**View → Settings…** opens a page with all of them, in four groups. In the window, Ctrl+, opens it too (Cmd+, on macOS).
 
-A choice applies at once and leaves its menu open, so that you can change several in a row. Escape or a click elsewhere closes it.
+| Group | Settings |
+|---|---|
+| Text | font, text size, text width, line spacing, Markdown marks, line numbers |
+| Appearance | colours, menu bar, smooth cursor, full path |
+| Info shown | where the line, column and file type show, and which of them |
+| General | language of the interface (English or French), updates, hint at start |
 
-**View → Font** lists the fixed-width fonts installed on your computer. Type a few letters to narrow the list. The window uses the new font as soon as you choose it. *The system's* is the first choice and the default.
+In a terminal, the font, the size, the width, the line spacing, the colours and the smooth cursor have no row: they are the terminal's, or for the window only. encre follows the language of your system until you choose.
+
+A choice applies at once and the page stays open, with some of your text in sight, so that you can change several in a row.
+
+| Keys | Action |
+|---|---|
+| a few letters | narrow the page to the settings with that name, in English or in French |
+| ↑/↓, or the wheel | go from one to the next |
+| Space, Enter or a click on a box | turn it on or off (once you have typed something, Space goes on with it) |
+| ←/→ | the previous or the next value |
+| Enter or a click on a choice | its list; Escape or ← comes back to the page |
+| Escape | empty the search, then close the page; a click outside closes it at once |
+
+**Font** lists the fixed-width fonts installed on your computer. Type a few letters to narrow the list. The window uses the new font as soon as you choose it. *The system's* is the first choice and the default.
 
 The choices are kept in `~/.config/encre/config` (on Windows, `%APPDATA%\encre\config`), which you can also edit:
 
@@ -310,6 +331,7 @@ To release a version, change its number in `package.blood`, `desktop/package.blo
 | `files.blood` | opening, saving, folders and recent files |
 | `unsaved.blood` | the copies of what is not saved |
 | `menus.blood` | the menu bar, the lists and the page of shortcuts |
+| `settings_page.blood` | the page of settings |
 | `settings.blood` | what the menus choose, and its file |
 | `update.blood` | new versions |
 | `markdown.blood` | help with writing Markdown, and the insert menu |
