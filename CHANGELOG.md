@@ -9,6 +9,7 @@ What each version brings. The programs are on the [releases page](https://github
 - **Change several settings in a row**: a choice in the View menu applies at once and leaves the menu open.
 - **Format a whole Markdown text** with Alt+Shift+F or Edit → Format: tables lined up, one empty line around titles, no stray blanks. Code, HTML and what the text means stay as they are, and one Ctrl+Z gives it all back.
 - **Copy a picture next to the file**: Ctrl+Space or a right click on a picture from another folder copies it beside the text under a free name, and corrects the link.
+- **Signs typed with Option on macOS**, such as `|`, `[`, `{`, `~` and `\` on a French keyboard, are now written in the window, and so are accents typed with a dead key. Format is Cmd+Shift+F there.
 - **Alt with a letter** no longer writes that letter in the window.
 
 ## 0.6.2 (2026-12-31)
