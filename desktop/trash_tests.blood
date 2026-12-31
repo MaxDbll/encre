@@ -1,0 +1,146 @@
+namespace encre_desktop
+
+test "Linux bin records the original path and keeps both kinds of occupied names" {
+    if std.os.target() != .Linux { return }
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-bin")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let root = std.sys.Fs.resolve(temp.path())?
+        let home = "$root/home"
+        let data = "$root/data"
+        let bin = "$data/Trash"
+        std.sys.Fs.make_dir_all(home)?
+        let env = std.sys.EnvMap.from([("HOME", home.clone()), ("XDG_DATA_HOME", data.clone())])?
+        provide { std.sys.Env.Fixed(move env) } {
+            let from = "$home/plain"
+            std.sys.write_text(from, "first")?
+            let before = std.time.format_civil(std.time.local(std.sys.Clock.wall())?, "%FT%T")
+            assert move_to_bin(from)
+            let after = std.time.format_civil(std.time.local(std.sys.Clock.wall())?, "%FT%T")
+            assert !std.sys.Fs.exists(from)?
+            assert std.sys.Fs.read_text("$bin/files/plain")? == "first"
+            let prefix = "[Trash Info]\nPath=$from\nDeletionDate="
+            let record = std.sys.Fs.read_text("$bin/info/plain.trashinfo")?
+            assert record == "$prefix$before\n" || record == "$prefix$after\n"
+
+            std.sys.write_text("$bin/files/plain.1", "occupied file")?
+            std.sys.write_text("$bin/info/plain.2.trashinfo", "occupied record")?
+            std.sys.write_text(from, "second")?
+            assert move_to_bin(from)
+            assert std.sys.Fs.read_text("$bin/files/plain")? == "first"
+            assert std.sys.Fs.read_text("$bin/files/plain.1")? == "occupied file"
+            assert !std.sys.Fs.exists("$bin/info/plain.1.trashinfo")?
+            assert std.sys.Fs.read_text("$bin/info/plain.2.trashinfo")? == "occupied record"
+            assert std.sys.Fs.read_text("$bin/files/plain.3")? == "second"
+            assert std.sys.Fs.read_text("$bin/info/plain.3.trashinfo")?.starts_with(prefix)
+        }
+    }
+}
+
+test "Linux bin escapes odd names and moves a dangling link itself" {
+    if std.os.target() != .Linux { return }
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-bin")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let home = std.sys.Fs.resolve(temp.path())?
+        let env = std.sys.EnvMap.from([("HOME", home.clone()), ("XDG_DATA_HOME", "relative")])?
+        provide { std.sys.Env.Fixed(move env) } {
+            let name = "-a é🗑 \"'\n%.md"
+            let from = "$home/$name"
+            let bin = "$home/.local/share/Trash"
+            std.sys.write_text(from, "odd")?
+            assert move_to_bin(from)
+            assert std.sys.Fs.read_text("$bin/files/$name")? == "odd"
+            let record = std.sys.Fs.read_text("$bin/info/$name.trashinfo")?
+            assert record.contains("/-a%20%C3%A9%F0%9F%97%91%20%22%27%0A%25.md\nDeletionDate=")
+
+            let target = "$home/target"
+            let link = "$home/link"
+            std.sys.write_text(target, "target")?
+            std.sys.Fs.symlink(target, link)?
+            assert move_to_bin(link)
+            assert !std.sys.Fs.exists(link)?
+            assert std.sys.Fs.read_link("$bin/files/link")? == target
+            assert std.sys.Fs.read_text(target)? == "target"
+
+            std.sys.Fs.symlink("$home/absent", link)?
+            assert move_to_bin(link)
+            assert (try std.sys.Fs.stat(link)).is_err()
+            assert std.sys.Fs.read_link("$bin/files/link.1")? == "$home/absent"
+        }
+    }
+}
+
+test "Linux bin keeps the source on refusal" {
+    if std.os.target() != .Linux { return }
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-bin")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let home = std.sys.Fs.resolve(temp.path())?
+        let data = "$home/data"
+        let env = std.sys.EnvMap.from([("HOME", home.clone()), ("XDG_DATA_HOME", data.clone())])?
+        provide { std.sys.Env.Fixed(move env) } {
+            assert !move_to_bin("$home/absent")
+            assert !move_to_bin(home)
+            assert !std.sys.Fs.exists(data)?
+            let from = "$home/keep"
+            std.sys.write_text(from, "keep")?
+            std.sys.Fs.make_dir_all("$data/Trash")?
+            std.sys.write_text("$data/Trash/info", "blocks the bin")?
+            assert !move_to_bin(from)
+            assert std.sys.Fs.read_text(from)? == "keep"
+            assert std.sys.Fs.list("$data/Trash/files")?.is_empty()
+        }
+    }
+}
+
+test "macOS bin moves and restores only the test file and link" {
+    if std.os.target() != .MacOs { return }
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-bin")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let folder = std.sys.Fs.resolve(temp.path())?
+        let home = std.sys.Fs.resolve(std.sys.Env.var("HOME") ?? "")?
+        let bin = "$home/.Trash"
+        let tag = std.path.file_name(folder)?
+        let name = "-$tag é🗑 \"'\n.md"
+        let source = "$folder/$name"
+        let trashed = "$bin/$name"
+        assert !move_to_bin("$folder/missing")
+        assert !move_to_bin(folder)
+        std.sys.write_text(source, "test file")?
+        if !std.sys.Fs.exists("/usr/bin/trash")? {
+            assert !move_to_bin(source)
+            assert std.sys.Fs.read_text(source)? == "test file"
+            return
+        }
+
+        // A temporary folder on the home volume uses the home Trash.
+        assert std.sys.Fs.stat(folder)?.dev == std.sys.Fs.stat(home)?.dev
+        assert mac_bin_round_trip(source, trashed)?
+        assert std.sys.Fs.read_text(source)? == "test file"
+
+        let link = "$folder/$tag-link"
+        let target = "$folder/absent"
+        std.sys.Fs.symlink(target, link)?
+        assert mac_bin_round_trip(link, "$bin/$tag-link")?
+        assert std.sys.Fs.read_link(link)? == target
+        assert !std.sys.Fs.exists(target)?
+    }
+}
+
+priv fn mac_bin_round_trip(source: str, trashed: str) -> bool
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let absent = try std.sys.Fs.stat(trashed)
+    if !(absent is .Err(error) && error.kind == .NotFound) { return false }
+    let id = std.sys.Fs.stat(source)?.file_id()
+    if id.is_none() { return false }
+    let moved = move_to_bin(source)
+    let before = try std.sys.Fs.stat(source)
+    let found = try std.sys.Fs.stat(trashed)
+    if before is .Err(error) && error.kind == .NotFound && found is .Ok(item) && item.file_id() == id {
+        std.sys.Fs.rename(trashed, source)?
+        return moved
+    }
+    false
+}
