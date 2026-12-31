@@ -51,8 +51,8 @@ priv fn covered(metrics: ui.terminal.CellMetrics, width: f32, cols: u64) -> u64 
 priv fn lit(metrics: ui.terminal.CellMetrics) -> u64 { ((LIGHTS - metrics.pad_x) / metrics.cell_w).ceil().to_u64() }
 
 /// The parts of the band that take the mouse, as x, y, width and height one after the other. The
-/// rest drags the window. `row` comes from `Editor.top_row`.
-priv fn clickable(row: (u64, u64, u64, u64), open: bool, metrics: ui.terminal.CellMetrics, width: f32) -> Vec<f32> {
+/// rest drags the window. `row` comes from `Editor.top_row`, and `line` is where the edge of the panel crosses the band.
+priv fn clickable(row: (u64, u64, u64, u64), open: bool, metrics: ui.terminal.CellMetrics, width: f32, line: Option<f32> = .None) -> Vec<f32> {
     let end = std.num.max(width - BUTTONS, 0.0)
     let rects: Vec<f32> = []
     // What is open covers the menus' words, and a press beside it closes it.
@@ -73,6 +73,11 @@ priv fn clickable(row: (u64, u64, u64, u64), open: bool, metrics: ui.terminal.Ce
         if right - to >= from - left { to = right - GRIP } else { from = left + GRIP }
     }
     push_part(mut rects, 0.0, left, tall)
+    if line is .Some(x) {
+        let (start, stop) = (std.num.max(x - REACH, left), std.num.min(x + REACH, from))
+        // Not when too little would stay to drag the window by.
+        if std.num.max(start - left, std.num.max(from - stop, right - to)) >= GRIP { push_part(mut rects, start, stop, tall) }
+    }
     push_part(mut rects, from, to, tall)
     push_part(mut rects, right, end, tall)
     rects
@@ -89,7 +94,8 @@ priv fn push_part(mut rects: Vec<f32>, from: f32, to: f32, tall: f32) {
 /// Tells the host which parts of the band take the mouse, when they changed.
 priv fn send_parts(mut face: Face, editor: encre.Editor, window: ui.Window) needs { TitleBar } {
     if std.os.target() != .Windows { return }
-    let rects = clickable(editor.top_row(), editor.is_open(), face.pane.metrics, face.width)
+    let line: Option<f32> = if face.shelf is .Some(shelf) && edge_line(face, shelf).y == 0.0 { .Some(edge_line(face, shelf).x + 1.0) } else { .None }
+    let rects = clickable(editor.top_row(), editor.is_open(), face.pane.metrics, face.width, line)
     if face.sent is .Some(last) && last == rects { return }
     let hwnd = TitleBar.hwnd_for_host(window.host_handle())
     if hwnd is .None { return }

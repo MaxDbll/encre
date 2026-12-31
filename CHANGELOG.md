@@ -4,7 +4,7 @@ What each version brings. The programs are on the [releases page](https://github
 
 ## Next
 
-- **The files of the folder beside the text**, in the window: F4, the button beside the ≡ or the View menu shows them, and a click opens one. Folders unfold in place. `encreui FOLDER` and File → Open a folder… show another folder. Hidden until you ask for it.
+- **The files of the folder beside the text**, in the window: F4, the button beside the ≡ or the View menu shows them, and a click opens one. Folders unfold in place. `encreui FOLDER` and File → Open a folder… show another folder. Drag its edge to change its width, which encre keeps; a double click gives the usual one back. Hidden until you ask for it.
 - **Italic leans in the window** with the system's font too, bold or not. The window uses the italic of the font when it has one. On Linux, the letters of a font without italic are made to lean.
 - **A divider is a line** with the Markdown marks shown too. `---` shows when the cursor or the selection is on it.
 - **Alerts and footnotes** are drawn when the marks are hidden: `> [!NOTE]` and the four others of GitHub show their name and colour, `[^1]` a small ¹. With the marks shown, the marks themselves take these colours.

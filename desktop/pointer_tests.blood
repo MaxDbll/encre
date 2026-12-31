@@ -97,10 +97,75 @@ test "the pointer over the panel of the folder, beside the text or over it" {
             e.draw(mut face.screen.grid)
             let .Some(shelf) = e.shelf() else { assert false; return }
             assert pointer_cell(e, face, shelf.wide - 1, 5) == .Default && pointer_cell(e, face, shelf.wide + 8, 5) == .Text
-            // It goes down to the bottom bar, or to the end of the window without one.
+            // It goes from the top of the window to its end, or to the bottom bar when it lies over the text.
             let m = face.pane.metrics
-            let short = shelf_rect(m, shelf, 30, 900.0)
-            assert short.y == band_of(m) && short.y + short.h == (if shelf.top + shelf.tall < 30 { m.pad_y + 29.0 * m.cell_h } else { 900.0 })
+            e.note = ""
+            for infos in [encre.Infos.Bottom, .Hidden] {
+                e.prefs.infos = infos
+                let .Some(tall) = e.shelf() else { return }
+                let place = shelf_rect(m, tall, 30, 900.0)
+                assert place.y == 0.0 && place.y + place.h == (if cols == 60 && infos == .Bottom { m.pad_y + 29.0 * m.cell_h } else { 900.0 })
+            }
+            // It starts under a bar of menus that stays.
+            e.prefs.bar = .Always
+            let .Some(low) = e.shelf() else { return }
+            assert shelf_rect(m, low, 30, 900.0).y == band_of(m)
+        }
+    }
+}
+
+/// An event of the mouse at a point, with the left button.
+priv fn at_point(kind: u32, x: f32, y: f32) -> ui.engine.HostEvent { ui.engine.HostEvent { kind, mods: 0, a: (x * 16.0).round().to_i32(), b: (y * 16.0).round().to_i32(), t_ns: 0 } }
+
+test "the edge of the panel is caught near its line, and dragging it does nothing else" {
+    provide { std.sys.MemFs } {
+        for cols in [100u64, 60] {
+            let face = pointer_face()
+            face.width = 2000.0
+            face.height = 700.0
+            let e = encre.Editor.new("Hello you\nand you", "a.md", cols, 30)
+            e.in_window = true
+            e.floating = true
+            e.key(terminal.KEY_F1 + 3, 0)
+            face.screen.fit(cols.to_u16(), 30)
+            e.draw(mut face.screen.grid)
+            face.shelf = e.shelf()
+            let m = face.pane.metrics
+            let wide = e.side_cols()
+            let line = m.pad_x + wide.to_f32() * m.cell_w
+            for (off, on) in [(-5.0f32, false), (-3.9, true), (0.0, true), (3.9, true), (5.0, false)] {
+                for y in [band_of(m) + 1.0, 300.0] { assert (pointer_at(e, face, line + off, y) == .ResizeEW) == on }
+            }
+            // In the band too, but not across a button there.
+            assert pointer_at(e, face, line, 1.0) == .ResizeEW && pointer_at(e, face, line + 9.0, 1.0) == .Default
+            face.words = [(wide - 1, encre.FLIP.clone(), false)]
+            assert pointer_at(e, face, line, band_of(m) - 1.0) == .Default && pointer_at(e, face, line, band_of(m)) == .ResizeEW
+            face.words = []
+            let (cur, rows) = (e.cur, e.side.rows.len())
+            let mouse = Mouse {}
+            let down = at_point(ui.engine.EV_DOWN, line - 3.0, 300.0)
+            assert !selection_press(e, face, down)
+            // What passes over it is not for it, nor what is pressed beside it.
+            assert mouse.on_shelf(mut e, face, at_point(ui.engine.EV_MOVE, line, 300.0), 1) is .None
+            assert mouse.on_shelf(mut e, face, at_point(ui.engine.EV_DOWN, line + 9.0, 300.0), 1) is .None
+            assert mouse.on_shelf(mut e, face, down, 1) == .Some(true) && mouse.edge.is_some() && !mouse.held
+            // It moves with the pointer, by whole columns, from where it was caught.
+            assert mouse.on_shelf(mut e, face, at_point(ui.engine.EV_MOVE, line - 3.0 + m.cell_w * 0.4, 300.0), 2) == .Some(false)
+            assert mouse.on_shelf(mut e, face, at_point(ui.engine.EV_MOVE, line - 3.0 + m.cell_w * 3.0, 900.0), 3) == .Some(true) && e.side_cols() == wide + 3
+            assert mouse.on_shelf(mut e, face, at_point(ui.engine.EV_MOVE, -50.0, 5.0), 4) == .Some(true) && e.side_cols() == 14
+            assert mouse.on_shelf(mut e, face, at_point(ui.engine.EV_UP, -50.0, 5.0), 5) is .Some(_) && mouse.edge is .None
+            assert mouse.on_shelf(mut e, face, at_point(ui.engine.EV_MOVE, line, 300.0), 6) is .None && e.side_cols() == 14
+            assert e.cur == cur && e.side.rows.len() == rows && e.path == "a.md" && !e.doc.is_dirty()
+            // Two presses give the usual width, and the second drags nothing.
+            face.shelf = e.shelf()
+            let edge = at_point(ui.engine.EV_DOWN, m.pad_x + 14.0 * m.cell_w, 300.0)
+            assert mouse.on_shelf(mut e, face, edge, 7_000_000_000) == .Some(true)
+            assert mouse.on_shelf(mut e, face, at_point(ui.engine.EV_UP, line, 300.0), 7_010_000_000) is .Some(_)
+            assert mouse.on_shelf(mut e, face, edge, 7_100_000_000) == .Some(true) && mouse.edge is .None && e.side_cols() == wide
+            // An open menu keeps the mouse.
+            face.shelf = e.shelf()
+            e.key(terminal.KEY_F1 + 1, 0)
+            assert e.menu.is_some() && mouse.on_shelf(mut e, face, down, 20_000_000_000) is .None && pointer_at(e, face, line, 300.0) == .Default
         }
     }
 }

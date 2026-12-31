@@ -275,7 +275,7 @@ fn Editor.title(e: Editor) -> str {
     let text = "${e.full[from..n]}$mark"
     let end = text.len()
     let wide = x_of(text, end)
-    let room = e.top_end() - e.top_start()
+    let room = e.top_end() - e.title_from()
     if wide <= room { return text }
     if room == 0 { return "" }
     // One column goes to the ellipsis.
@@ -297,12 +297,16 @@ fn Editor.title_at(e: Editor, title: str) -> u64 {
     if middle >= after { middle } else if after + wide_of(title) < std.num.min(e.infos_col(), e.top_end()) { after } else { e.cols }
 }
 
+/// The first column the title may take: after the panel, which goes up to the top.
+priv fn Editor.title_from(e: Editor) -> u64 { std.num.min(std.num.max(e.top_start(), e.side_cols()), e.top_end()) }
+
 priv fn Editor.middle_of(e: Editor, title: str) -> u64 {
     let w = wide_of(title)
-    let middle = if e.cols > w { (e.cols - w) / 2 } else { 0u64 }
+    let side = e.side_cols()
+    let middle = if e.cols - side > w { side + (e.cols - side - w) / 2 } else { 0u64 }
     let end = e.top_end()
-    let start = e.top_start()
-    // In the middle of the window, or of what its buttons leave.
+    let start = e.title_from()
+    // In the middle of the window, or of what the panel and its buttons leave.
     if middle >= start && middle + w <= end { middle } else if end > start + w { start + (end - start - w) / 2 } else { start }
 }
 
@@ -642,7 +646,7 @@ priv fn Editor.infos_from(e: Editor) -> u64 {
         },
         .Bottom => {
             if !(e.prompt is .None) { return none }
-            taken = wide_of(e.note) + 2
+            taken = e.foot_from() + wide_of(e.note) + 2
         },
     }
     taken
@@ -732,8 +736,40 @@ priv fn Editor.draw_welcome(e: Editor, mut g: terminal.Grid) {
     }
 }
 
+/// What the prompt asks, before what is typed, in a bar `room` wide.
+priv fn Editor.asks(e: Editor, room: u64) -> str {
+    match e.prompt {
+        .None => "",
+        .Find => if e.replacing { e.t("Remplacer : ", "Replace: ") } else { e.t("Chercher : ", "Find: ") },
+        .With => {
+            let by = e.t("Par : ", "With: ")
+            let both = e.t("Remplacer : ${e.sought}   Par : ", "Replace: ${e.sought}   With: ")
+            // Without room for both, only what is being typed.
+            if wide_of(both) + wide_of(e.input) + 2 > room { by } else { both }
+        },
+        .Link => e.t("Lien : ", "Link: "),
+        .RenamePicture { .. } => e.t("Renommer l’image : ", "Rename the picture: "),
+        .Goto => e.t("Aller à la ligne : ", "Go to line: "),
+        .Leave => e.t("Enregistrer avant ? (o)ui, (n)on, Échap pour rester", "Save first? (y)es, (n)o, Escape to stay"),
+    }
+}
+
+/// The column where the bottom bar starts: after the panel, or the first one when a question or a
+/// message needs more room than that leaves.
+fn Editor.foot_from(e: Editor) -> u64 {
+    let from = e.beside()
+    if from == 0 { return 0 }
+    let room = e.cols - from
+    let told = if !(e.prompt is .None) { wide_of(e.asks(room)) + wide_of(e.input) + if e.note.is_empty() { 1 } else { wide_of(e.note) + 4 } }
+        else if !e.note.is_empty() { wide_of(e.note) + 2 }
+        else if e.shows_news() { wide_of(e.news.line) + 2 } else { 0 }
+    if told > room { 0 } else { from }
+}
+
 priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     let row = e.rows - 1
+    let from = e.foot_from()
+    let room = e.cols - from
     // Grey on the background, to stay discreet, as the top row. To ask or tell something, a band
     // just off the background, with text that stays easy to read.
     let bar = grey()
@@ -741,35 +777,22 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
         bar = terminal.default_style()
         bar.bg = e.tints.bar
         bar.fg = e.tints.told
-        fill(mut g, 0, row, e.cols, bar)
+        fill(mut g, from, row, room, bar)
     }
     let told = bar
     told.fg = terminal.Color.Default
-    let ask = match e.prompt {
-        .None => "",
-        .Find => if e.replacing { e.t("Remplacer : ", "Replace: ") } else { e.t("Chercher : ", "Find: ") },
-        .With => {
-            let by = e.t("Par : ", "With: ")
-            let both = e.t("Remplacer : ${e.sought}   Par : ", "Replace: ${e.sought}   With: ")
-            // Without room for both, only what is being typed.
-            if wide_of(both) + wide_of(e.input) + 2 > e.cols { by } else { both }
-        },
-        .Link => e.t("Lien : ", "Link: "),
-        .RenamePicture { .. } => e.t("Renommer l’image : ", "Rename the picture: "),
-        .Goto => e.t("Aller à la ligne : ", "Go to line: "),
-        .Leave => e.t("Enregistrer avant ? (o)ui, (n)on, Échap pour rester", "Save first? (y)es, (n)o, Escape to stay"),
-    }
+    let ask = e.asks(room)
     if !ask.is_empty() {
         let asked: str = ask.clone()
         asked.push(e.input)
         if !e.note.is_empty() { asked.push("   ${e.note}") }
-        let _ = terminal.put_str_range(mut g, 0, row, e.cols, asked, 0, asked.len(), told)
+        let _ = terminal.put_str_range(mut g, from, row, room, asked, 0, asked.len(), told)
         let end = wide_of(asked)
         // How many there are, in grey.
         if e.prompt is .Find | .With && e.note.is_empty() && !e.hits.needle.is_empty() {
             let count = e.tell_hits()
-            if end + 3 + wide_of(count) <= e.cols {
-                let _ = terminal.put_str(mut g, end + 3, row, count, bar)
+            if end + 3 + wide_of(count) <= room {
+                let _ = terminal.put_str(mut g, from + end + 3, row, count, bar)
                 end += 3 + wide_of(count)
             }
         }
@@ -780,10 +803,10 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
             _ => "",
         }
         let w = wide_of(keys)
-        if w > 0 && end + w + 3 <= e.cols { let _ = terminal.put_str(mut g, e.cols - w, row, keys, bar) }
+        if w > 0 && end + w + 3 <= room { let _ = terminal.put_str(mut g, e.cols - w, row, keys, bar) }
         let typed: str = ask.clone()
         typed.push(e.input)
-        terminal.set_cursor(mut g, std.num.min(wide_of(typed), e.cols - 1), row, true)
+        terminal.set_cursor(mut g, std.num.min(from + wide_of(typed), e.cols - 1), row, true)
         return
     }
     let left = " ${e.note}"
@@ -792,8 +815,10 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     } else if e.shows_hint() {
         left = e.keys(e.t(" F2 menus   F1 raccourcis   ^Q quitter", " F2 menus   F1 shortcuts   ^Q quit"))
         told = bar
+        // Beside the panel, it stops where the infos start.
+        if from > 0 { left = cut_to(left, if e.prefs.infos == .Bottom { e.infos_col().saturating_sub(from) } else { room }) }
     }
-    let _ = terminal.put_str_range(mut g, 0, row, e.cols, left, 0, left.len(), told)
+    let _ = terminal.put_str_range(mut g, from, row, room, left, 0, left.len(), told)
     if e.prefs.infos == .Bottom { e.draw_infos(mut g, row, bar) }
 }
 

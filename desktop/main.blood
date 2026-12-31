@@ -443,6 +443,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
             } else if event.kind == ui.engine.EV_FOCUS || event.kind == ui.engine.EV_BLUR {
                 if event.kind == ui.engine.EV_BLUR {
                     mouse.end_drag()
+                    mouse.drop_edge(mut editor)
                     editor.end_mouse()
                     redraw = true
                 }
@@ -453,6 +454,8 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                     if editor.reread_side() { redraw = true }
                 }
                 face.pane.handle_input(.Focus(face.focused), now, mut actions)
+            } else if mouse.on_shelf(mut editor, face, event, now) is .Some(changed) {
+                if changed { redraw = true }
             } else {
                 let selects = selection_press(editor, face, event)
                 if input(mut editor, mut mouse, mut face.typing, face.pane.metrics, mut window, event, now) {

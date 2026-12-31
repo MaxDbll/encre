@@ -131,6 +131,8 @@ In the window, F4 or the button beside the ≡ shows the files of the folder at 
 
 One click opens a file, or unfolds a folder in place. encre first asks what to do with unsaved changes. After F4, the arrows go round the list, → and ← unfold and fold, Enter opens the file, and Escape goes back to the text. Names that start with a dot are left out. In a window under 70 columns, the panel lies over the text until you choose a file.
 
+Drag its right edge to make it wider or narrower, from 14 columns to half of the window. encre keeps that width; a double click on the edge gives the usual one back.
+
 `encreui ~/notes` opens a folder, and so does **File → Open a folder…**: the panel then shows for that time only.
 
 ### Updates
@@ -308,6 +310,7 @@ updates = tell
 - `words`: `on` shows how many words the text has, and the selection of it; not for code, nor past 20 MB
 - `colours`: the colours of the window: `system` for light or dark as your system goes, `dark`, `light`, `catppuccin`, `tokyo-night` or `nord`; a terminal keeps its own
 - `folder`: `on` shows the panel of the folder when the window opens
+- `folder-width`: how many columns this panel has, from 14 to 400, but half of the window at most; without this line, 28, or a third of a small window
 - `size`: the size of the text in the window, from 8 to 32
 - `font`: an installed fixed-width family for the window, for example `font = Liberation Mono`. Omit this line to use the system font. If the saved family is unavailable, the window uses the system font until that family is available again.
 - `width`: how many characters a line of Markdown has at most in the window, from 40 to 400, or `full`; the text is in the middle, and code keeps all the width
