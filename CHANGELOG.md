@@ -2,7 +2,7 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
-## Next
+## 0.7.0 (2026-12-31)
 
 - **A text pointer** in the window, over the text and while dragging to select it.
 - **Markdown tables** line up in both marks modes and show their source while you edit or select them. One you have edited lines up in the file once the cursor leaves it, and Ctrl+Z takes that back alone.
