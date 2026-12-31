@@ -348,6 +348,7 @@ To release a version, change its number in `package.blood`, `desktop/package.blo
 | `editor.blood` | the state, edits, keys and mouse |
 | `screen.blood` | cutting lines into rows, and drawing |
 | `files.blood` | opening, saving, folders and recent files |
+| `side.blood`, `desktop/side.blood` | the panel of the folder, and its drawing in the window |
 | `unsaved.blood` | the copies of what is not saved |
 | `menus.blood` | the menu bar, the lists and the page of shortcuts |
 | `shortcuts.blood` | how shortcuts are written in the window on macOS |
