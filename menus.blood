@@ -155,7 +155,7 @@ fn Editor.open_menu(mut e: Editor, kind: MenuKind, move list: Vec<Item>, pick: u
 fn Editor.take_row(mut e: Editor, move m: Menu, i: u64) needs { std.sys.Fs } {
     let items = m.items()
     if i >= items.len() { return }
-    if m.kind == .Page && leads(items[i].act) {
+    if m.kind is .Page | .Insert && leads(items[i].act) {
         m.pick = i
         e.open_list(move m, items[i].act)
         return
@@ -309,6 +309,7 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
         if code == terminal.KEY_RIGHT && m.kind is .Bar { .. } && m.pick < n && leads(items[m.pick].act) { e.choose(items[m.pick]); return true }
         if code == terminal.KEY_RIGHT { e.open_bar(if at + 1 < count { at + 1 } else { 0 }); return true }
     }
+    if code == terminal.KEY_RIGHT && m.kind == .Insert && m.pick < n && leads(items[m.pick].act) { let i = m.pick; e.take_row(move m, i); return true }
     // Nothing to narrow there, and a letter must not end up in the text.
     let arrow = code == terminal.KEY_UP || code == terminal.KEY_DOWN
     let types = m.kind is .Fonts && (code == terminal.KEY_BACKSPACE || is_text(code))
@@ -533,20 +534,22 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
 }
 
 /// Whether a row leads to a list of choices.
-priv fn leads(act: Act) -> bool { act is .Infos | .Fonts | .Sizes | .Widths | .Spacings | .Looks | .Bars | .Tongues | .Updates }
+priv fn leads(act: Act) -> bool { act is .Alerts | .Infos | .Fonts | .Sizes | .Widths | .Spacings | .Looks | .Bars | .Tongues | .Updates }
 
-/// Opens the list that the setting `parent` leads to: beside its row of the view menu, or over the page.
+/// Opens the list that the row `parent` leads to: beside it in the menu of the bar, or over the page of settings.
 fn Editor.open_choices(mut e: Editor, parent: Act) {
     match parent {
-        .Sizes => e.open_sub(.Sizes, .Larger),
-        .Looks => e.open_sub(.Looks, .Wear { look: e.prefs.look }),
+        .Alerts => e.open_sub(3, .Alerts, .Alert { of: .Note }),
+        .Sizes => e.open_sub(2, .Sizes, .Larger),
+        .Looks => e.open_sub(2, .Looks, .Wear { look: e.prefs.look }),
         _ => e.open_list(e.page_on(parent), parent),
     }
 }
 
-/// The choices of a setting. The one that is on has a dot.
+/// The choices a row leads to. For a setting, the one that is on has a dot.
 fn Editor.sub_items(e: Editor, parent: Act) -> Vec<Item> {
     match parent {
+        .Alerts => e.alert_items(),
         .Infos => e.place_items(),
         .Sizes => e.size_items(),
         .Looks => e.look_items(),
@@ -661,9 +664,10 @@ priv fn row_of(list: Vec<Item>, act: Act) -> u64 {
     0
 }
 
-/// Opens a list beside the row `parent` of the view menu, on the row that does `pick`.
-priv fn Editor.open_sub(mut e: Editor, parent: Act, pick: Act) {
-    let at = e.bar_words().len() - 2
+/// Opens a list beside the row `parent` of a menu of the bar, on the row that does `pick`. `back` tells
+/// the menu, counted from the last one.
+priv fn Editor.open_sub(mut e: Editor, back: u64, parent: Act, pick: Act) {
+    let at = e.bar_words().len() - back
     e.open_bar(at)
     let from = if e.menu is .Some(m) { row_of(m.list, parent) } else { 0 }
     let list = e.sub_items(parent)
@@ -674,7 +678,7 @@ priv fn Editor.open_sub(mut e: Editor, parent: Act, pick: Act) {
 /// Where the mouse is, without a button. The bar may show while it is on the top row.
 fn Editor.hover(mut e: Editor, col: u64, row: u64) {
     e.over_top = row == 0
-    if e.menu is .Some(m) && in_page(m.kind) { e.page_hover(col, row); return }
+    if e.menu is .Some(m) && in_page(m.kind) { if !e.back_to_insert(col, row) { e.page_hover(col, row) }; return }
     let .Some(m) = std.mem.take(mut e.menu) else { return }
     let kind = m.kind
     if bar_of(kind) is .Some(at) && row == 0 && e.bar_at(col) is .Some(i) && i != at {
@@ -694,10 +698,28 @@ fn Editor.hover(mut e: Editor, col: u64, row: u64) {
     let .Some(m) = std.mem.take(mut e.menu) else { return }
     m.first = e.menu_box(m, m.items().len()).first
     m.pick = i
-    let act: Act = if i < m.list.len() { m.list[i].act } else { .SaveHere }
-    e.menu = .Some(m)
+    let act = m.act_on()
     // A row that leads to a list opens it at once.
+    if leads(act) && m.kind == .Insert { e.open_list(move m, act); return }
+    e.menu = .Some(m)
     if leads(act) { e.open_choices(act) }
+}
+
+/// Beside the insert menu, the mouse on another row of it closes the list and picks that row.
+priv fn Editor.back_to_insert(mut e: Editor, col: u64, row: u64) -> bool {
+    let .Some(m) = std.mem.take(mut e.menu) else { return false }
+    if m.kind is .Choices { of: .Alerts } && !e.menu_box(m, m.items().len()).has(col, row) {
+        let count = m.under[0].items().len()
+        let p = e.menu_box(m.under[0], count)
+        if p.row_at(col, row) is .Some(i) && i < count && i != m.under[0].pick && m.below() is .Some(first) {
+            first.first = p.first
+            first.pick = i
+            e.menu = .Some(first)
+            return true
+        }
+    }
+    e.menu = .Some(m)
+    false
 }
 
 /// A press while a menu is open: picks, goes to another word of the bar, or closes.
@@ -807,6 +829,15 @@ fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Frame {
             b.left = std.num.min(e.word_at(at), most)
         },
         .Page => e.place_page(m, count, mut b),
+        .Choices { of: .Alerts } => {
+            // Beside its row of the insert menu, on the side that has room.
+            let p = e.menu_box(m.under[0], m.under[0].items().len())
+            b.ask = 0
+            b.shown = std.num.min(count, room)
+            b.top = std.num.min(p.top + p.ask + m.under[0].pick - p.first, bottom - b.shown)
+            let right = p.left + p.wide + gap
+            b.left = if right > most && p.left >= wide + gap { p.left - wide - gap } else { std.num.min(right, most) }
+        },
         .Choices { .. } | .Fonts => e.place_list(m, count, mut b),
         .Sub { at, from } => {
             b.ask = 0
@@ -930,7 +961,7 @@ priv fn Editor.add_menu(mut e: Editor, mut out: Vec<Sheet>) {
         }
         let bits: Vec<Bit> = [Bit { col: 1, text: fitted(items[i].name, b.wide - std.num.min(1, b.wide)), ink: .Plain }]
         let w = wide_of(items[i].hint)
-        if w > 0 && b.wide > w + 20 { bits.push(Bit { col: b.wide - w - 1, text: items[i].hint.clone(), ink: .Faint }) }
+        if w > 0 && (b.wide > w + 20 || b.wide > w + wide_of(items[i].name) + 3) { bits.push(Bit { col: b.wide - w - 1, text: items[i].hint.clone(), ink: .Faint }) }
         sheet.lines.push(Line { bits, on: i == m.pick })
     }
     out.push(sheet)

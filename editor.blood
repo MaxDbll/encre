@@ -127,6 +127,9 @@ pub struct Editor {
     replacing: bool = false,
     substitute: str = "",
     hits: Hits = Hits {},
+    /// Where the cursor goes back to when some edits are undone: how many steps there were with each, where
+    /// it starts, and that place.
+    priv backs: Vec<(u64, Pos, Pos)> = [],
     /// Whether the size of the text changed since the settings were written.
     resized: bool = false,
     /// The last click: when, where, and how many in a row.
@@ -287,6 +290,9 @@ fn Editor.forget_colours(mut e: Editor, line: u64) {
 
 fn Editor.change(mut e: Editor, a: Pos, b: Pos, text: str, typing: bool) {
     e.hint = false
+    // Those that nothing can bring back any more.
+    let steps = e.doc.undo.len()
+    e.backs.retain(|b| b.0 <= steps)
     let (was_a, was_b) = (e.doc.lines[a.line].len(), e.doc.lines[b.line].len())
     let end = e.doc.replace(a, b, text, typing)
     e.follow_table(a, b, end, a.col == was_a && (text.starts_with("\n") || (text.is_empty() && b.line > a.line && b.col == was_b)))
@@ -294,6 +300,13 @@ fn Editor.change(mut e: Editor, a: Pos, b: Pos, text: str, typing: bool) {
     e.anchor = .None
     e.cur = end
     e.aim()
+}
+
+/// The same for an edit that reaches far from the cursor: undoing it puts the cursor back where it is.
+fn Editor.change_far(mut e: Editor, a: Pos, b: Pos, text: str) {
+    let cur = e.cur
+    e.change(a, b, text, false)
+    e.backs.push((e.doc.undo.len(), a, cur))
 }
 
 /// Types `text` in place of the selection.
@@ -858,7 +871,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         else if c == 'o' { e.ask_open() }
         else if c == 'r' { e.list_recents() }
         else if c == 'q' || c == 'w' { e.leave(.Quit) }
-        else if c == 'z' && !shift { let step = e.doc.undo_step(); e.jumped(step) }
+        else if c == 'z' && !shift { let step = e.undo_step(); e.jumped(step) }
         else if c == 'y' || c == 'z' { let step = e.doc.redo_step(); e.jumped(step) }
         else if c == 'c' { e.to_clip(false) }
         else if c == 'x' { e.to_clip(true) }
@@ -958,6 +971,14 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     }
     else if code == terminal.KEY_ESCAPE { e.anchor = .None }
     else if is_text(code) && !alt { e.insert(std.text.from_scalar(code), true) }
+}
+
+/// Undoes the last step. Tells where it starts and where the cursor goes.
+priv fn Editor.undo_step(mut e: Editor) -> Option<(Pos, Pos)> {
+    let steps = e.doc.undo.len()
+    let .Some((at, to)) = e.doc.undo_step() else { return .None }
+    for (n, from, back) in e.backs { if n == steps && from == at { return .Some((at, back)) } }
+    .Some((at, to))
 }
 
 /// Follows an undo or a redo.

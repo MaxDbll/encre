@@ -74,7 +74,7 @@ test "the menus tell the keys of the Mac in its window, and those keys do the sa
             let e = window_on(true, english, "/h/a.md")
             let shown = hints(mut e)
             for own in ["⌘N", "⌃Tab", "⇧⌘S", "⌘Q", "⌘Z", "⌃H", "⇧⌘F", "⌘B", "⌘E", "⇧⌘L", "⌘,", "⇧⌘P", "F1"] { assert shown.contains(own) }
-            for hint in shown { assert !hint.contains("^") && !hint.contains("Maj") && !hint.contains("Shift") && !hint.contains("Alt") }
+            for hint in shown { assert (!hint.contains("^") || hint == "[^1]") && !hint.contains("Maj") && !hint.contains("Shift") && !hint.contains("Alt") }
             for it in all_rows(mut e) {
                 if it.act is .Key { code, mods } && code < terminal.KEY_F1 {
                     let key = if code == terminal.KEY_TAB { "tab" } else { std.text.from_scalar(code) }
@@ -100,7 +100,7 @@ test "the menus of the other systems and of a terminal keep their text" {
             let view = "^E|F4|14 ▸|▸|^$shift L|^,|F1|^$shift P"
             // In a terminal of a Mac, Format has no key to tell.
             let format = if std.os.macos() { "" } else { "|Alt $shift F" }
-            let insert = "|- [ ]|| ||```|>|-|1.|#|##|###|[ ]( )|▸|![ ]( )|---|^B|^I|~~|`|"
+            let insert = "|- [ ]|| ||```|>|▸|-|1.|#|##|###|[ ]( )|[^1]|▸|![ ]( )|---|^B|^I|~~|`|"
             assert glued(hints(mut e), "|") == "^N|^O|^R|^Tab|^S|^$shift S|^Q|^Z|^Y|^X|^C|^V|^A|^F|^H|^G|^P$format$insert$view"
             e.in_window = false
             assert hints(mut e).contains("^N") && !glued(hints(mut e), "").contains("⌘")

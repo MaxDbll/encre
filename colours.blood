@@ -5,7 +5,7 @@ namespace encre
 @derive(Copy, Eq)
 pub enum Alert { Note, Tip, Important, Warning, Caution }
 
-priv fn Alert.name(a: Alert, english: bool) -> str {
+fn Alert.name(a: Alert, english: bool) -> str {
     match a {
         .Note => "Note",
         .Tip => if english { "Tip" } else { "Astuce" },
@@ -13,6 +13,11 @@ priv fn Alert.name(a: Alert, english: bool) -> str {
         .Warning => if english { "Warning" } else { "Attention" },
         .Caution => if english { "Caution" } else { "Danger" },
     }
+}
+
+/// What announces it on the first line of its quote.
+fn Alert.mark(a: Alert) -> str {
+    match a { .Note => "[!NOTE]", .Tip => "[!TIP]", .Important => "[!IMPORTANT]", .Warning => "[!WARNING]", .Caution => "[!CAUTION]" }
 }
 
 priv fn Alert.colour(a: Alert) -> u8 {

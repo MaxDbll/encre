@@ -1507,3 +1507,318 @@ test "clicks, wrapping and search stay right around a footnote" {
         assert rows_of(mut e, 40, 8)[2] == "2  mot[^12] fin"
     }
 }
+
+/// A text with the cursor at `|`. Two hold a selection.
+priv fn with_cursor(text: str) -> Editor {
+    let e = md(text.replace("|", ""))
+    let first = true
+    let line: u64 = 0
+    for l in text.split("\n") {
+        let cut: u64 = 0
+        let col: u64 = 0
+        for part in l.split("|") {
+            if cut > 0 { e.go(Pos { line, col }, !first); first = false }
+            cut += 1
+            col += part.len()
+        }
+        line += 1
+    }
+    e
+}
+
+/// The same from an editor.
+priv fn told(e: Editor) -> str {
+    let out = ""
+    for i in 0..e.doc.lines.len() {
+        if i > 0 { out.push("\n") }
+        let s: view str = e.doc.lines[i]
+        let from: u64 = 0
+        let (a, b) = e.range() ?? (e.cur, e.cur)
+        if a != b && a.line == i { out.push(s[0..a.col]); out.push("|"); from = a.col }
+        if b.line == i { out.push(s[from..b.col]); out.push("|"); from = b.col }
+        out.push(s[from..s.len()])
+    }
+    out
+}
+
+/// Chooses an alert: the row, then `down` rows under the first.
+priv fn alert(mut e: Editor, down: u64) needs { std.sys.Fs } {
+    choose(mut e, "alert")
+    for _k in 0..down { e.key(terminal.KEY_DOWN, 0) }
+    e.key(terminal.KEY_ENTER, 0)
+}
+
+test "an alert goes on an empty line, over text or around lines, and one undo takes it back" {
+    provide { std.sys.MemFs } {
+        for (text, want) in [
+            ("|", "> [!NOTE]\n> |"),
+            // Empty lines only where a neighbour has text.
+            ("a\n|\nb", "a\n\n> [!NOTE]\n> |\n\nb"), ("a\n\n|\n\nb", "a\n\n> [!NOTE]\n> |\n\nb"),
+            ("a\n  |", "a\n\n> [!NOTE]\n> |"),
+            ("a\nun m|ot\nb", "a\n\n> [!NOTE]\n> un m|ot\n\nb"),
+            ("|un", "> [!NOTE]\n> |un"),
+            // A selection stays on its text; the line where it only starts is not touched.
+            ("a\n\nu|n\n\nde|ux\nb", "a\n\n> [!NOTE]\n> u|n\n>\n> de|ux\n\nb"),
+            ("|un\ndeux\n|trois", "> [!NOTE]\n> |un\n> deux\n|\ntrois"),
+            // Any line of a quote gives its first line the marker.
+            ("> a\n> b|c\n> d", "> [!NOTE]\n> a\n> b|c\n> d"), ("x\n> a|\ny", "x\n\n> [!NOTE]\n> a|\n\ny"),
+            ("> |", "> [!NOTE]\n> |"), ("> a\n> > b|", "> [!NOTE]\n> a\n> > b|"),
+            ("> a\nun|", "> a\n\n> [!NOTE]\n> un|"),
+            // Lines of a quote and others: all in it, each quoted once.
+            ("> a\n> b|\nc|\nd", "> [!NOTE]\n> a\n> b|\n> c|\n\nd"),
+            ("```\na\n```\nb|", "```\na\n```\n\n> [!NOTE]\n> b|"),
+            ("|```\na\n```|", "> [!NOTE]\n> |```\n> a\n> ```|"),
+        ] {
+            let e = with_cursor(text)
+            alert(mut e, 0)
+            assert told(e) == want
+            assert e.menu is .None && e.note == ""
+            e.key('z', CTRL)
+            assert body(e) == text.replace("|", "")
+            assert !e.doc.is_dirty()
+            assert e.cur == with_cursor(text).cur
+            e.key('y', CTRL)
+            assert body(e) == want.replace("|", "")
+        }
+    }
+}
+
+test "an alert in an alert only changes its marker" {
+    provide { std.sys.MemFs } {
+        for (text, down, want) in [
+            ("x\n> [!NOTE]\n> a|b\ny", 4u64, "x\n> [!CAUTION]\n> a|b\ny"), ("> [!caution]  \n> a|", 1, "> [!TIP]  \n> a|"),
+            ("> [!NO|TE]\n> a", 2, "> [!IMPORTANT]|\n> a"), ("|> [!NOTE]", 3, "|> [!WARNING]"),
+        ] {
+            let e = with_cursor(text)
+            alert(mut e, down)
+            assert told(e) == want
+            e.key('z', CTRL)
+            assert body(e) == text.replace("|", "") && e.cur == with_cursor(text).cur
+        }
+        // The same one is no edit.
+        let e = with_cursor("> [!NOTE]\n> a|")
+        alert(mut e, 0)
+        assert !e.doc.is_dirty()
+        // Typing goes on in it.
+        let e = md("")
+        alert(mut e, 1)
+        write_keys(mut e, "un\ndeux")
+        assert body(e) == "> [!TIP]\n> un\n> deux"
+    }
+}
+
+test "the list of alerts opens beside the insert menu, and goes back to it" {
+    provide { std.sys.MemFs } {
+        let e = md("")
+        e.cols = 80
+        e.key(' ', CTRL)
+        let r = rows_of(mut e, 80, 20)
+        assert r[6].contains("Citation") && r[7].contains("Encadré") && r[7].ends_with("▸")
+        write_keys(mut e, "encad\n")
+        let r = rows_of(mut e, 80, 20)
+        assert r[2].contains("Insérer : encad") && r[3].contains("Encadré") && r[3].contains("Note") && r[3].ends_with("[!NOTE]")
+        assert r[4].contains("Astuce") && r[5].contains("Important") && r[5].ends_with("[!IMPORTANT]") && r[6].contains("Attention") && r[7].contains("Danger")
+        // Escape and Left go back, with what was typed; Right opens it again.
+        for k in [terminal.KEY_ESCAPE, terminal.KEY_LEFT] {
+            e.key(k, 0)
+            assert e.menu is .Some(m) && m.kind == .Insert && m.typed == "encad"
+            e.key(terminal.KEY_RIGHT, 0)
+            assert e.menu is .Some(m) && m.kind is .Choices { .. }
+        }
+        write_keys(mut e, "x")
+        assert body(e) == ""
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.menu is .None && body(e) == ""
+        // Every name finds the row, in both languages.
+        for english in [false, true] {
+            e.prefs.english = english
+            for word in ["alerte", "encadre", "callout", "admonition", "tip", "astuce", "important", "warning", "danger"] {
+                e.key(' ', CTRL)
+                write_keys(mut e, word)
+                assert e.menu is .Some(m) && m.items().len() == 1 && m.items()[0].act is .Alerts
+                e.key(terminal.KEY_ESCAPE, 0)
+            }
+        }
+        e.key(' ', CTRL)
+        write_keys(mut e, "alert\n")
+        let r = rows_of(mut e, 80, 20)
+        assert r[4].contains("Tip") && r[6].contains("Warning") && r[7].contains("Caution")
+    }
+}
+
+test "the mouse opens the list of alerts, leaves it and picks in it" {
+    provide { std.sys.MemFs } {
+        let e = md("")
+        e.cols = 80
+        e.key(' ', CTRL)
+        let _ = rows_of(mut e, 80, 20)
+        let x = e.gutter() + 3
+        e.mouse(terminal.MOUSE_MOVE, x, 7, 0, 0)
+        assert e.menu is .Some(m) && m.kind is .Choices { .. }
+        e.mouse(terminal.MOUSE_MOVE, x, 7, 0, 0)
+        assert e.menu is .Some(m) && m.kind is .Choices { .. }
+        e.mouse(terminal.MOUSE_MOVE, x, 5, 0, 0)
+        assert e.menu is .Some(m) && m.kind == .Insert && m.pick == 2
+        e.mouse(terminal.MOUSE_MOVE, x, 7, 0, 0)
+        e.mouse(terminal.MOUSE_MOVE, x + 30, 8, 0, 0)
+        assert e.menu is .Some(m) && m.kind is .Choices { .. } && m.pick == 1
+        e.mouse(terminal.MOUSE_PRESS, x + 30, 8, 0, 0)
+        assert e.menu is .None && told(e) == "> [!TIP]\n> |"
+        // In a narrowed menu, the row under the mouse is the one that shows.
+        let e = md("")
+        e.key(' ', CTRL)
+        write_keys(mut e, "titre")
+        let _ = rows_of(mut e, 40, 20)
+        for row in 3..6u64 { e.mouse(terminal.MOUSE_MOVE, x, row, 0, 0); assert e.menu is .Some(m) && m.kind == .Insert }
+        // Any size of window.
+        for cols in 1..=70u64 { for rows in 1..=9u64 {
+            let e = Editor.new("un mot", "n.md", cols, rows)
+            e.key(terminal.KEY_END, 0)
+            choose(mut e, "alert")
+            let _ = rows_of(mut e, cols, rows)
+            e.mouse(terminal.MOUSE_MOVE, cols / 2, rows / 2, 0, 0)
+            let _ = rows_of(mut e, cols, rows)
+        } }
+    }
+}
+
+test "a footnote is written at the end, one undo takes both back" {
+    provide { std.sys.MemFs } {
+        for (text, want) in [
+            ("un mot| là", "un mot[^1] là\n\n[^1]: |"), ("|", "[^1]\n\n[^1]: |"), ("un |mot| là", "un mot[^1] là\n\n[^1]: |"),
+            // The last line break of the file stays, the other empty lines go.
+            ("un|\n", "un[^1]\n\n[^1]: |\n"), ("un|\n\n\n", "un[^1]\n\n[^1]: |\n"), ("un\n\n|", "un\n\n[^1]\n\n[^1]: |"),
+            // After whole lines, and in a heading or a list.
+            ("|un\n|deux", "un[^1]\ndeux\n\n[^1]: |"), ("# Titre|\n\na", "# Titre[^1]\n\na\n\n[^1]: |"), ("- a|", "- a[^1]\n\n[^1]: |"),
+            // Right under another one, whose text may go on.
+            ("a[^1] b|\n\n[^1]: x\n", "a[^1] b[^2]\n\n[^1]: x\n[^2]: |\n"), ("b|\n\n[^a]: x\n    suite", "b[^1]\n\n[^a]: x\n    suite\n[^1]: |"),
+            ("b|\n\n    [^a] x", "b[^1]\n\n    [^a] x\n\n[^1]: |"), ("[^1]: x|", "[^1]: x[^2]\n[^2]: |"),
+            // The smallest free number, code and names left aside.
+            ("a[^3] b[^1]|", "a[^3] b[^1][^2]\n\n[^2]: |"), ("**a[^2]** | [^1]", "**a[^2]** [^3] [^1]\n\n[^3]: |"),
+            ("`[^1]` \\[^1] [^2x]|\n\n```\n[^1]\n```", "`[^1]` \\[^1] [^2x][^1]\n\n```\n[^1]\n```\n\n[^1]: |"),
+            ("a|\n\n[^12]: y\n[^1]: x", "a[^2]\n\n[^12]: y\n[^1]: x\n[^2]: |"),
+        ] {
+            let e = with_cursor(text)
+            choose(mut e, "footnote")
+            assert told(e) == want
+            e.key('z', CTRL)
+            assert body(e) == text.replace("|", "") && !e.doc.is_dirty()
+            assert e.cur == with_cursor(text).cur
+            e.key('y', CTRL)
+            assert told(e) == want
+        }
+        // Found by its names, after the link.
+        for word in ["note de bas", "renvoi", "reference", "footnote"] {
+            let e = with_cursor("a|")
+            choose(mut e, word)
+            assert told(e) == "a[^1]\n\n[^1]: |"
+        }
+        let e = md("")
+        for i in 0..e.all_items().len() { if e.all_items()[i].act is .Footnote { assert e.all_items()[i - 1].act is .Link && e.all_items()[i].hint == "[^1]" } }
+    }
+}
+
+test "several footnotes are taken back one by one, each time where the cursor was" {
+    provide { std.sys.MemFs } {
+        let e = with_cursor("un| deux\n")
+        choose(mut e, "footnote")
+        write_keys(mut e, "x")
+        e.go(Pos { line: 0, col: 11 }, false)
+        choose(mut e, "footnote")
+        assert body(e) == "un[^1] deux[^2]\n\n[^1]: x\n[^2]: \n"
+        e.key('z', CTRL)
+        assert body(e) == "un[^1] deux\n\n[^1]: x\n" && e.cur == Pos { line: 0, col: 11 }
+        e.key('z', CTRL)
+        e.key('z', CTRL)
+        assert body(e) == "un deux\n" && e.cur == Pos { line: 0, col: 2 }
+        // Another edit in its place goes where it always did.
+        e.key(terminal.KEY_DELETE, 0)
+        e.go(Pos { line: 0, col: 0 }, false)
+        e.key('z', CTRL)
+        assert body(e) == "un deux\n" && e.cur == Pos { line: 0, col: 3 }
+    }
+}
+
+test "the view goes to the footnote and comes back" {
+    provide { std.sys.MemFs } {
+        let long = "ici"
+        for i in 0..60u64 { long.push("\nligne $i") }
+        let e = md(long)
+        e.key(terminal.KEY_END, 0)
+        let _ = rows_of(mut e, 40, 12)
+        choose(mut e, "footnote")
+        let r = rows_of(mut e, 40, 12)
+        assert r.any(|l| l.ends_with("[^1]:")) && !r[1].contains("ici")
+        e.key('z', CTRL)
+        assert rows_of(mut e, 40, 12)[1] == "1  ici"
+    }
+}
+
+test "a footnote in a table goes in the cell, and the table is lined up in the same step" {
+    provide { std.sys.MemFs } {
+        let text = "| a   | b   |\n|-----|-----|\n| c   | d   |\n\n| x | y |\n|--|--|\nfin"
+        for col in [2u64, 3, 5] {
+            let e = md(text)
+            e.go(Pos { line: 2, col }, false)
+            choose(mut e, "footnote")
+            assert e.doc.lines[2] == if col == 2 { "| [^1]c | d   |" } else { "| c[^1] | d   |" }
+            assert e.doc.lines[0] == "| a     | b   |" && e.doc.lines[1] == "|-------|-----|"
+            // The other table is not touched, then or later.
+            assert e.doc.lines[4] == "| x | y |" && e.doc.lines[8] == "[^1]: "
+            e.go(Pos { line: 4, col: 2 }, false)
+            e.key(terminal.KEY_HOME, CTRL)
+            assert e.doc.lines[4] == "| x | y |"
+            e.key('z', CTRL)
+            assert body(e) == text && e.cur == Pos { line: 2, col } && !e.doc.is_dirty()
+        }
+        // At the end of a row, on the line under the titles, in an empty cell, and without outer walls.
+        for (row, col, line, got) in [(2u64, 13u64, 2u64, "| c   | d[^1] |"), (1, 3, 0, "| a[^1] | b   |")] {
+            let e = md(text)
+            e.go(Pos { line: row, col }, false)
+            choose(mut e, "footnote")
+            assert e.doc.lines[line] == got
+        }
+        let e = md("| a   |\n|-----|\n|     |")
+        e.go(Pos { line: 2, col: 4 }, false)
+        choose(mut e, "footnote")
+        assert body(e) == "| a    |\n|------|\n| [^1] |\n\n[^1]: "
+        let e = md("a | b\n--|--\nc | d")
+        e.go(Pos { line: 2, col: 5 }, false)
+        choose(mut e, "footnote")
+        assert body(e) == "a | b\n--|--\nc | d[^1]\n\n[^1]: "
+    }
+}
+
+test "neither goes in a block of code, and the bottom says so" {
+    provide { std.sys.MemFs } {
+        let text = "a\n```\nb\n```\n"
+        for (english, alert_note, foot_note) in [(false, "Pas d'encadré dans un bloc de code", "Pas de note de bas de page dans un bloc de code"), (true, "No alert in a code block", "No footnote in a code block")] {
+            for line in 1..4u64 {
+                let e = md(text)
+                e.prefs.english = english
+                e.go(Pos { line, col: 0 }, false)
+                alert(mut e, 0)
+                assert body(e) == text && e.note == alert_note
+                choose(mut e, "footnote")
+                assert body(e) == text && e.note == foot_note && !e.doc.is_dirty()
+            }
+        }
+        // It would end in a block that is still open.
+        let e = with_cursor("a|\n```\nb")
+        choose(mut e, "footnote")
+        assert body(e) == "a\n```\nb" && e.note.contains("pas fermé")
+    }
+}
+
+test "an alert and a footnote keep the line ends of the file" {
+    provide { std.sys.MemFs } {
+        let e = md("a\r\nb\r\n")
+        alert(mut e, 0)
+        choose(mut e, "footnote")
+        assert body(e) == "> [!NOTE]\r\n> [^1]a\r\n\r\nb\r\n\r\n[^1]: \r\n"
+        e.key('z', CTRL)
+        e.key('z', CTRL)
+        assert body(e) == "a\r\nb\r\n"
+    }
+}

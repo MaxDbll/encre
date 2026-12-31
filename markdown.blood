@@ -154,6 +154,75 @@ priv fn Editor.quote_lines(mut e: Editor) {
     e.rewrite(first, last, out)
 }
 
+/// Whether the lines `first` to `last` start or end in a block of code, its fences included.
+priv fn Editor.in_code(mut e: Editor, first: u64, last: u64) -> bool {
+    e.state_at(first, true).in_fence() || e.leaves_code(last)
+}
+
+/// Whether a block of code is open after `last`.
+priv fn Editor.leaves_code(mut e: Editor, last: u64) -> bool {
+    let c = e.state_at(last, true)
+    c.line(e.doc.lines[last], mut e.spans, mut e.paints)
+    c.in_fence()
+}
+
+priv fn is_quote(line: str) -> bool { line.trim().starts_with(">") }
+
+/// Where `p` is on its line once the lines up to `last` are quoted.
+priv fn Editor.once_quoted(e: Editor, p: Pos, last: u64) -> Pos {
+    if p.line > last || is_quote(e.doc.lines[p.line]) { p } else { Pos { line: p.line, col: p.col + 2 } }
+}
+
+/// Makes an alert of the touched lines, or of the whole quote they are in. One that is there already
+/// only changes.
+priv fn Editor.put_alert(mut e: Editor, of: Alert) {
+    let (first, last) = e.touched()
+    if e.in_code(first, last) {
+        e.note = e.t("Pas d'encadré dans un bloc de code", "No alert in a code block")
+        return
+    }
+    let count = e.doc.lines.len()
+    if is_quote(e.doc.lines[first]) { while first > 0 && is_quote(e.doc.lines[first - 1]) { first -= 1 } }
+    if is_quote(e.doc.lines[last]) { while last + 1 < count && is_quote(e.doc.lines[last + 1]) { last += 1 } }
+    let top: str = e.doc.lines[first].clone()
+    let at = blank_len(top)
+    let had = is_quote(top) && alert_of(top[at + 1..top.len()]).is_some()
+    let all = true
+    for i in first..=last { if !is_quote(e.doc.lines[i]) { all = false } }
+    let (cur, anchor) = (e.cur, e.anchor)
+    if had && all {
+        let from = Pos { line: first, col: at + 1 + blank_len(top[at + 1..top.len()]) }
+        let to = Pos { line: first, col: top.trim_end().len() }
+        if top[from.col..to.col] == of.mark() { return }
+        e.change_far(from, to, of.mark())
+        // On the marker itself, it goes to its end.
+        let end = Pos { line: first, col: from.col + of.mark().len() }
+        if cur.line == first && cur.col > from.col { cur = end }
+        if anchor is .Some(a) && a.line == first && a.col > from.col { anchor = .Some(end) }
+        e.carried(cur, anchor, 0, true)
+        return
+    }
+    let before = first > 0 && !e.doc.lines[first - 1].trim().is_empty()
+    let after = last + 1 < count && !e.doc.lines[last + 1].trim().is_empty()
+    let out: str = if before { "\n" } else { "" }
+    out.push(if is_quote(top) { top[0..at] } else { "" })
+    out.push("> ${of.mark()}")
+    for i in (if had { first + 1 } else { first })..=last {
+        out.push("\n")
+        let s: view str = e.doc.lines[i]
+        if is_quote(s) { out.push(s) }
+        else if s.trim().is_empty() { out.push(if first == last { "> " } else { ">" }) }
+        else { out.push("> "); out.push(s) }
+    }
+    if after { out.push("\n") }
+    // The cursor stays in front of the same text.
+    let down = (if before { 1u64 } else { 0u64 }) + (if had { 0u64 } else { 1u64 })
+    cur = e.once_quoted(cur, last)
+    if anchor is .Some(a) { anchor = .Some(e.once_quoted(a, last)) }
+    e.change_far(Pos { line: first, col: 0 }, e.doc.line_end(last), out)
+    e.carried(cur, anchor, down, true)
+}
+
 /// Inserts a block on lines of its own, with blank lines around it, then selects `len` bytes at
 /// `at`, a place inside the block.
 fn Editor.insert_block(mut e: Editor, block: str, at: Pos, len: u64) {
@@ -192,6 +261,112 @@ priv fn Editor.fence(mut e: Editor) {
     e.rewrite(first, last, "```\n$body\n```")
     // Ready to type the language.
     e.go(Pos { line: first, col: 3 }, false)
+}
+
+// --- Footnotes ---
+
+/// The smallest number that no footnote of the text has. Those in code are none.
+priv fn Editor.free_note(mut e: Editor) -> u64 {
+    let used: Vec<u64> = []
+    for i in 0..e.doc.lines.len() {
+        if !e.doc.lines[i].contains("[^") { continue }
+        let c = e.state_at(i, true)
+        if c.in_fence() { continue }
+        c.line(e.doc.lines[i], mut e.spans, mut e.paints)
+        let s: view str = e.doc.lines[i]
+        for p in e.paints {
+            // Its first digit is enough.
+            if !(p.swap is .Raised { .. }) || s.byte(p.start - 1) != '^' { continue }
+            used.push(std.num.parse_u64(s[p.start..std.text.find_byte_in(s, p.start, s.len(), ']')]) ?? 0)
+        }
+    }
+    used.sort_by_key(|k| k)
+    let n: u64 = 1
+    for k in used { if k == n { n += 1 } }
+    n
+}
+
+/// Whether line `last` is part of a footnote's text, which goes on over indented lines.
+priv fn Editor.ends_in_note(e: Editor, last: u64) -> bool {
+    let i = last
+    loop {
+        let s: view str = e.doc.lines[i]
+        let at = blank_len(s)
+        if note_end(s, at, s.len()) is .Some(end) && end < s.len() && s.byte(end) == ':' { return true }
+        if i == 0 || !(at == s.len() || at >= 4 || s.starts_with("\t")) { return false }
+        i -= 1
+    }
+}
+
+/// The place in the text of a table's cell that is the nearest to `col`.
+priv fn cell_place(line: str, col: u64) -> u64 {
+    let at = col
+    let first = true
+    for (left, right) in cells_of(line, true) {
+        if !first && left > col { break }
+        first = false
+        let cell = line[left..right]
+        at = if cell.trim().is_empty() { std.num.min(left + 1, right) } else { std.num.clamp(col, left + blank_len(cell), left + cell.trim_end().len()) }
+    }
+    at
+}
+
+/// Puts a footnote at the cursor or after the selection, and goes to write it at the end of the text.
+/// It is all one edit, so that one Ctrl+Z takes it back.
+priv fn Editor.footnote(mut e: Editor) {
+    let (a, b) = e.range() ?? (e.cur, e.cur)
+    // Whole lines selected: after the last one.
+    let at = if b.line > a.line && b.col == 0 { e.doc.line_end(b.line - 1) } else { b }
+    if e.in_code(at.line, at.line) {
+        e.note = e.t("Pas de note de bas de page dans un bloc de code", "No footnote in a code block")
+        return
+    }
+    let count = e.doc.lines.len()
+    let last = count - 1
+    while last > at.line && e.doc.lines[last].trim().is_empty() { last -= 1 }
+    if e.leaves_code(last) {
+        e.note = e.t("Le bloc de code à la fin du texte n'est pas fermé", "The code block at the end of the text is not closed")
+        return
+    }
+    let mark = "[^${e.free_note()}]"
+    let table = e.table_block(at.line)
+    if table is .Some(t) {
+        // Against the text of the cell. The line under the titles has none.
+        if at.line == t.first + 1 { at.line = t.first }
+        at.col = cell_place(e.doc.lines[at.line], at.col)
+    }
+    let from = at
+    let rest = at
+    let text = mark.clone()
+    if table is .Some(t) && e.with_note(t, at, mark) is .Some(lined) {
+        // Lined up at once: later, it would be one more step to undo.
+        from = Pos { line: t.first, col: 0 }
+        rest = e.doc.line_end(t.last)
+        text = lined
+    }
+    text.push(e.doc.text_range(rest, e.doc.line_end(last)))
+    text.push(if e.ends_in_note(last) { "\n" } else { "\n\n" })
+    text.push("$mark: ")
+    // Of the empty lines at the end, only the last line break stays.
+    let ends = last + 1 < count && e.doc.lines[count - 1].is_empty()
+    e.change_far(from, if ends { e.doc.line_end(count - 2) } else { e.doc.end() }, text)
+    e.table_hand = .None
+    e.table_lines = .None
+}
+
+/// The table on the lines of `b`, lined up with `mark` at `at`. `None` when Tab does not know it.
+priv fn Editor.with_note(e: Editor, b: TableBlock, at: Pos, mark: str) -> Option<str> {
+    for i in b.first..=b.last { if cells_of(e.doc.lines[i]).is_empty() { return .None } }
+    let t = e.table_of(b.first, b.last)
+    let s: view str = e.doc.lines[at.line]
+    let line = "${s[0..at.col]}$mark${s[at.col..s.len()]}"
+    let k: u64 = 0
+    for (left, right) in cells_of(line) {
+        t.rows[at.line - b.first][k] = line[left..right].trim().clone()
+        k += 1
+    }
+    let (text, _, _) = e.table_text(t)
+    .Some(text)
 }
 
 // --- Tables ---
@@ -526,7 +701,7 @@ fn table_pad(side: Side, spare: u64) -> u64 {
 pub enum TableOp { RowAbove, RowBelow, RowDrop, RowUp, RowDown, ColLeft, ColRight, ColDrop, ColBack, ColOn, AlignLeft, AlignMiddle, AlignRight, Tidy }
 
 @derive(Copy, Eq)
-pub enum Act { RenamePicture, BringPicture, EditTable, Grid { op: TableOp }, Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Pictures, Lang { at: u64 }, Key { code: u32, mods: u8 }, Marks, FullPath, LineNumbers, Glide, Hint, Fonts, UseFont, Sizes, Larger, Smaller, Usual, Widths, Width { to: u64 }, Spacings, Space { spacing: Spacing }, Commands, Settings, Group, Looks, Wear { look: Look }, Report, Update, About, Updates, Updating { how: Updates }, Place { to: Infos }, Show { what: Info }, Infos, Bars, BarAs { bar: TopBar }, Tongues, Tongue { english: bool }, Folder, File, PictureFolder, Picture, Follow, Heading { line: u64 }, Forget, SaveHere }
+pub enum Act { RenamePicture, BringPicture, EditTable, Grid { op: TableOp }, Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Alerts, Alert { of: Alert }, Footnote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Pictures, Lang { at: u64 }, Key { code: u32, mods: u8 }, Marks, FullPath, LineNumbers, Glide, Hint, Fonts, UseFont, Sizes, Larger, Smaller, Usual, Widths, Width { to: u64 }, Spacings, Space { spacing: Spacing }, Commands, Settings, Group, Looks, Wear { look: Look }, Report, Update, About, Updates, Updating { how: Updates }, Place { to: Infos }, Show { what: Info }, Infos, Bars, BarAs { bar: TopBar }, Tongues, Tongue { english: bool }, Folder, File, PictureFolder, Picture, Follow, Heading { line: u64 }, Forget, SaveHere }
 
 pub struct Item {
     pub name: str,
@@ -545,12 +720,14 @@ fn Editor.all_items(e: Editor) -> Vec<Item> {
         Item { name: e.t("Tableau", "Table"), hint: "| |", words: "table", act: .Table },
         Item { name: e.t("Code (bloc)", "Code block"), hint: "```", words: "bloc de code", act: .Fence },
         Item { name: e.t("Citation", "Quote"), hint: ">", words: "quote", act: .Quote },
+        Item { name: e.t("Encadré", "Alert"), hint: "▸", words: "encadre alerte alert callout admonition note tip astuce important warning attention caution danger", act: .Alerts },
         Item { name: e.t("Liste à puces", "Bullet list"), hint: "-", words: "liste a puces bullet", act: .Bullets },
         Item { name: e.t("Liste numérotée", "Numbered list"), hint: "1.", words: "liste numerotee", act: .Numbers },
         Item { name: e.t("Titre 1", "Heading 1"), hint: "#", words: "heading h1", act: .Head1 },
         Item { name: e.t("Titre 2", "Heading 2"), hint: "##", words: "heading h2", act: .Head2 },
         Item { name: e.t("Titre 3", "Heading 3"), hint: "###", words: "heading h3", act: .Head3 },
         Item { name: e.t("Lien", "Link"), hint: "[ ]( )", words: "link url", act: .Link },
+        Item { name: e.t("Note de bas de page", "Footnote"), hint: "[^1]", words: "footnote note reference renvoi", act: .Footnote },
         Item { name: e.t("Image (fichier)…", "Image file…"), hint: "▸", words: "photo picture", act: .Pictures },
         Item { name: e.t("Image (adresse)", "Image address"), hint: "![ ]( )", words: "photo picture url", act: .Image },
         Item { name: e.t("Séparateur", "Divider"), hint: "---", words: "separateur ligne", act: .Rule },
@@ -559,6 +736,13 @@ fn Editor.all_items(e: Editor) -> Vec<Item> {
         Item { name: e.t("Barré", "Strikethrough"), hint: "~~", words: "barre strike", act: .Strike },
         Item { name: e.t("Code en ligne", "Inline code"), hint: "`", words: "mono", act: .Mono },
     ]
+}
+
+/// The alerts the insert menu leads to.
+fn Editor.alert_items(e: Editor) -> Vec<Item> {
+    let l: Vec<Item> = []
+    for of in [Alert.Note, .Tip, .Important, .Warning, .Caution] { l.push(Item { name: of.name(e.prefs.english), hint: of.mark(), words: "", act: .Alert { of } }) }
+    l
 }
 
 /// The languages one can pick. The hint is the extension that stands for each, the words the others.
@@ -624,6 +808,8 @@ fn Editor.make(mut e: Editor, act: Act) {
         .Numbers => e.start_lines("", true),
         .Boxes => e.start_lines("- [ ] ", false),
         .Quote => e.quote_lines(),
+        .Alert { of } => e.put_alert(of),
+        .Footnote => e.footnote(),
         .Table => {
             // At the end of the text, one line to go on under it.
             let room = if e.cur.line + 1 == e.doc.lines.len() { "\n" } else { "" }
