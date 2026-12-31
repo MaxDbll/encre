@@ -266,7 +266,7 @@ A choice applies at once and the page stays open, with some of your text in sigh
 | Enter or a click on a choice | its list; Escape or ← comes back to the page |
 | Escape | empty the search, then close the page; a click outside closes it at once |
 
-**Font** lists the fixed-width fonts installed on your computer. Type a few letters to narrow the list. The window uses the new font as soon as you choose it. *The system's* is the first choice and the default.
+**Font** lists the fixed-width fonts installed on your computer. Type a few letters to narrow the list. The window uses the new font as soon as you choose it. *The system's* is the first choice and the default. Italic text takes the italic of the font; on Linux, when it has none, its own letters are made to lean.
 
 The choices are kept in `~/.config/encre/config` (on Windows, `%APPDATA%\encre\config`), which you can also edit:
 

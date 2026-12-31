@@ -1,0 +1,266 @@
+/// Italic text. The font's own italic is used when it has one. On Linux the letters of a font without
+/// italic are made to lean: the library cannot tilt them, so encre paints them in thin strips, each a
+/// little further to the right than the one under it.
+namespace encre_desktop
+
+/// The slots of the italic and the bold italic of the system's font.
+priv const ITALIC_SLOT: u8 = 44
+/// How far a letter leans, for one point of height.
+priv const SLOPE: f32 = 0.2
+/// The height that stays in place, for one point of size: the middle of the small letters.
+priv const PIVOT: f32 = 0.26
+/// How many letters and pieces of text the strips may add up to, as the library has room for a number
+/// of them. A page with more leans in thicker strips.
+priv const MOST_LEANING: u64 = 20_000
+priv const MOST_PIECES: u64 = 8_000
+/// The largest step between two strips, in quarters of a dot. Past it, the text stays upright.
+priv const LARGEST_STEP: u64 = 6
+
+/// An italic: what is known of it. `asked` is the family that answered, `chars` what it has.
+struct Slant { wanted: bool = false, asked: str = "", name: str = "", file: str = "", chars: Vec<Range> = [] }
+
+/// Letters in a row that encre makes lean.
+struct Leaning { col: u64, row: u64, cells: u64, text: str, bold: bool, ink: vt.Rgb }
+
+struct Lean {
+    /// The font of the text, empty for the system's.
+    family: str = "",
+    plain: Slant = Slant {},
+    bold: Slant = Slant {},
+    /// The italics of the system's font were looked for, on macOS and Windows.
+    tried: bool = false,
+    text: Vec<Leaning> = [],
+}
+
+fn Lean.slant(l: Lean, bold: bool) -> view Slant { if bold { l.bold } else { l.plain } }
+
+/// The italic to ask Fontconfig about, `true` for the bold one.
+fn Lean.asks(l: Lean, family: str) -> Option<bool> {
+    if l.plain.wanted && l.plain.asked != family { return .Some(false) }
+    if l.bold.wanted && l.bold.asked != family { return .Some(true) }
+    .None
+}
+
+/// Takes what Fontconfig says of the italic of `family`. One that it would tilt itself is no italic.
+fn Lean.learn(mut l: Lean, family: str, bold: bool, fields: Vec<str>) {
+    let s = Slant { wanted: true, asked: family.clone() }
+    let same = family == "monospace" || (fields.len() == 6 && std.text.lower(fields[1]) == std.text.lower(family))
+    if fields.len() == 6 && same && (fields[3] == "100" || fields[3] == "110") {
+        s.name = fields[0].clone()
+        // A file says enough only for its first face.
+        if fields[2] == "0" { s.file = fields[4].clone() }
+        s.chars = ranges(fields[5])
+    }
+    if bold { l.bold = move s } else { l.plain = move s }
+}
+
+/// Whether the letters of `text`, one sign, are those of the font itself.
+priv fn Letters.owns(l: Letters, text: str) -> bool {
+    for c in text.chars() {
+        if drawn_apart(c) { return false }
+        let known = if l.own is .Some(own) { has(own.view_of(), c) || silent(c) } else { common(c) }
+        if !known { return false }
+    }
+    true
+}
+
+/// Finds the italic letters in `g`. Those that must lean are taken from it, and their cells stay,
+/// blank, with their ground. `italics` tells whether the text and the bold one have an italic.
+fn Letters.take_italic(mut l: Letters, mut g: terminal.Grid, theme: ui.terminal.Theme, italics: (bool, bool)) -> Vec<Leaning> {
+    let out: Vec<Leaning> = []
+    for row in 0..g.rows {
+        // Where the last piece ends, to go on with it.
+        let end = g.cols + 1
+        let last = terminal.default_style()
+        for col in 0..g.cols {
+            let a = g.next_a.get(row * g.cols + col)
+            if !terminal.attr_has(terminal.unpack_attr(a), terminal.ATTR_ITALIC) || terminal.unpack_width(a) == 0 { continue }
+            let glyph = terminal.unpack_glyph(a)
+            if glyph == 0 || (glyph == ' ' && end != col) { continue }
+            let style = terminal.cell_style(g, col, row)
+            let bold = terminal.attr_has(style.attr, terminal.ATTR_BOLD)
+            let text = terminal.cell_text(g, col, row)
+            let link = terminal.cell_link(a)
+            let cells = terminal.unpack_width(a).to_u64()
+            if glyph != ' ' { if bold { l.lean.bold.wanted = true } else { l.lean.plain.wanted = true } }
+            if if bold { italics.1 } else { italics.0 } {
+                // A letter that the italic lacks is the upright one.
+                let chars = l.lean.slant(bold).chars.view_of()
+                let lacks = false
+                if chars.len > 0 { for c in text.chars() { if !has(chars, c) && !silent(c) && !drawn_apart(c) { lacks = true; break } } }
+                if lacks {
+                    let upright = terminal.Style { attr: terminal.attr_without(style.attr, terminal.ATTR_ITALIC), ..style }
+                    terminal.put_grapheme(mut g, col, row, text, upright)
+                    if link != 0 { terminal.set_link(mut g, col, row, cells, link) }
+                }
+                continue
+            }
+            if cells != 1 || !l.owns(text) { continue }
+            // Common letters go together, so that those that join do. Others each keep to their cell.
+            let joins = glyph < 0x80
+            if joins && end == col && style == last {
+                let i = out.len() - 1
+                out[i].text.push(text)
+                out[i].cells += 1
+            } else {
+                out.push(Leaning { col, row, cells: 1, text: text.clone(), bold, ink: ink_of(style, theme) })
+            }
+            end = if joins { col + 1 } else { g.cols + 1 }
+            last = style
+            terminal.put_grapheme(mut g, col, row, " ", style)
+            if link != 0 { terminal.set_link(mut g, col, row, 1, link) }
+        }
+    }
+    out
+}
+
+/// Whether the pane has a font for italic text, and for the bold one.
+priv fn Face.italics(face: Face) -> (bool, bool) {
+    let p = face.pane
+    (p.italic_face != p.mono_face, p.bold_italic_face != p.mono_face && p.bold_italic_face != p.bold_face)
+}
+
+/// Finds the italic in the text about to be shown.
+fn Face.find_italic(mut face: Face) {
+    if face.letters.lean.family != face.font { face.letters.lean = Lean { family: face.font.clone() } }
+    if std.os.target() == .Linux {
+        let italics = face.italics()
+        face.letters.lean.text = face.letters.take_italic(mut face.screen.grid, face.pane.theme, italics)
+        return
+    }
+    if face.pane.mono_face != ui.FACE_MONO || face.letters.lean.tried || face.letters.lean.plain.wanted { return }
+    let g = face.screen.grid
+    for at in 0..g.rows * g.cols {
+        if terminal.attr_has(terminal.unpack_attr(g.next_a.get(at)), terminal.ATTR_ITALIC) { face.letters.lean.plain.wanted = true; return }
+    }
+}
+
+/// Whether the system has to be asked for its italics, on macOS and Windows.
+fn Lean.waits(l: Lean) -> bool { std.os.target() != .Linux && l.plain.wanted && !l.tried }
+
+/// Opens the italics that were found. True when the text is to be drawn again.
+fn Face.open_italics(mut face: Face, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    // They are those of the last font, until the next draw.
+    if face.letters.lean.family != face.font { return false }
+    if face.letters.lean.waits() {
+        face.letters.lean.tried = true
+        let (plain, bold) = system_italics(mut window)
+        face.letters.lean.plain = move plain
+        face.letters.lean.bold = move bold
+    }
+    let (plain, bold) = face.italics()
+    let opened = false
+    if !plain && face.open_italic(mut window, false) {
+        face.pane.italic_face = ITALIC_SLOT
+        opened = true
+    }
+    if !bold && face.open_italic(mut window, true) {
+        face.pane.bold_italic_face = ITALIC_SLOT + 1
+        opened = true
+    }
+    opened
+}
+
+/// The italic and the bold italic of the system's font, the one that `bold_of` finds.
+priv fn system_italics(mut window: ui.Window) -> (Slant, Slant) needs { ui.WindowHost } {
+    if std.os.macos() { return (Slant { name: ".AppleSystemUIFontMonospaced-RegularItalic" }, Slant { name: ".AppleSystemUIFontMonospaced-BoldItalic" }) }
+    // Their files are found at once, while a name is looked for in all the fonts.
+    let folder = "C:\\Windows\\Fonts\\"
+    if window.font(ITALIC_SLOT, "Cascadia Mono", 0) {
+        // One file has all the weights.
+        return (Slant { name: "CascadiaMono-Italic", file: "${folder}CascadiaMonoItalic.ttf" }, Slant { name: "CascadiaMono-BoldItalic", file: "${folder}CascadiaMonoItalic.ttf" })
+    }
+    (Slant { name: "Consolas-Italic", file: "${folder}consolai.ttf" }, Slant { name: "Consolas-BoldItalic", file: "${folder}consolaz.ttf" })
+}
+
+/// Opens one, when its letters are as wide as the others.
+priv fn Face.open_italic(mut face: Face, mut window: ui.Window, bold: bool) -> bool needs { ui.WindowHost } {
+    let (name, file) = (face.letters.lean.slant(bold).name.clone(), face.letters.lean.slant(bold).file.clone())
+    if name.is_empty() && file.is_empty() { return false }
+    let slot = if bold { ITALIC_SLOT + 1 } else { ITALIC_SLOT }
+    let weight: u8 = if bold { 3 } else { 0 }
+    let open = (!file.is_empty() && window.font(slot, file, weight)) || (!name.is_empty() && window.font(slot, name, weight))
+    let wide = window.measure_text("MMMMMMMMMM", 14.0, face.pane.mono_face, "")
+    if open && (window.measure_text("MMMMMMMMMM", 14.0, slot, "") - wide).abs() < 0.1 && (window.measure_text("iiiiiiiiii", 14.0, slot, "") - wide).abs() < 0.1 { return true }
+    let none = Slant { wanted: true, asked: face.letters.lean.slant(bold).asked.clone() }
+    if bold { face.letters.lean.bold = move none } else { face.letters.lean.plain = move none }
+    false
+}
+
+/// The least step, in quarters of a dot, for which the library paints every strip: it leaves out
+/// those of half a point.
+priv fn least_step(scale: f32) -> u64 {
+    let step: u64 = 1
+    while step < LARGEST_STEP && (step.to_f32() / (4.0 * SLOPE)).floor() <= scale * 0.5 { step += 1 }
+    step
+}
+
+/// How far, in quarters of a dot, the row of dots `y` moves to the right, `base` being the one under
+/// the letters and `size` that of the text, in dots.
+priv fn shift_of(y: i64, base: i64, size: f32, step: u64) -> i64 {
+    if step > LARGEST_STEP { return 0 }
+    let high = (base - y).to_f32() - 0.5 - size * PIVOT
+    (high * SLOPE * 4.0 / step.to_f32()).round().to_i64() * step.to_i64()
+}
+
+/// The step for `all`: a small one, unless there is too much of it.
+priv fn step_for(all: Vec<Leaning>, scale: f32, tall: f32) -> u64 {
+    let cells: u64 = 0
+    for p in all { cells += p.cells }
+    let step = least_step(scale)
+    while step <= LARGEST_STEP {
+        let strips = (tall * scale * SLOPE * 4.0 / step.to_f32()).to_u64() + 2
+        if cells * strips <= MOST_LEANING && all.len() * strips <= MOST_PIECES { return step }
+        step += 1
+    }
+    step
+}
+
+/// The measures of a font come in 64ths of a dot.
+priv fn sixty_fourth(v: f32) -> f32 { (v * 64.0).round() / 64.0 }
+
+/// Paints the letters that lean, one row after the other.
+priv fn draw_lean(face: Face, mut view: ui.View<u8>) {
+    let all = face.letters.lean.text
+    let m = face.pane.metrics
+    let dots = m.scale_factor
+    let size = face.size.to_f32()
+    let step = step_for(all, dots, m.cell_h)
+    let cut = view.style(ui.Style { clip_children: true })
+    // Added up and rounded as the library does, or letters half-way between two dots would be one higher or
+    // lower than the upright ones beside them.
+    let half = (m.cell_h * dots + sixty_fourth(m.ascent * dots) - sixty_fourth(m.descent * dots)) * 0.5
+    let top = m.pad_y
+    let at_row: u64 = 0
+    let done: i64 = 0
+    let key: u64 = 0
+    let from: u64 = 0
+    while from < all.len() {
+        let row = all[from].row
+        let to = from
+        while to < all.len() && all[to].row == row { to += 1 }
+        while at_row < row { top += m.cell_h; at_row += 1 }
+        let y = std.num.max((top * dots).round().to_i64(), done)
+        let bottom = ((top + m.cell_h) * dots).round().to_i64()
+        let base = (top * dots + half).round().to_i64()
+        if y > done { view.spacer("over$row", .Fill, .Fixed { pt: (y - done).to_f32() / dots }) }
+        while y < bottom {
+            let shift = shift_of(y, base, size * dots, step)
+            let end = y + 1
+            while end < bottom && shift_of(end, base, size * dots, step) == shift { end += 1 }
+            view.col_ix(key, ui.Box { style: cut, h: .Fixed { pt: (end - y).to_f32() / dots } }) { mut view =>
+                for i in from..to {
+                    let p = all[i]
+                    let _ = view.paint_text(p.text, ui.PaintText {
+                        at: ui.Rect.new(m.pad_x + p.col.to_f32() * m.cell_w + shift.to_f32() / (4.0 * dots), ((base - y).to_f32() - half) / dots, (p.cells + 4).to_f32() * m.cell_w, m.cell_h),
+                        color: of(p.ink), font: ui.Font { size_pt: size, face: if p.bold { face.pane.bold_face } else { face.pane.mono_face }, explicit_face: true },
+                    })
+                }
+            }
+            key += 1
+            y = end
+        }
+        done = bottom
+        from = to
+    }
+}

@@ -2,6 +2,10 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
+## Next
+
+- **Italic leans in the window** with the system's font too, bold or not. The window uses the italic of the font when it has one. On Linux, the letters of a font without italic are made to lean.
+
 ## 0.8.0 (2026-12-31)
 
 - **Shortcuts written the Mac way** in the window on macOS: `⌘N`, `⇧⌘S`, `⌥⏎` in the menus, the page of shortcuts and the messages. Those that macOS keeps for itself with Cmd are shown with the Control key, as `⌃H`. Cmd+click opens a link.

@@ -1,0 +1,97 @@
+namespace encre_desktop
+
+priv const ITALIC: terminal.Style = terminal.Style { fg: terminal.Color.Default, bg: terminal.Color.Default, attr: terminal.ATTR_ITALIC }
+
+/// What Fontconfig answers for the italic of "Mono", `how` being its slant and its matrix.
+priv fn italic(how: str, chars: str) -> Vec<str> { ["Mono-Italic", "Mono", "0", how.clone(), "/fonts/i.ttf", chars.clone()] }
+
+test "italic letters leave their cells to lean, and keep their ground and their style" {
+    let l = informed()
+    let g = grid_of("ab, cd été", ITALIC)
+    let found = l.take_italic(mut g, ui.terminal.Theme.dark(), (false, false))
+    // Those of a font that join go together. Others keep to their cell.
+    assert std.text.join([p.text.clone() for p in found], "/") == "ab, cd /é/t/é"
+    assert found[0].cells == 7 && found[1].col == 7 && found[2].col == 8 && found[3].col == 9
+    assert row_of(g) == "" && terminal.cell_style(g, 0, 0) == ITALIC
+    let red = terminal.style_full(terminal.ansi(terminal.ANSI_RED), terminal.rgb(1, 2, 3), terminal.attr_with(terminal.ATTR_ITALIC, terminal.ATTR_BOLD))
+    let g = grid_of("ab", red)
+    let found = l.take_italic(mut g, ui.terminal.Theme.dark(), (false, false))
+    assert found.len() == 1 && found[0].bold && found[0].ink == ui.terminal.Theme.dark().ansi[1] && terminal.cell_style(g, 1, 0) == red
+}
+
+test "upright text asks nothing, and what the font lacks stays upright" {
+    let l = Letters { family: "Mono" }
+    let g = grid_of("plain été", terminal.style_full(terminal.Color.Default, terminal.Color.Default, terminal.ATTR_BOLD))
+    assert l.take_italic(mut g, ui.terminal.Theme.dark(), (false, false)).is_empty() && l.next_question() is .None && row_of(g) == "plain été"
+    let l = informed()
+    let g = grid_of("a 京 │ ש", ITALIC)
+    assert l.take_italic(mut g, ui.terminal.Theme.dark(), (false, false)).len() == 1 && row_of(g) == "京 │ ש"
+}
+
+test "the italic of the font is asked once, each weight when it shows" {
+    let l = informed()
+    let g = grid_of("a", ITALIC)
+    let _ = l.take_italic(mut g, ui.terminal.Theme.dark(), (false, false))
+    assert l.next_question() is .Some(.Italic { family, bold }) && family == "Mono" && !bold
+    assert l.pattern(.Italic { family: "Mono", bold: true }) == ":family=Mono:slant=100:weight=200"
+    l.learn(.Italic { family: "Mono", bold: false }, "Mono-Italic\tMono\t0\t100\t/fonts/i.ttf\t20-7e\n")
+    assert l.next_question() is .None && l.lean.plain.name == "Mono-Italic" && l.lean.plain.file == "/fonts/i.ttf"
+    let g = grid_of("a", terminal.Style { attr: terminal.attr_with(terminal.ATTR_ITALIC, terminal.ATTR_BOLD), ..ITALIC })
+    let _ = l.take_italic(mut g, ui.terminal.Theme.dark(), (true, false))
+    assert l.next_question() is .Some(.Italic { bold, .. }) && bold
+    // Without Fontconfig the letters lean all the same.
+    l.learn(.Italic { family: "Mono", bold: true }, "")
+    assert l.next_question() is .None && l.lean.bold.name.is_empty() && !l.mute
+    // An answer that comes after the font changed is for nothing.
+    l.learn(.Italic { family: "Large", bold: true }, "Large-BoldItalic\tLarge\t0\t100\t/fonts/l.ttf\t20-7e\n")
+    assert l.lean.bold.name.is_empty()
+}
+
+test "an upright font that Fontconfig tilts, or another font, is not its italic" {
+    let l = Lean {}
+    l.learn("Mono", false, italic("1101 0.2 0 1", "20-7e"))
+    assert l.plain.name.is_empty() && l.asks("Mono") is .None
+    l.learn("Mono", false, italic("0", "20-7e"))
+    assert l.plain.name.is_empty()
+    l.learn("Other", false, italic("100", "20-7e"))
+    assert l.plain.name.is_empty()
+    l.learn("mono", false, italic("110", "20-7e"))
+    assert l.plain.name == "Mono-Italic"
+    // The system's has another name.
+    l.learn("monospace", true, italic("100", "20-7e"))
+    assert l.bold.name == "Mono-Italic"
+}
+
+test "with an italic, the cells stay, and a letter that it lacks is upright" {
+    let l = informed()
+    let g = grid_of("été", ITALIC)
+    assert l.take_italic(mut g, ui.terminal.Theme.dark(), (true, true)).is_empty()
+    assert row_of(g) == "été" && terminal.cell_style(g, 0, 0) == ITALIC
+    l.lean.learn("Mono", false, italic("100", "20-7e"))
+    assert l.take_italic(mut g, ui.terminal.Theme.dark(), (true, true)).is_empty() && row_of(g) == "été"
+    assert terminal.cell_style(g, 0, 0) == terminal.default_style() && terminal.cell_style(g, 1, 0) == ITALIC
+}
+
+test "strips go to the right with the height, and stay thick enough to be painted" {
+    // At 14 points: the middle of the small letters stays, the top of the large ones moves by a dot or more.
+    assert shift_of(96, 100, 14.0, 1) == 0 && shift_of(90, 100, 14.0, 1) == 5 && shift_of(103, 100, 14.0, 1) == -6
+    for scale in [1.0f32, 1.25, 1.5, 2.0, 3.0] {
+        let step = least_step(scale)
+        let from: i64 = -40
+        for y in -39i64..40 {
+            if shift_of(y, 0, 14.0 * scale, step) == shift_of(from, 0, 14.0 * scale, step) { continue }
+            assert from == -40 || (y - from).to_f32() > scale * 0.5
+            from = y
+        }
+    }
+    assert shift_of(0, 100, 14.0, LARGEST_STEP + 1) == 0
+}
+
+test "a page full of italic keeps within what the library paints" {
+    let page: Vec<Leaning> = []
+    for row in 0..40u64 { page.push(Leaning { col: 0, row, cells: 100, text: "", bold: false, ink: vt.Rgb { r: 0, g: 0, b: 0 } }) }
+    let step = step_for(page, 1.0, 20.0)
+    assert step > 1 && step <= LARGEST_STEP && 4000 * ((16.0 / step.to_f32()).to_u64() + 2) <= MOST_LEANING
+    page.truncate(1)
+    assert step_for(page, 1.0, 20.0) == 1
+}

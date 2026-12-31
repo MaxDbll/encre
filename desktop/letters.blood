@@ -32,8 +32,8 @@ struct Sign { text: str, font: Option<u64>, wide: f32 = 0.0, ascent: f32 = 0.0, 
 struct Patch { col: u64, row: u64, cells: u64, text: str, bold: bool, ink: vt.Rgb }
 
 /// What Fontconfig is asked: the letters of the text's font, those of the library's second one, the
-/// font of the emoji in colour, or a font for some letters.
-enum About { Own { family: str }, Second, Color, Letters { wanted: Vec<u32>, bold: bool } }
+/// font of the emoji in colour, the italic of the text's font, or a font for some letters.
+enum About { Own { family: str }, Second, Color, Italic { family: str, bold: bool }, Letters { wanted: Vec<u32>, bold: bool } }
 
 struct Search { about: About, child: std.sys.IoChild, got: std.bytes.Bytes, looks: u64 = 0 }
 
@@ -62,6 +62,7 @@ struct Letters {
     mute: bool = false,
     draws: u64 = 0,
     colors: Colors = Colors {},
+    lean: Lean = Lean {},
     text: Vec<Patch> = [],
     top: Vec<Patch> = [],
 }
@@ -272,16 +273,20 @@ priv fn Letters.forget_signs(mut l: Letters) {
 
 /// In how many milliseconds there is something to do, `None` when nothing is asked.
 fn Letters.wait(l: Letters, asking: Option<Search>) -> Option<u64> {
+    if l.lean.waits() { return .Some(0) }
     if asking is .Some(q) { return .Some(if q.looks < LOOKS_SOON { SOON } else { LATE }) }
     if l.next_question() is .Some(_) { .Some(0) } else { .None }
 }
 
 fn Letters.next_question(l: Letters) -> Option<About> {
     if l.colors.asks() { return .Some(.Color) }
-    if l.mute || !l.rare { return .None }
-    if l.asked != l.family { return .Some(.Own { family: l.family.clone() }) }
-    if l.second is .None { return .Some(.Second) }
-    if l.wanted.is_empty() { .None } else { .Some(.Letters { wanted: l.wanted.clone(), bold: l.bold }) }
+    if l.mute { return .None }
+    if l.rare {
+        if l.asked != l.family { return .Some(.Own { family: l.family.clone() }) }
+        if l.second is .None { return .Some(.Second) }
+        if !l.wanted.is_empty() { return .Some(.Letters { wanted: l.wanted.clone(), bold: l.bold }) }
+    }
+    if l.lean.asks(l.family) is .Some(bold) { .Some(.Italic { family: l.family.clone(), bold }) } else { .None }
 }
 
 /// The names the library tries for its second font.
@@ -292,6 +297,7 @@ fn Letters.pattern(l: Letters, about: About) -> str {
         .Own { family } => ":family=$family",
         .Second => ":family=${SECONDS[l.tries]}",
         .Color => ":family=emoji,Noto Color Emoji:color=true:charset=1f642",
+        .Italic { family, bold } => ":family=$family:slant=100:weight=${if bold { "200" } else { "80" }}",
         .Letters { wanted, bold } => {
             let first = if picture(wanted[0]) { "Noto Emoji,OpenMoji Black,Symbola,monospace" } else { "monospace" }
             let chars = std.text.join([hexadecimal(c) for c in wanted], " ")
@@ -306,7 +312,7 @@ fn pump_letters(mut l: Letters, mut asking: Option<Search>, patience: u64) -> bo
     let .Some(q) = std.mem.take(mut asking) else {
         let .Some(about) = l.next_question() else { return false }
         let cmd = std.sys.command("fc-match")
-        cmd.args = [l.pattern(about), "-f", "%{postscriptname}\t%{family[0]}\t%{index}\t%{color}\t%{file}\t%{charset}\n"]
+        cmd.args = [l.pattern(about), "-f", "%{postscriptname}\t%{family[0]}\t%{index}\t${if about is .Italic { .. } { "%{slant}%{matrix}" } else { "%{color}" }}\t%{file}\t%{charset}\n"]
         cmd.stderr = .Null
         let how = std.sys.SpawnOptions.piped()
         how.stdin = .Null
@@ -347,11 +353,16 @@ priv fn Search.ended(mut q: Search, patience: u64) -> bool {
 fn Letters.learn(mut l: Letters, about: About, out: str) {
     let fields = out.replace("\n", "").split("\t")
     if about is .Color { l.colors.learn(fields); return }
+    if about is .Italic { family, bold } {
+        // Of the last font, it is of no use.
+        if family == l.family { l.lean.learn(family, bold, fields) }
+        return
+    }
     if fields.len() != 6 { l.mute = true; l.wanted.clear(); return }
     let chars = ranges(fields[5])
     l.forget_signs()
     match about {
-        .Color => (),
+        .Color | .Italic { .. } => (),
         .Own { family } => { l.own = .Some(move chars); l.asked = family.clone() },
         .Second => {
             if l.tries + 1 < SECONDS.len && std.text.lower(fields[1]) != std.text.lower(SECONDS[l.tries]) { l.tries += 1 }
