@@ -27,7 +27,7 @@ priv fn in_window(path: str) -> Editor needs { std.sys.Fs } {
 }
 
 /// The lines of the panel, the open file between brackets and the picked row after a `>`.
-priv fn shown(e: Editor) -> str {
+priv fn shelf_text(e: Editor) -> str {
     let .Some(s) = e.shelf() else { return "" }
     let out: Vec<str> = []
     for i in 0..s.lines.len() {
@@ -77,23 +77,23 @@ test "it shows the folders, then the files, without the hidden ones, and unfolds
     provide { std.sys.MemFs } {
         let e = notes(100)
         e.key(F4, 0)
-        assert shown(e) == "~/notes ▸projet/ ▸recettes/ Courses.md >[idees.md] photo.png"
+        assert shelf_text(e) == "~/notes ▸projet/ ▸recettes/ Courses.md >[idees.md] photo.png"
         click(mut e, "projet/")
-        assert shown(e) == "~/notes >▾projet/ ▸plus/ plan.md ▸recettes/ Courses.md [idees.md] photo.png"
+        assert shelf_text(e) == "~/notes >▾projet/ ▸plus/ plan.md ▸recettes/ Courses.md [idees.md] photo.png"
         click(mut e, "plus/")
-        assert shown(e) == "~/notes ▾projet/ >▾plus/ loin.md plan.md ▸recettes/ Courses.md [idees.md] photo.png"
+        assert shelf_text(e) == "~/notes ▾projet/ >▾plus/ loin.md plan.md ▸recettes/ Courses.md [idees.md] photo.png"
         // Each step in is two columns more.
         let .Some(s) = e.shelf() else { return }
         assert s.lines[1].bits[0].col == 1 && s.lines[2].bits[0].col == 3 && s.lines[3].bits[0].col == 5 && s.lines[4].bits[0].col == 3
         // Folded, then unfolded again, it is as it was inside.
         click(mut e, "projet/")
-        assert shown(e) == "~/notes >▸projet/ ▸recettes/ Courses.md [idees.md] photo.png"
+        assert shelf_text(e) == "~/notes >▸projet/ ▸recettes/ Courses.md [idees.md] photo.png"
         click(mut e, "projet/")
-        assert shown(e).starts_with("~/notes >▾projet/ ▾plus/ loin.md plan.md")
+        assert shelf_text(e).starts_with("~/notes >▾projet/ ▾plus/ loin.md plan.md")
         // What changes on the disk comes with the next reading, which tells whether there is something new.
         assert !e.reread_side()
         put("/h/notes/projet/ajout.md", "")
-        assert e.reread_side() && shown(e).starts_with("~/notes >▾projet/ ▾plus/ loin.md ajout.md plan.md")
+        assert e.reread_side() && shelf_text(e).starts_with("~/notes >▾projet/ ▾plus/ loin.md ajout.md plan.md")
         assert body(e) == "# Idées\n\nun texte"
     }
 }
@@ -110,40 +110,40 @@ test "the arrows go round the panel, Enter opens and Escape goes back to the tex
         assert body(e) == "# Idées\n\nun texte" && !g.cursor_visible && e.view() is .None
         e.key(terminal.KEY_HOME, 0)
         e.key(terminal.KEY_UP, 0)
-        assert shown(e).starts_with("~/notes >▸projet/")
+        assert shelf_text(e).starts_with("~/notes >▸projet/")
         e.key(terminal.KEY_RIGHT, 0)
         e.key(terminal.KEY_RIGHT, 0)
-        assert shown(e).starts_with("~/notes ▾projet/ >▸plus/ plan.md")
+        assert shelf_text(e).starts_with("~/notes ▾projet/ >▸plus/ plan.md")
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_LEFT, 0)
-        assert shown(e).starts_with("~/notes >▾projet/")
+        assert shelf_text(e).starts_with("~/notes >▾projet/")
         e.key(terminal.KEY_LEFT, 0)
-        assert shown(e).starts_with("~/notes >▸projet/ ▸recettes/")
+        assert shelf_text(e).starts_with("~/notes >▸projet/ ▸recettes/")
         e.key(terminal.KEY_ENTER, 0)
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
-        assert body(e) == "le plan" && shown(e) == "~/notes ▾projet/ ▸plus/ [plan.md] ▸recettes/ Courses.md idees.md photo.png"
+        assert body(e) == "le plan" && shelf_text(e) == "~/notes ▾projet/ ▸plus/ [plan.md] ▸recettes/ Courses.md idees.md photo.png"
         write_keys(mut e, "x")
         assert body(e) == "xle plan"
         e.key('z', CTRL)
         // F4 hides it, and shows it with the keys again.
         e.key(F4, 0)
-        assert shown(e) == ""
+        assert shelf_text(e) == ""
         e.key(F4, 0)
-        assert shown(e).contains(">[plan.md]")
+        assert shelf_text(e).contains(">[plan.md]")
         e.key(terminal.KEY_END, 0)
         e.key(terminal.KEY_DOWN, 0)
-        assert shown(e).ends_with(">photo.png")
+        assert shelf_text(e).ends_with(">photo.png")
         e.key(terminal.KEY_ESCAPE, 0)
-        assert e.side.shown && !shown(e).contains(">")
+        assert e.side.shown && !shelf_text(e).contains(">")
         // A click in the text and a shortcut give the keys back too.
         for way in 0..3u64 {
             e.key(F4, 0)
             e.key(F4, 0)
-            assert shown(e).contains(">")
+            assert shelf_text(e).contains(">")
             if way == 0 { e.mouse(terminal.MOUSE_PRESS, 60, 5, 0, 1) } else if way == 1 { e.right_click(60, 5) } else { e.key('a', CTRL) }
-            assert e.side.shown && !shown(e).contains(">")
+            assert e.side.shown && !shelf_text(e).contains(">")
         }
     }
 }
@@ -154,9 +154,9 @@ test "a click opens a file, after the usual question when the text changed" {
         e.key(F4, 0)
         e.key(terminal.KEY_ESCAPE, 0)
         click(mut e, "Courses.md")
-        assert body(e) == "du pain" && shown(e).contains("[Courses.md]") && e.prompt is .None
+        assert body(e) == "du pain" && shelf_text(e).contains("[Courses.md]") && e.prompt is .None
         write_keys(mut e, "1 ")
-        assert shown(e).contains("[Courses.md•]")
+        assert shelf_text(e).contains("[Courses.md•]")
         // The open file itself asks nothing.
         click(mut e, "Courses.md")
         assert e.prompt is .None && body(e) == "1 du pain"
@@ -165,20 +165,20 @@ test "a click opens a file, after the usual question when the text changed" {
             assert e.prompt is .Leave
             // Nothing else opens while it asks.
             click(mut e, "projet/")
-            assert e.prompt is .Leave && shown(e).contains("▸projet/")
+            assert e.prompt is .Leave && shelf_text(e).contains("▸projet/")
             e.key(answer, 0)
-            if answer == terminal.KEY_ESCAPE { assert body(e) == "1 du pain" && shown(e).contains("[Courses.md•]"); continue }
-            assert body(e) == "# Idées\n\nun texte" && shown(e).contains("[idees.md]")
+            if answer == terminal.KEY_ESCAPE { assert body(e) == "1 du pain" && shelf_text(e).contains("[Courses.md•]"); continue }
+            assert body(e) == "# Idées\n\nun texte" && shelf_text(e).contains("[idees.md]")
             assert std.sys.Fs.read_text("/h/notes/Courses.md")? == (if answer == 'n' { "du pain" } else { "2 du pain" })
             click(mut e, "Courses.md")
             if answer == 'n' { write_keys(mut e, "2 ") }
         }
         // What is not text leaves the open one, and so does what is gone.
         click(mut e, "photo.png")
-        assert e.note == "~/notes/photo.png n'est pas du texte" && body(e) == "2 du pain" && shown(e).contains("[Courses.md]")
+        assert e.note == "~/notes/photo.png n'est pas du texte" && body(e) == "2 du pain" && shelf_text(e).contains("[Courses.md]")
         std.sys.Fs.remove("/h/notes/idees.md")?
         click(mut e, "idees.md")
-        assert e.note == "~/notes/idees.md n'existe plus" && body(e) == "2 du pain" && !shown(e).contains("idees.md")
+        assert e.note == "~/notes/idees.md n'existe plus" && body(e) == "2 du pain" && !shelf_text(e).contains("idees.md")
     }
 }
 
@@ -188,16 +188,16 @@ test "a file under the folder keeps it, another changes it" {
         e.key(F4, 0)
         click(mut e, "projet/")
         open_from(mut e, "/h/notes/recettes/crepes.md")
-        assert shown(e) == "~/notes ▾projet/ ▸plus/ plan.md ▸recettes/ Courses.md idees.md photo.png"
+        assert shelf_text(e) == "~/notes ▾projet/ ▸plus/ plan.md ▸recettes/ Courses.md idees.md photo.png"
         open_from(mut e, "/h/ailleurs/autre.md")
-        assert shown(e) == "~/ailleurs [autre.md]"
+        assert shelf_text(e) == "~/ailleurs [autre.md]"
         // A new text keeps it, and is saved there.
         e.key('n', CTRL)
-        assert shown(e) == "~/ailleurs autre.md" && e.here() == "/h/ailleurs"
+        assert shelf_text(e) == "~/ailleurs autre.md" && e.here() == "/h/ailleurs"
         write_keys(mut e, "x")
         e.key('s', CTRL)
         write_keys(mut e, "neuf\n")
-        assert shown(e) == "~/ailleurs autre.md [neuf.md]" && e.note == "Enregistré"
+        assert shelf_text(e) == "~/ailleurs autre.md [neuf.md]" && e.note == "Enregistré"
         // Hidden, it follows without reading.
         e.key(F4, 0)
         open_from(mut e, "/h/notes/idees.md")
@@ -211,7 +211,7 @@ test "a folder that is gone or empty is told in the panel" {
         let e = notes(100)
         e.key(F4, 0)
         std.sys.Fs.rename("/h/notes", "/h/partis")?
-        assert e.reread_side() && shown(e) == "~/notes Dossier illisible" && e.note == "Impossible de lire le dossier ~/notes"
+        assert e.reread_side() && shelf_text(e) == "~/notes Dossier illisible" && e.note == "Impossible de lire le dossier ~/notes"
         for code in [terminal.KEY_DOWN, terminal.KEY_ENTER, terminal.KEY_RIGHT, terminal.KEY_LEFT, terminal.KEY_END] { e.key(code, 0) }
         e.mouse(terminal.MOUSE_PRESS, 5, 3, 0, 1)
         // What was just told stays.
@@ -221,7 +221,7 @@ test "a folder that is gone or empty is told in the panel" {
         std.sys.Fs.make_dir_all("/h/vide")?
         let f = in_window("/h/vide")
         f.start_side()
-        assert shown(f) == "~/vide Dossier vide" && f.is_blank()
+        assert shelf_text(f) == "~/vide Dossier vide" && f.is_blank()
     }
 }
 
@@ -230,7 +230,7 @@ test "a folder given at the start shows for this time, and one is chosen in the 
         let _ = notes(100)
         let e = in_window("/h/notes/projet")
         e.start_side()
-        assert e.is_blank() && shown(e) == "~/notes/projet ▸plus/ plan.md" && !e.prefs.folder && !is_there("/h/c/config")
+        assert e.is_blank() && shelf_text(e) == "~/notes/projet ▸plus/ plan.md" && !e.prefs.folder && !is_there("/h/c/config")
         // Another choice does not keep it.
         e.prefs.numbers = false
         e.write_config()
@@ -250,14 +250,14 @@ test "a folder given at the start shows for this time, and one is chosen in the 
         assert e.note == "Ce dossier n'existe pas : ~/notes/recettes/perdu" && e.menu.is_some()
         for _k in 0..5u64 { e.key(terminal.KEY_BACKSPACE, 0) }
         write_keys(mut e, "\n")
-        assert e.menu is .None && shown(e) == "~/notes/recettes crepes.md" && !e.side.keys && !e.prefs.folder
+        assert e.menu is .None && shelf_text(e) == "~/notes/recettes crepes.md" && !e.side.keys && !e.prefs.folder
         // A whole path works too.
         e.ask_folder()
         write_keys(mut e, "~/ailleurs\n")
-        assert shown(e) == "~/ailleurs autre.md"
+        assert shelf_text(e) == "~/ailleurs autre.md"
         e.ask_folder()
         e.key(terminal.KEY_ESCAPE, 0)
-        assert e.menu is .None && shown(e) == "~/ailleurs autre.md"
+        assert e.menu is .None && shelf_text(e) == "~/ailleurs autre.md"
     }
 }
 
@@ -305,7 +305,7 @@ test "the button, the menu and the settings show it, and the choice is kept" {
         f.read_config()
         let _ = rows_of(mut f, 100, 24)
         f.start_side()
-        assert shown(f).contains("[idees.md]") && !f.side.keys
+        assert shelf_text(f).contains("[idees.md]") && !f.side.keys
         // F4 also closes a menu that is open. With another key held, it is not ours.
         f.open_bar(0)
         f.key(F4, 0)
@@ -397,20 +397,20 @@ test "a long list scrolls with the wheel and with the keys" {
         let e = in_window("/h/n/note 130 avec un nom vraiment très long.md")
         let _ = rows_of(mut e, 100, 24)
         e.key(F4, 0)
-        assert shown(e).ends_with(">[note 130 avec un nom vra…]")
+        assert shelf_text(e).ends_with(">[note 130 avec un nom vra…]")
         let first = e.side_first()
         e.mouse(terminal.MOUSE_SCROLL_DOWN, 5, 5, 0, 1)
         assert e.side_first() == first + 3 && e.top == 0
         for _k in 0..40u64 { e.mouse(terminal.MOUSE_SCROLL_DOWN, 5, 5, 0, 1) }
-        assert shown(e).ends_with("note 159 avec un nom vra…") && e.side_first() == 60 - e.side_room()
+        assert shelf_text(e).ends_with("note 159 avec un nom vra…") && e.side_first() == 60 - e.side_room()
         for _k in 0..40u64 { e.mouse(terminal.MOUSE_SCROLL_UP, 5, 5, 0, 1) }
         assert e.side_first() == 0
         // The keys bring the picked row back in sight.
         e.key(terminal.KEY_DOWN, 0)
-        assert shown(e).ends_with(">note 131 avec un nom vra…")
+        assert shelf_text(e).ends_with(">note 131 avec un nom vra…")
         e.key(terminal.KEY_PAGE_UP, 0)
         e.key(terminal.KEY_HOME, 0)
-        assert shown(e).contains(">note 100")
+        assert shelf_text(e).contains(">note 100")
         // The rows under the mouse are those that show.
         for _k in 0..2u64 { e.mouse(terminal.MOUSE_SCROLL_DOWN, 5, 5, 0, 1) }
         e.mouse(terminal.MOUSE_PRESS, 5, e.head() + 1, 0, 1)
