@@ -2,6 +2,10 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
+## Next
+
+- **A bigger ≡** in the window, easier to see. It follows the size of the text.
+
 ## 0.6.3 (2026-12-31)
 
 - **All the settings on one page**: View → Settings…, or Ctrl+, in the window (Cmd+, on macOS). It stays open while you change several, with the text beside it, and a few letters find one. The View menu keeps what changes often.

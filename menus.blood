@@ -403,7 +403,7 @@ fn Editor.shows_bar(e: Editor) -> bool {
 
 /// What stands for the bar while it is away, over its first cells. It is one column wide everywhere,
 /// where `☰` may take two.
-const SIGN: str = " ≡ "
+pub const SIGN: str = " ≡ "
 
 /// The column after the ≡.
 fn Editor.sign_end(e: Editor) -> u64 { e.word_at(0) + wide_of(SIGN) }

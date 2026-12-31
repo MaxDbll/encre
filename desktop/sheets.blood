@@ -156,11 +156,28 @@ priv fn columns(s: str) -> u64 {
     n
 }
 
+/// The three lines of the ≡, larger than its letter, in the middle of the `wide` by `tall` room at `x`, `y`.
+priv fn draw_sign(face: Face, coat: Coat, mut view: ui.View<u8>, x: f32, y: f32, wide: f32, tall: f32) {
+    let size = face.size.to_f32()
+    let thick = std.num.max((size / 9.0).round(), 1.0)
+    let step = std.num.max((size * 0.32).round(), thick + 1.0)
+    let long = size.round()
+    let left = (x + (wide - long) / 2.0).round()
+    let first = (y + (tall - thick) / 2.0 - step).round()
+    for k in 0..3u64 {
+        let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(left, first + k.to_f32() * step, long, thick), radius: thick / 2.0, fill: coat.text })
+    }
+}
+
 /// The words of the menus, in the band.
 priv fn draw_words(face: Face, coat: Coat, mut view: ui.View<u8>) {
     let metrics = face.top.metrics
     for (col, word, open) in face.words {
         let x = metrics.pad_x + col.to_f32() * metrics.cell_w
+        if word == encre.SIGN {
+            draw_sign(face, coat, mut view, x, metrics.pad_y, columns(word).to_f32() * metrics.cell_w, metrics.cell_h)
+            continue
+        }
         if open { let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(x, metrics.pad_y, columns(word).to_f32() * metrics.cell_w, metrics.cell_h), radius: 6.0, fill: coat.red }) }
         write(face, mut view, word, x, metrics.pad_y, metrics.cell_h, if open { coat.on } else { coat.text }, open)
     }
