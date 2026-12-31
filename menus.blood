@@ -15,6 +15,8 @@ pub enum MenuKind {
     SaveTo,
     /// Folders, to show one in the panel.
     ToFolder,
+    /// What can be done in the panel, under the cell the right button pressed.
+    Shelf { col: u64, row: u64 },
     Recents,
     /// The headings of the text, to go to one.
     Outline,
@@ -155,6 +157,7 @@ fn Editor.open_menu(mut e: Editor, kind: MenuKind, move list: Vec<Item>, pick: u
 fn Editor.take_row(mut e: Editor, move m: Menu, i: u64) needs { std.sys.Fs } {
     let items = m.items()
     if i >= items.len() { return }
+    if m.kind is .Shelf { .. } { e.do_in_side(items[i]); return }
     if m.kind is .Page | .Insert && leads(items[i].act) {
         m.pick = i
         e.open_list(move m, items[i].act)
@@ -310,10 +313,14 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
         if code == terminal.KEY_RIGHT { e.open_bar(if at + 1 < count { at + 1 } else { 0 }); return true }
     }
     if code == terminal.KEY_RIGHT && m.kind == .Insert && m.pick < n && leads(items[m.pick].act) { let i = m.pick; e.take_row(move m, i); return true }
+    if m.kind is .Shelf { .. } && mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0 {
+        // The keys it tells do the same here.
+        for it in items { if it.act is .Key { code: own, .. } && (is_either(code, own) || code == own || (own == terminal.KEY_DELETE && e.on_mac && code == terminal.KEY_BACKSPACE)) { e.do_in_side(it); return true } }
+    }
     // Nothing to narrow there, and a letter must not end up in the text.
     let arrow = code == terminal.KEY_UP || code == terminal.KEY_DOWN
     let types = m.kind is .Fonts && (code == terminal.KEY_BACKSPACE || is_text(code))
-    if (bar_of(m.kind).is_some() || in_page(m.kind)) && !arrow && !types {
+    if (bar_of(m.kind).is_some() || in_page(m.kind) || m.kind is .Shelf { .. }) && !arrow && !types {
         let shortcut = mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0
         if !shortcut { e.menu = .Some(m); return true }
         if !(m.kind is .Fonts) { return false }
@@ -354,7 +361,7 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
 /// has nothing to narrow, then closes.
 fn Editor.paste_in_list(mut e: Editor, text: str) -> bool needs { std.sys.Fs } {
     let .Some(m) = std.mem.take(mut e.menu) else { return false }
-    if bar_of(m.kind).is_some() || m.kind is .Choices { .. } { return false }
+    if bar_of(m.kind).is_some() || m.kind is .Choices { .. } | .Shelf { .. } { return false }
     let typed = m.typed.clone()
     typed.push(slashed(text.trim().replace("\n", " ")))
     m.narrow(typed)
@@ -827,6 +834,12 @@ fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Frame {
             b.ask = 0
             b.shown = std.num.min(count, room)
             b.left = std.num.min(e.word_at(at), most)
+        },
+        .Shelf { col, row } => {
+            b.ask = 0
+            b.shown = std.num.min(count, room)
+            b.left = std.num.min(col, most)
+            b.top = if row + 1 + b.shown <= bottom { row + 1 } else { std.num.max(row.saturating_sub(b.shown), head) }
         },
         .Page => e.place_page(m, count, mut b),
         .Choices { of: .Alerts } => {

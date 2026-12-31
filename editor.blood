@@ -2,7 +2,7 @@
 namespace encre
 
 /// What the bottom row asks for. Replacing asks what to look for with `Find`, then `With`.
-pub enum Prompt { None, Find, With, Goto, Link, RenamePicture { path: str }, Leave }
+pub enum Prompt { None, Find, With, Goto, Link, RenamePicture { path: str }, Leave, Bin { path: str, lost: bool } }
 
 /// The same as in `package.blood`, which a program cannot read once built. A test compares them.
 pub const VERSION: str = "0.8.0"
@@ -144,6 +144,8 @@ pub struct Editor {
     pub rows: u64,
     /// The panel of the folder.
     side: SidePanel = SidePanel {},
+    /// Whether the file has another name, which the copy of the unsaved text does not know yet.
+    moved: bool = false,
     /// The colours of what lies over the text.
     pub tints: Tints = Tints {},
     pub done: bool = false,
@@ -323,7 +325,7 @@ pub fn Editor.paste(mut e: Editor, text: str) needs { std.sys.Fs } {
     e.meet_table()
     defer e.leave_table()
     let t = text.replace("\r\n", "\n").replace("\r", "\n")
-    if e.paste_in_list(t) { return }
+    if e.paste_in_list(t) || e.paste_name(t) { return }
     if e.prompt is .None { e.insert(t, false) } else { e.input.push(t.replace("\n", " ")) }
 }
 
@@ -557,6 +559,7 @@ pub fn Editor.paste_clip(mut e: Editor, system: Option<str>) needs { std.sys.Fs 
     e.clip_wanted = false
     let own = e.clip.clone()
     let text = system ?? own.clone()
+    if e.paste_name(text) { return }
     if e.clip_line && text == own && e.prompt is .None && e.menu is .None && e.range() is .None {
         // A whole line goes above the current one, and the cursor stays in its text.
         let cur = e.cur
@@ -734,7 +737,13 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool, alt
         return
     }
     if ctrl && code == 'v' {
-        e.clip_wanted = !(e.prompt is .Leave)
+        e.clip_wanted = !(e.prompt is .Leave | .Bin { .. })
+        return
+    }
+    if e.prompt is .Bin { path, .. } {
+        let path = path.clone()
+        e.prompt = .None
+        if !ctrl && !alt && (is_either(code, 'o') || is_either(code, 'y')) { e.side.bin = .Some(path) }
         return
     }
     if e.prompt is .Leave {
@@ -785,7 +794,7 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool, alt
             e.prompt = .None
             e.rename_picture(path, input)
         },
-        .None | .Leave => {},
+        .None | .Leave | .Bin { .. } => {},
     }
 }
 
@@ -823,6 +832,9 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         e.prompt_key(code, ctrl, shift, alt)
         return
     }
+    if e.is_naming() { if e.name_key(code, mods) { return } }
+    // Hidden with the panel, a name waits for the next key only.
+    else if e.menu is .None && !folder { e.drop_name() }
     if bar {
         e.next = .None
         if e.menu.is_some() { e.menu = .None } else if e.head() > 0 { e.open_bar(0) }
@@ -1014,7 +1026,9 @@ pub fn Editor.right_click(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs 
     if e.panel != .None || !(e.prompt is .None) { return }
     e.menu = .None
     let head = e.head()
-    if row < head || row >= head + e.text_rows() || e.on_side(col, row) { return }
+    if e.on_side(col, row) { e.open_side_menu(col, row); return }
+    e.drop_name()
+    if row < head || row >= head + e.text_rows() { return }
     e.side.keys = false
     let p = e.at_cell(col, row)
     if !is_markdown(e.ext) { return }
@@ -1065,7 +1079,7 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
         }
         return
     }
-    if e.side_mouse(kind, col, row) { return }
+    if e.side_mouse(kind, col, row, mods) { return }
     if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
         if e.mouse_hold is .Some(held) { e.mouse_hold = .Some(MouseHold { cell: .None, ..held }) }
         e.scroll(kind == terminal.MOUSE_SCROLL_DOWN)

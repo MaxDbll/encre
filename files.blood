@@ -10,6 +10,8 @@ pub enum Next {
     New,
     /// A file, and the heading to go to when a link named one.
     Open { path: str, heading: str },
+    /// A new file, which is not there yet.
+    Create { path: str },
 }
 
 const MOST_FILES: u64 = 5000
@@ -168,11 +170,30 @@ fn Editor.go_next(mut e: Editor) needs { std.sys.Fs } {
             e.side_follows()
             if !heading.is_empty() { e.go_heading(heading) }
         },
+        .Create { path } => {
+            let empty: [u8] = ""
+            let fresh = try {
+                // Another program may have taken the name meanwhile.
+                if !write_new(path, empty, 0o644)? { fail std.sys.io(.Exists, path) }
+                Editor.open(path)?
+            } catch {
+                std.sys.IoError { kind, .. } => {
+                    let name = std.path.file_name(path) catch { _ => path.clone() }
+                    e.refuse(if kind == .Exists { e.taken(name) } else { e.t("Impossible de créer $name : ${kind.message()}", "Could not make $name: ${kind.message()}") })
+                    return
+                },
+                std.Malformed { .. } => return,
+            }
+            e.drop_name()
+            e.become(move fresh)
+            let _ = e.reread_side()
+            e.side_follows()
+        },
     }
 }
 
 /// Takes another text in this window, and keeps what belongs to the window.
-priv fn Editor.become(mut e: Editor, move n: Editor) {
+fn Editor.become(mut e: Editor, move n: Editor) {
     n.out = e.out.clone()
     n.out.push(e.drop_pictures())
     n.era = e.era + 1
@@ -199,6 +220,114 @@ priv fn Editor.become(mut e: Editor, move n: Editor) {
     n.recents_file = e.recents_file.clone()
     n.remembered = e.remembered.clone()
     let _ = std.mem.replace(mut e, move n)
+}
+
+// --- A file that goes elsewhere ---
+
+/// Whether `folder` has this very name, even one that leads nowhere.
+fn has_name(folder: str, name: str) -> bool needs { std.sys.Fs } {
+    for d in std.sys.Fs.list(folder) catch { _ => return false } { if d.name == name { return true } }
+    false
+}
+
+/// Gives a file a name that is free, never the one of another file.
+fn move_file(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let old = std.path.file_name(from) catch { _ => fail std.sys.io(.Invalid, from) }
+    let new = std.path.file_name(to) catch { _ => fail std.sys.io(.Invalid, to) }
+    let link = false
+    for d in std.sys.Fs.list(above(from) catch { _ => fail std.sys.io(.Invalid, from) })? {
+        if d.name == new { fail std.sys.io(.Exists, to) }
+        if d.name == old { link = d.kind == .Symlink }
+    }
+    if !link { move_picture(from, to)?; return }
+    // macOS would follow the link and move the file it leads to.
+    if std.sys.Fs.exists(to)? { fail std.sys.io(.Exists, to) }
+    std.sys.Fs.rename(from, to)?
+}
+
+/// Whether `path` is the file of the text, even by another way to its folder.
+fn Editor.is_file(e: Editor, path: str) -> bool needs { std.sys.Fs } {
+    if e.path.is_empty() { return false }
+    if path == e.full { return true }
+    let (a, b) = (std.path.file_name(path) catch { _ => return false }, std.path.file_name(e.full) catch { _ => return false })
+    if a != b { return false }
+    let here = std.sys.Fs.resolve(above(path) catch { _ => return false }) catch { _ => return false }
+    let own = std.sys.Fs.resolve(above(e.full) catch { _ => return false }) catch { _ => return false }
+    here == own
+}
+
+/// The file `from` is now `to`, in the same folder: what knows it by its path follows.
+fn Editor.file_moved(mut e: Editor, from: str, to: str) needs { std.sys.Fs } {
+    let was = from.clone()
+    let now = to.clone()
+    if e.is_file(from) {
+        was = e.full.clone()
+        now = joined(above(e.full) catch { _ => return }, std.path.file_name(to) catch { _ => return })
+        let ext = ext_of(now)
+        // A language chosen in the menu stays, unless the kind of the file changes.
+        if ext != ext_of(was) && !ext.is_empty() { e.ext = ext; e.forget_colours(0); e.states.clear(); e.aim() }
+        for i in 0..e.beside.len() { if e.beside[i].full == was { e.beside[i].full = now.clone() } }
+        if e.remembered == was { e.remembered = now.clone() }
+        e.path = now.clone()
+        e.full = now.clone()
+        e.moved = true
+    } else { e.move_copies(from, to) }
+    e.read_recents()
+    let list: Vec<Recent> = []
+    let found = false
+    for r in e.recents {
+        if r.path == was || r.path == from { found = true; list.push(Recent { path: now.clone(), at: r.at }) }
+        else if r.path != now { list.push(Recent { path: r.path.clone(), at: r.at }) }
+    }
+    if found { e.recents = list; e.write_recents() }
+}
+
+/// Takes a file that is gone out of the recent ones.
+fn Editor.forget_file(mut e: Editor, path: str) needs { std.sys.Fs } {
+    let own = if e.is_file(path) { e.full.clone() } else { path.clone() }
+    // Were it to come back, it would be new again.
+    if e.remembered == own { e.remembered = "" }
+    e.read_recents()
+    let count = e.recents.len()
+    e.recents.retain(|r| r.path != path && r.path != own)
+    if e.recents.len() != count { e.write_recents() }
+}
+
+/// Has the copy of the unsaved text follow its file, once this one has another name.
+pub fn Keeper.follow(mut k: Keeper, mut e: Editor) needs { std.sys.Fs, std.sys.Clock } {
+    if !std.mem.take(mut e.moved) || k.era != e.era || k.file.is_empty() { return }
+    let there = k.there
+    let old = k.file.clone()
+    // The next copy takes a new name, after the file. With pictures, it keeps its own, which is no file's.
+    if !k.pics { k.free() }
+    if !there { return }
+    // At once, as if its time had come. The one before goes when this one is safe.
+    k.seen = e.doc.changes
+    k.kept = k.seen + 1
+    let _ = e.pump_copy(mut k, std.u64.MAX)
+    if (k.there || !e.is_unsaved()) && k.file != old { std.sys.Fs.remove(old) catch { _ => {} } }
+}
+
+/// The same for the copies that a crash left of a file which is not open.
+priv fn Editor.move_copies(e: Editor, from: str, to: str) needs { std.sys.Fs } {
+    let .Some(folder) = e.copies() else { return }
+    let mine = copy_of(from)
+    for d in std.sys.Fs.list(folder) catch { _ => return } {
+        if !is_copy(d.name) || !(d.name.starts_with(mine) || d.name.starts_with(copy_of(tidy("")))) { continue }
+        let file = "$folder/${d.name}"
+        // Another window still has it.
+        let got = std.sys.Fs.try_lock_path(file) catch { _ => continue }
+        if move got is .Some(lock) {
+            if read_copy(file) is .Some(c) && c.path == from {
+                let pics = (std.sys.Fs.read_text(file) catch { _ => "" }).starts_with(WITH_PICTURES)
+                let next = if d.name.starts_with(mine) { "$folder/${copy_of(to)}${time_of(d.name)}" } else { file.clone() }
+                let text = "${if pics { WITH_PICTURES } else { "encre 1" }}\n${c.at.line} ${c.at.col} ${c.modified} ${c.len} ${to.len()}\n${c.ext}\n$to\n${c.text}"
+                try { write_file(next, text, 0o600)?; if next != file { std.sys.Fs.remove(file)? } } catch { _ => {} }
+            }
+            std.sys.Fs.Lock.release(move lock)
+            std.sys.Fs.remove(lock_of(file)) catch { _ => {} }
+        }
+    }
 }
 
 // --- Folders ---

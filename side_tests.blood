@@ -664,3 +664,595 @@ test "the places told to the window are those of the drawing" {
         }
     }
 }
+
+// --- Create, rename and bin ---
+
+/// The row of the panel that shows `name`, on the screen.
+priv fn row_of_name(e: Editor, name: str) -> u64 {
+    let .Some(s) = e.shelf() else { return 0 }
+    for i in 0..s.lines.len() { for bit in s.lines[i].bits { if bit.text == name { return s.top + i } } }
+    0
+}
+
+/// Opens the menu of a row, and answers its rows.
+priv fn right(mut e: Editor, name: str) -> str needs { std.sys.Fs } {
+    e.right_click(5, row_of_name(e, name))
+    let .Some(m) = e.menu else { return "" }
+    std.text.join(m.list.map(|it| "${it.name} ${it.hint}"), ", ")
+}
+
+/// The name that is typed, with its selection between brackets, or its cursor as `|`.
+priv fn naming(e: Editor) -> str {
+    let .Some(f) = e.side.field else { return "" }
+    let (a, b) = (std.num.min(f.at, f.anchor), std.num.max(f.at, f.anchor))
+    if a == b { "${f.text[0..a]}|${f.text[a..f.text.len()]}" } else { "${f.text[0..a]}[${f.text[a..b]}]${f.text[b..f.text.len()]}" }
+}
+
+priv fn held(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "absent" } }
+
+priv fn copies_left() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for d in std.sys.Fs.list("/h/state/unsaved") catch { _ => return out } { if is_copy(d.name) { out.push(d.name.clone()) } }
+    out
+}
+
+/// The window on the panel of `notes`, with its keys, on the open file.
+priv fn panel() -> Editor needs { std.sys.Fs } {
+    let e = notes(100)
+    e.key(F4, 0)
+    e
+}
+
+/// What the window does with the bin of the system: the file leaves its folder, or not.
+priv fn use_bin(mut e: Editor, works: bool) needs { std.sys.Fs } {
+    let .Some(path) = e.take_bin() else { return }
+    if works { std.sys.Fs.remove(path) catch { _ => {} } }
+    e.binned(path, works)
+}
+
+test "n makes a document beside the picked file, or in the picked folder, and the text gets the keys" {
+    provide { std.sys.MemFs } {
+        let e = panel()
+        e.key('n', 0)
+        assert shelf_text(e) == "~/notes  ▸projet/ ▸recettes/ Courses.md [idees.md] photo.png" && naming(e) == "|"
+        write_keys(mut e, "été")
+        assert naming(e) == "été|" && !is_there("/h/notes/été.md") && body(e) == "# Idées\n\nun texte"
+        e.key(terminal.KEY_ENTER, 0)
+        assert held("/h/notes/été.md") == "" && e.path == "/h/notes/été.md" && body(e) == "" && !e.side.keys && naming(e) == ""
+        assert shelf_text(e) == "~/notes ▸projet/ ▸recettes/ Courses.md idees.md photo.png [été.md]"
+        write_keys(mut e, "salut")
+        e.key('s', CTRL)
+        assert held("/h/notes/été.md") == "salut"
+        // In a folded folder, which unfolds. A name with an extension keeps it.
+        e.key(F4, 0)
+        e.key(F4, 0)
+        e.key(terminal.KEY_HOME, 0)
+        e.key('N', terminal.MOD_SHIFT)
+        assert shelf_text(e).starts_with("~/notes ▾projet/  ▸plus/ plan.md ▸recettes/")
+        write_keys(mut e, "code.py\n")
+        assert held("/h/notes/projet/code.py") == "" && e.ext == "py" && shelf_text(e).contains("▸plus/ [code.py] plan.md")
+        // Escape puts everything back, the pick too.
+        e.key(F4, 0)
+        e.key(F4, 0)
+        let before = shelf_text(e)
+        e.key('n', 0)
+        write_keys(mut e, "rien")
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert shelf_text(e) == before && !is_there("/h/notes/projet/rien.md") && e.side.keys
+        // An empty folder has no row to pick.
+        std.sys.Fs.make_dir_all("/h/vide")?
+        let f = in_window("/h/vide")
+        let _ = rows_of(mut f, 100, 24)
+        f.start_side()
+        f.side.keys = true
+        write_keys(mut f, "nun\n")
+        assert held("/h/vide/un.md") == "" && shelf_text(f) == "~/vide [un.md]"
+    }
+}
+
+test "r renames in place, with the name selected without its extension" {
+    provide { std.sys.MemFs } {
+        let e = panel()
+        e.key(terminal.KEY_UP, 0)
+        e.key('r', 0)
+        assert naming(e) == "[Courses].md" && e.shelf() is .Some(s) && s.pick is .None && s.field is .Some(f) && f.line == 3 && f.from == 0 && f.to == 7 && f.cursor == 7
+        write_keys(mut e, "achats")
+        assert naming(e) == "achats|.md"
+        e.key(terminal.KEY_ENTER, 0)
+        assert shelf_text(e) == "~/notes ▸projet/ ▸recettes/ >achats.md [idees.md] photo.png"
+        assert held("/h/notes/achats.md") == "du pain" && !is_there("/h/notes/Courses.md") && e.path == "/h/notes/idees.md" && e.note == ""
+        // Without an extension, it keeps the old one; with another, it takes it.
+        for (typed, name) in [("liste", "liste.md"), ("liste.txt", "liste.txt"), ("1. liste", "1. liste.txt"), ("LISTE.", "LISTE.txt")] {
+            e.key('r', 0)
+            e.key('a', CTRL)
+            write_keys(mut e, "$typed\n")
+            assert held("/h/notes/$name") == "du pain" && naming(e) == "" && shelf_text(e).contains(">$name")
+        }
+        // The same name changes nothing, and a folder has none of this.
+        e.key('r', 0)
+        e.key(terminal.KEY_ENTER, 0)
+        assert naming(e) == "" && e.note == "" && held("/h/notes/LISTE.txt") == "du pain"
+        e.key(terminal.KEY_HOME, 0)
+        for code in [terminal.KEY_DELETE, 'r'] {
+            e.key(code, 0)
+            assert naming(e) == "" && e.prompt is .None && e.note == "Seulement pour un fichier"
+        }
+    }
+}
+
+test "a name that cannot be is refused with its reason, and the field stays" {
+    provide { std.sys.MemFs } {
+        let ways: Vec<u32> = ['n', 'r']
+        for way in ways {
+            let e = panel()
+            e.key(way, 0)
+            for (typed, why) in [("", "Le nom est vide"), ("  ", "Le nom est vide"), (".secret", "Un nom qui commence par un point serait caché"), ("a/b", "Un nom ne peut pas avoir de /"),
+                ("Courses", "Ce nom existe déjà : Courses.md"), ("photo.png", "Ce nom existe déjà : photo.png"), ("projet", "")] {
+                e.key('a', CTRL)
+                e.key(terminal.KEY_BACKSPACE, 0)
+                write_keys(mut e, typed)
+                if why.is_empty() { continue }
+                e.key(terminal.KEY_ENTER, 0)
+                assert e.note == why && naming(e) == "$typed|"
+                assert rows_of(mut e, 100, 24)[23].contains(why)
+            }
+            assert held("/h/notes/Courses.md") == "du pain" && held("/h/notes/idees.md") == "# Idées\n\nun texte"
+            // `projet` is a folder; the file is `projet.md`.
+            e.key(terminal.KEY_ENTER, 0)
+            assert is_there("/h/notes/projet.md") && naming(e) == ""
+            std.sys.Fs.remove("/h/notes/projet.md")?
+        }
+        // What the disk refuses is told as well.
+        let e = panel()
+        e.key('r', 0)
+        std.sys.Fs.remove("/h/notes/idees.md")?
+        write_keys(mut e, "z\n")
+        assert e.note.starts_with("Impossible de renommer : ") && naming(e) == "z|.md"
+    }
+}
+
+test "the names that Windows keeps or refuses" {
+    for name in ["a:b", "a?", "a*b", "a<b", "a>b", "a|b", "a\"b", "a\\b", "con", "NUL.txt", "com1", "LPT9.md", "aux.tar.gz"] {
+        assert name_fault(true, name) is .Some(_) && name_fault(false, name) is .None
+    }
+    for name in ["console", "com", "com0", "com10", "été.md", "a b"] { assert name_fault(true, name) is .None }
+    for name in ["a\tb", "a\u{7f}", "../a", ".."] { assert name_fault(true, name) is .Some(_) && name_fault(false, name) is .Some(_) }
+    assert whole_name(" a ", "md") == "a.md" && whole_name("a.", "md") == "a.md" && whole_name("a.b", "md") == "a.b" && whole_name("a", "") == "a" && whole_name("1. a b", "md") == "1. a b.md"
+}
+
+test "the field has the usual keys, and no key reaches the text" {
+    provide { std.sys.MemFs } {
+        let e = panel()
+        e.key('r', 0)
+        let shift = terminal.MOD_SHIFT
+        for (code, mods, told) in [(terminal.KEY_LEFT, 0u8, "|idees.md"), (terminal.KEY_RIGHT, 0, "i|dees.md"), (terminal.KEY_RIGHT, CTRL, "idees|.md"), (terminal.KEY_END, 0, "idees.md|"),
+            (terminal.KEY_LEFT, CTRL, "idees.|md"), (terminal.KEY_LEFT, CTRL | shift, "[idees.]md"), (terminal.KEY_RIGHT, 0, "idees.|md"), (terminal.KEY_BACKSPACE, 0, "idees|md"),
+            (terminal.KEY_HOME, shift, "[idees]md"), ('x', CTRL, "|md"), ('é', 0, "é|md"), (terminal.KEY_DELETE, 0, "é|d"), (terminal.KEY_BACKSPACE, 0, "|d"), (terminal.KEY_BACKSPACE, 0, "|d"),
+            (terminal.KEY_END, 0, "d|"), (terminal.KEY_DELETE, 0, "d|"), (terminal.KEY_UP, 0, "d|"), (terminal.KEY_DOWN, 0, "d|"), (terminal.KEY_TAB, 0, "d|"), ('z', CTRL, "d|"), ('k', CTRL | shift, "d|"),
+            ('b', terminal.MOD_ALT, "d|"), (' ', 0, "d |"), (terminal.KEY_BACKSPACE, CTRL, "|")] {
+            e.key(code, mods)
+            assert naming(e) == told
+        }
+        assert e.clip_out == .Some("idees")
+        e.key('v', CTRL)
+        assert e.clip_wanted
+        e.paste_clip(.Some("un\nnom.md\n"))
+        assert !e.clip_wanted && naming(e) == "un nom.md|"
+        // The path of a picture is text here.
+        e.key('a', CTRL)
+        e.paste_clip(.Some("/h/notes/photo.png"))
+        assert naming(e) == "/h/notes/photo.png|"
+        // The size of the text changes beside it.
+        e.key('+', CTRL)
+        assert naming(e) != "" && body(e) == "# Idées\n\nun texte" && !e.doc.is_dirty()
+        // A shortcut that opens something else gives it up, and does its work.
+        for (code, mods) in [(terminal.KEY_F1 + 1, 0u8), (terminal.KEY_F1, 0), ('f', CTRL), ('o', CTRL), ('p', CTRL)] {
+            e.key(F4, 0)
+            e.key(F4, 0)
+            e.key('r', 0)
+            assert naming(e) != ""
+            e.key(code, mods)
+            assert naming(e) == "" && (e.menu.is_some() || e.panel != .None || e.prompt is .Find) && is_there("/h/notes/idees.md")
+            e.menu = .None
+            e.panel = .None
+            e.prompt = .None
+        }
+    }
+}
+
+test "a press in the name moves its cursor, and one elsewhere gives it up and does its usual work" {
+    provide { std.sys.MemFs } {
+        let e = panel()
+        e.key('r', 0)
+        let row = row_of_name(e, "idees.md")
+        e.mouse(terminal.MOUSE_PRESS, 3, row, 0, 1)
+        assert naming(e) == "id|ees.md"
+        e.mouse(terminal.MOUSE_PRESS, 5, row, terminal.MOD_SHIFT, 1)
+        assert naming(e) == "id[ee]s.md"
+        e.mouse(terminal.MOUSE_PRESS, 25, row, 0, 1)
+        assert naming(e) == "idees.md|"
+        e.right_click(5, row)
+        assert naming(e) == "idees.md|" && e.menu is .None
+        // The new row goes, and the file that was under the mouse opens all the same.
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.key('n', 0)
+        write_keys(mut e, "abc")
+        click(mut e, "Courses.md")
+        assert naming(e) == "" && body(e) == "du pain" && !shelf_text(e).contains("abc") && !is_there("/h/notes/abc.md")
+        // In the text, on the top row, and with the right button.
+        for way in 0..3u64 {
+            e.key(F4, 0)
+            e.key(F4, 0)
+            e.key('n', 0)
+            assert naming(e) == "|"
+            if way == 0 { e.mouse(terminal.MOUSE_PRESS, 60, 5, 0, 1) } else if way == 1 { e.mouse(terminal.MOUSE_PRESS, 60, 0, 0, 1) } else { e.right_click(60, 5) }
+            assert naming(e) == "" && !e.side.rows.any(|it| it.path.is_empty())
+        }
+    }
+}
+
+test "the field stays in its place through F4, an edge that moves, a slide and a new reading" {
+    provide { std.sys.MemFs } {
+        let ways: Vec<u32> = ['n', 'r']
+        for way in ways {
+            let e = panel()
+            e.key(way, 0)
+            e.key('a', CTRL)
+            write_keys(mut e, "nouveau nom")
+            let line = if e.shelf() is .Some(s) && s.field is .Some(f) { f.line } else { 0 }
+            assert line > 0
+            e.key(F4, 0)
+            assert !e.side.shown && !e.is_naming()
+            e.key(F4, 0)
+            assert naming(e) == "nouveau nom|" && e.shelf() is .Some(s) && s.field is .Some(f) && f.line == line
+            for code in [110u32, 114, 120] { e.side_typing(.Some(code)) }
+            drag_to(mut e, 40, 1)
+            assert e.is_naming() && e.side_cols() == 40
+            // A file that comes above moves it down.
+            put("/h/notes/Avant.md", "")
+            put("/h/notes/Bis.md", "")
+            assert e.reread_side() && naming(e) == "nouveau nom|" && e.shelf() is .Some(s) && s.field is .Some(f) && f.line == (if way == 'n' { line } else { line + 2 })
+            assert e.side.rows[e.side.pick].path == (if way == 'n' { "" } else { "/h/notes/idees.md" })
+            e.key(terminal.KEY_ENTER, 0)
+            assert is_there("/h/notes/nouveau nom.md") && naming(e) == ""
+            // Hidden with the panel, it does not wait for long.
+            e.key(F4, 0)
+            if !e.side.shown { e.key(F4, 0) }
+            e.key('n', 0)
+            e.key(F4, 0)
+            write_keys(mut e, "x")
+            assert body(e).contains("x") && e.side.field is .None
+            std.sys.Fs.remove("/h/notes/Avant.md")?
+            std.sys.Fs.remove("/h/notes/Bis.md")?
+            std.sys.Fs.remove("/h/notes/nouveau nom.md")?
+        }
+        // Without its file or its folder, it goes.
+        put("/h/notes/idees.md", "a")
+        let e = panel()
+        e.key('r', 0)
+        std.sys.Fs.remove("/h/notes/idees.md")?
+        assert e.reread_side() && naming(e) == ""
+        click(mut e, "projet/")
+        e.side.keys = true
+        e.key('n', 0)
+        assert naming(e) == "|"
+        std.sys.Fs.rename("/h/notes/projet", "/h/parti")?
+        assert e.reread_side() && naming(e) == ""
+    }
+}
+
+test "a long name scrolls in its field, in every width" {
+    provide { std.sys.MemFs } {
+        put("/h/n/un/deux/trois/une note avec un nom vraiment très long 日本語.md", "a")
+        for cols in 12..=110u64 {
+            let e = in_window("/h/n/un/deux/trois/une note avec un nom vraiment très long 日本語.md")
+            let _ = rows_of(mut e, cols, 24)
+            e.side.folder = "/h/n"
+            e.side.open = ["/h/n/un", "/h/n/un/deux", "/h/n/un/deux/trois"]
+            e.key(F4, 0)
+            if e.side_cols() < 4 { continue }
+            e.key('r', 0)
+            for _k in 0..60u64 {
+                assert e.shelf() is .Some(s) && s.field is .Some(f) && f.cursor <= f.wide && f.from <= f.to && f.to <= f.wide && f.col + f.wide < s.wide
+                if e.shelf() is .Some(s) { for line in s.lines { for bit in line.bits { assert bit.col + wide_of(bit.text) <= s.wide } } }
+                e.key(terminal.KEY_LEFT, 0)
+            }
+            assert naming(e).starts_with("|une note")
+        }
+        // Far down a long list, it is in sight.
+        for i in 100..160u64 { put("/h/m/note $i.md", "$i") }
+        let e = in_window("/h/m/note 150.md")
+        let _ = rows_of(mut e, 100, 24)
+        e.key(F4, 0)
+        e.key('n', 0)
+        assert e.side_first() == 0 && e.shelf() is .Some(s) && s.field is .Some(f) && f.line == 1
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.key(terminal.KEY_END, 0)
+        e.key('r', 0)
+        // The bottom bar that tells why takes no row from it.
+        write_keys(mut e, "note 101\n")
+        assert e.note == "Ce nom existe déjà : note 101.md" && e.shelf() is .Some(s) && s.field.is_some()
+    }
+}
+
+test "a new document asks about unsaved changes before it is made" {
+    provide { std.sys.MemFs } {
+        for answer in [terminal.KEY_ESCAPE, 'n', 'o'] {
+            let e = panel()
+            e.key(terminal.KEY_ESCAPE, 0)
+            write_keys(mut e, "x")
+            e.key(F4, 0)
+            e.key(F4, 0)
+            write_keys(mut e, "nneuf\n")
+            assert e.prompt is .Leave && !is_there("/h/notes/neuf.md") && !e.is_naming()
+            e.key(answer, 0)
+            assert held("/h/notes/idees.md") == (if answer == 'o' { "x# Idées\n\nun texte" } else { "# Idées\n\nun texte" })
+            if answer == terminal.KEY_ESCAPE {
+                // The name is still there to go on with.
+                assert body(e).starts_with("x#") && naming(e) == "neuf|" && !is_there("/h/notes/neuf.md")
+                e.key(terminal.KEY_ESCAPE, 0)
+                e.key(terminal.KEY_ESCAPE, 0)
+                e.key('s', CTRL)
+                assert !is_there("/h/notes/neuf.md")
+                continue
+            }
+            assert held("/h/notes/neuf.md") == "" && e.path == "/h/notes/neuf.md" && naming(e) == ""
+            std.sys.Fs.remove("/h/notes/neuf.md")?
+        }
+        // The name was taken while it asked: nothing is written over, and the changes stay.
+        let e = panel()
+        e.key(terminal.KEY_ESCAPE, 0)
+        write_keys(mut e, "y")
+        e.key(F4, 0)
+        e.key(F4, 0)
+        write_keys(mut e, "nneuf\n")
+        put("/h/notes/neuf.md", "à un autre")
+        e.key('n', 0)
+        assert e.note == "Ce nom existe déjà : neuf.md" && naming(e) == "neuf|" && held("/h/notes/neuf.md") == "à un autre" && body(e).starts_with("y") && e.is_unsaved()
+    }
+}
+
+test "the open file is followed: its title, its saving, its place and its recent entry" {
+    provide { std.sys.MemFs } {
+        let e = panel()
+        e.remember()
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.key(terminal.KEY_DOWN, 0)
+        write_keys(mut e, "x")
+        let (text, at, era) = (body(e), e.cur, e.era)
+        let _ = right(mut e, "idees.md")
+        e.key(terminal.KEY_ENTER, 0)
+        write_keys(mut e, "pensées\n")
+        assert e.path == "/h/notes/pensées.md" && e.full == e.path && e.title() == "pensées.md •" && body(e) == text && e.cur == at && e.era == era && e.is_unsaved() && !e.side.keys
+        assert shelf_text(e).contains("[pensées.md•]") && held("/h/notes/pensées.md") == "# Idées\n\nun texte"
+        // One save is enough, and the old name does not come back.
+        e.key('s', CTRL)
+        assert e.note == "Enregistré" && held("/h/notes/pensées.md") == text && !is_there("/h/notes/idees.md")
+        e.key('z', CTRL)
+        assert body(e) == "# Idées\n\nun texte"
+        e.keep_place()
+        assert e.recents.len() == 1 && e.recents[0].path == "/h/notes/pensées.md" && e.recents[0].at == e.cur
+        // Another kind of file has another language.
+        e.key(F4, 0)
+        e.key(F4, 0)
+        e.key('r', 0)
+        e.key('a', CTRL)
+        write_keys(mut e, "code.py\n")
+        assert e.ext == "py" && e.path == "/h/notes/code.py"
+        let _ = rows_of(mut e, 100, 24)
+    }
+}
+
+test "another file takes its recent entry and its place along, and links stay as they are" {
+    provide { std.sys.MemFs } {
+        let e = panel()
+        put("/h/state/recents", "3:2 /h/notes/Courses.md\n1:1 /h/ailleurs/autre.md\n4:4 /h/notes/achats.md\n")
+        e.key(terminal.KEY_UP, 0)
+        e.key('r', 0)
+        write_keys(mut e, "achats\n")
+        assert held("/h/state/recents") == "3:2 /h/notes/achats.md\n1:1 /h/ailleurs/autre.md\n" && e.path == "/h/notes/idees.md" && !e.moved
+        // The bin takes it out.
+        e.key(terminal.KEY_DELETE, 0)
+        e.key('o', 0)
+        use_bin(mut e, true)
+        assert held("/h/state/recents") == "1:1 /h/ailleurs/autre.md\n"
+    }
+}
+
+test "a file known by another way to its folder is still the open one" {
+    provide { std.sys.MemFs } {
+        let e = panel()
+        e.path = "/h/notes/projet/../idees.md"
+        e.full = "/h/./notes/idees.md"
+        assert e.is_file("/h/notes/idees.md") && !e.is_file("/h/notes/projet/idees.md") && !e.is_file("/h/notes/Courses.md")
+        assert !Editor.new("", "", 80, 24).is_file("/h/notes/idees.md")
+    }
+}
+
+test "the bin asks first, and tells what became of the file" {
+    provide { std.sys.MemFs } {
+        for works in [false, true] {
+            let e = panel()
+            e.key(terminal.KEY_UP, 0)
+            // Backspace is for macOS only.
+            e.key(terminal.KEY_BACKSPACE, 0)
+            assert e.prompt is .None
+            e.on_mac = works
+            for no in [terminal.KEY_ESCAPE, terminal.KEY_ENTER, 'n', 'x'] {
+                e.key(if works { terminal.KEY_BACKSPACE } else { terminal.KEY_DELETE }, 0)
+                assert rows_of(mut e, 100, 24)[23].contains("Mettre « Courses.md » à la corbeille ? (o)ui, Échap pour garder")
+                e.key(no, 0)
+                assert e.prompt is .None && e.take_bin() is .None
+            }
+            e.key(terminal.KEY_DELETE, 0)
+            e.key('o', 0)
+            use_bin(mut e, works)
+            assert e.take_bin() is .None && body(e) == "# Idées\n\nun texte" && e.path == "/h/notes/idees.md"
+            if works {
+                // The next row takes the pick.
+                assert e.note == "« Courses.md » est dans la corbeille" && shelf_text(e) == "~/notes ▸projet/ ▸recettes/ >[idees.md] photo.png"
+            } else {
+                assert e.note == "« Courses.md » n'a pas pu aller à la corbeille et reste à sa place" && shelf_text(e).contains(">Courses.md") && held("/h/notes/Courses.md") == "du pain"
+            }
+        }
+        // The last row gives the pick to the one before.
+        let e = panel()
+        e.prefs.english = true
+        e.key(terminal.KEY_END, 0)
+        e.key(terminal.KEY_DELETE, 0)
+        assert rows_of(mut e, 100, 24)[23].contains("Move “photo.png” to the bin? (y)es, Escape to keep")
+        e.key('Y', terminal.MOD_SHIFT)
+        use_bin(mut e, true)
+        assert e.note == "“photo.png” is in the bin" && shelf_text(e).ends_with(">[idees.md]")
+    }
+}
+
+test "the open file in the bin leaves an empty text, and nothing writes it back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let e = panel()
+        e.remember()
+        e.key(terminal.KEY_ESCAPE, 0)
+        write_keys(mut e, "x")
+        let k = Keeper.new()
+        let _ = e.pump_copy(mut k, 1)
+        let _ = e.pump_copy(mut k, 90_000_000_000)
+        assert k.there
+        let _ = right(mut e, "idees.md")
+        go_to(mut e, "Mettre à la corbeille")
+        e.key(terminal.KEY_ENTER, 0)
+        assert rows_of(mut e, 100, 24)[23].contains("Mettre « idees.md » à la corbeille et perdre ses changements ? (o)ui, Échap pour garder")
+        e.key('o', 0)
+        // When it could not go, the text is as it was.
+        let path = e.take_bin() ?? ""
+        e.binned(path, false)
+        assert body(e).starts_with("x") && e.is_unsaved() && e.path == path
+        let _ = right(mut e, "idees.md")
+        e.key(terminal.KEY_DELETE, 0)
+        e.key('o', 0)
+        use_bin(mut e, true)
+        assert e.is_blank() && !e.is_unsaved() && e.side.shown && !shelf_text(e).contains("idees") && e.note == "« idees.md » est dans la corbeille"
+        let _ = e.pump_copy(mut k, 200_000_000_000)
+        assert !k.there && e.here() == "/h/notes"
+        assert copies_left().is_empty()
+        e.remember()
+        e.keep_place()
+        e.key('s', CTRL)
+        assert e.menu is .Some(m) && m.kind == .SaveTo
+        assert !is_there("/h/notes/idees.md") && !held("/h/state/recents").contains("idees")
+        Keeper.leave(move k, e)
+        assert !is_there("/h/notes/idees.md")
+    }
+}
+
+test "the unsaved copy has the new name of its file, whether it is open or not" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        for open in [true, false] {
+            let e = panel()
+            e.key(terminal.KEY_ESCAPE, 0)
+            write_keys(mut e, "x")
+            let k = Keeper.new()
+            let _ = e.pump_copy(mut k, 1)
+            let _ = e.pump_copy(mut k, 90_000_000_000)
+            assert k.there
+            let f = if open { e.clone() } else {
+                // A crash: the window is gone, and the copy stays.
+                k.free()
+                in_window("/h/notes/Courses.md")
+            }
+            let _ = rows_of(mut f, 100, 24)
+            f.side.shown = true
+            let _ = f.reread_side()
+            f.do_in_side(Item { name: "", hint: "", words: "", act: RENAME_FILE, path: "/h/notes/idees.md" })
+            write_keys(mut f, "autre\n")
+            assert f.moved == open && is_there("/h/notes/autre.md")
+            k.follow(mut f)
+            k.free()
+            let left = copies_left()
+            assert left.len() == 1 && left[0].starts_with(copy_of("/h/notes/autre.md"))
+            let g = in_window("/h/notes/autre.md")
+            let j = Keeper.new()
+            assert j.recover(mut g) && body(g) == "x# Idées\n\nun texte" && g.note == "Texte non enregistré retrouvé. Ctrl+Z revient au fichier"
+            g.done = true
+            Keeper.leave(move j, g)
+            Keeper.leave(move k, g)
+            std.sys.Fs.remove("/h/notes/autre.md")?
+        }
+    }
+}
+
+test "the right button opens what can be done, on a row or beside, and opens no file" {
+    provide { std.sys.MemFs } {
+        let e = panel()
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert right(mut e, "Courses.md") == "Renommer R, Mettre à la corbeille Suppr, Nouveau document N"
+        assert e.path == "/h/notes/idees.md" && !e.side.keys && shelf_text(e).contains(">Courses.md")
+        let sheets = e.sheets()
+        assert sheets[0].left == 5 && sheets[0].top == row_of_name(e, "Courses.md") + 1 && sheets[0].lines.len() == 3
+        // A press beside closes it, and a letter it does not have does nothing.
+        write_keys(mut e, "x")
+        assert e.menu.is_some()
+        e.mouse(terminal.MOUSE_PRESS, 70, 15, 0, 1)
+        assert e.menu is .None && body(e) == "# Idées\n\nun texte" && !shelf_text(e).contains(">")
+        assert right(mut e, "projet/") == "Nouveau document N" && shelf_text(e).contains(">▸projet/")
+        e.key('n', 0)
+        assert naming(e) == "|" && shelf_text(e).starts_with("~/notes ▾projet/  ▸plus/")
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert !e.side.keys
+        // The empty part, and the name of the folder.
+        for row in [e.head(), 18] {
+            e.right_click(5, row)
+            assert e.menu is .Some(m) && m.list.len() == 1 && m.list[0].path == "/h/notes" && !shelf_text(e).contains(">")
+        }
+        click_row(mut e, "Nouveau document")
+        write_keys(mut e, "vu\n")
+        assert is_there("/h/notes/vu.md") && e.path == "/h/notes/vu.md"
+        e.on_mac = true
+        e.prefs.english = true
+        assert right(mut e, "Courses.md") == "Rename R, Move to the bin ⌫, New document N"
+        e.key('r', 0)
+        assert naming(e) == "[Courses].md"
+        // Near the bottom, it opens upwards. In a terminal there is no panel.
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.right_click(5, 22)
+        assert e.sheets()[0].top + 1 == 22
+        let t = open_at("/h/notes/idees.md")
+        let _ = rows_of(mut t, 100, 24)
+        t.right_click(5, 5)
+        write_keys(mut t, "nr")
+        assert t.menu is .None && t.side.field is .None && body(t).starts_with("nr")
+    }
+}
+
+test "the + makes a document in the folder shown" {
+    provide { std.sys.MemFs } {
+        let e = panel()
+        click(mut e, "projet/")
+        let .Some(s) = e.shelf() else { return }
+        assert s.plus == .Some(s.wide - 3)
+        e.mouse(terminal.MOUSE_PRESS, s.wide - 6, e.head(), 0, 1)
+        assert naming(e) == ""
+        e.mouse(terminal.MOUSE_PRESS, s.wide - 3, e.head(), 0, 1)
+        assert naming(e) == "|" && shelf_text(e).starts_with("~/notes  ▾projet/")
+        write_keys(mut e, "ici\n")
+        assert e.path == "/h/notes/ici.md"
+        // Never over the name of the folder.
+        for cols in 12..=120u64 {
+            let _ = rows_of(mut e, cols, 24)
+            e.side.shown = true
+            if e.shelf() is .Some(t) && t.plus is .Some(at) { assert at + 1 < t.wide && t.lines[0].bits[0].col + wide_of(t.lines[0].bits[0].text) < at }
+        }
+    }
+}
+
+test "the question of the bin keeps its answers in sight" {
+    let e = Editor.new("", "", 80, 24)
+    for english in [false, true] {
+        e.prefs.english = english
+        for lost in [false, true] {
+            for room in 54..=140u64 {
+                let ask = e.bin_question("/h/une note avec un nom vraiment très très long.md", lost, room)
+                assert wide_of(ask) < room && ask.contains(if english { "(y)es, Escape" } else { "(o)ui, Échap" })
+            }
+        }
+    }
+}

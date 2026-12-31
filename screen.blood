@@ -330,7 +330,7 @@ fn Editor.text_end(e: Editor) -> u64 { if e.is_narrow() { e.gutter() + e.prefs.w
 pub fn Editor.text_cell(e: Editor, g: terminal.Grid, col: u64, row: u64) -> bool {
     if col >= g.cols || row >= g.rows || row < e.head() { return false }
     if !(e.prompt is .None) {
-        if e.prompt is .Leave || row + 1 != e.rows { return false }
+        if e.prompt is .Leave | .Bin { .. } || row + 1 != e.rows { return false }
         let end = g.cursor_col
         return col >= end.saturating_sub(wide_of(e.input)) && col <= end
     }
@@ -763,6 +763,7 @@ priv fn Editor.asks(e: Editor, room: u64) -> str {
         .RenamePicture { .. } => e.t("Renommer l’image : ", "Rename the picture: "),
         .Goto => e.t("Aller à la ligne : ", "Go to line: "),
         .Leave => e.t("Enregistrer avant ? (o)ui, (n)on, Échap pour rester", "Save first? (y)es, (n)o, Escape to stay"),
+        .Bin { path, lost } => e.bin_question(path, lost, e.cols),
     }
 }
 
