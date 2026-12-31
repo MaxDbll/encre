@@ -233,6 +233,8 @@ Click, drag, double-click for a word, triple-click for a line, Shift+click, whee
 
 Everything is in the **View** menu: where the line, column and file type show, which of them show, the line numbers, the hint at the start, the Markdown marks, the smooth cursor, the text size, the font, the text width, the line spacing and the colours of the window, the language of the interface (English or French), and what to do about updates. encre follows the language of your system until you choose.
 
+A choice applies at once and leaves its menu open, so that you can change several in a row. Escape or a click elsewhere closes it.
+
 **View → Font** lists the fixed-width fonts installed on your computer. Type a few letters to narrow the list. The window uses the new font as soon as you choose it. *The system's* is the first choice and the default.
 
 The choices are kept in `~/.config/encre/config` (on Windows, `%APPDATA%\encre\config`), which you can also edit:

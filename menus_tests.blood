@@ -54,6 +54,9 @@ test "the bar shows under the mouse or with F10, and its menus run" {
         assert rows_of(mut e, 80, 24)[1].contains("☑ Marques # *")
         e.key(terminal.KEY_DOWN, 0)
         e.key(terminal.KEY_ENTER, 0)
+        // A setting leaves its menu open.
+        assert rows_of(mut e, 80, 24)[2].contains("☑ Chemin complet")
+        e.key(terminal.KEY_ESCAPE, 0)
         assert rows_of(mut e, 80, 24)[0].starts_with("/h/a.md ") && body(e) == "un"
         e.key(F10, 0)
         e.key(terminal.KEY_ESCAPE, 0)
@@ -354,8 +357,7 @@ test "the mouse opens the choices of the infos, and leaves them" {
                 e.mouse(terminal.MOUSE_MOVE, x, 5, 0, 0)
                 assert e.menu is .Some(m) && m.kind is .Sub { .. }
                 e.mouse(terminal.MOUSE_PRESS, x, 2, 0, 0)
-                assert e.title_full && e.menu is .None
-                e.open_bar(3)
+                assert e.title_full && e.menu is .Some(m) && m.kind is .Bar { .. } && m.pick == 1
                 e.mouse(terminal.MOUSE_MOVE, x, 5, 0, 0)
                 e.mouse(terminal.MOUSE_MOVE, x, 1, 0, 0)
                 assert e.menu is .Some(m) && m.kind is .Bar { .. } && m.pick == 0
@@ -485,6 +487,7 @@ test "the numbers of the lines hide, and clicks still land right" {
         for _k in 0..2u64 { e.key(terminal.KEY_DOWN, 0) }
         assert rows_of(mut e, 80, 14)[3].ends_with("☑ Numéros de ligne")
         e.key(terminal.KEY_ENTER, 0)
+        e.key(terminal.KEY_ESCAPE, 0)
         let r = rows_of(mut e, 80, 14)
         assert r[1] == "un" && r[2] == "• deux trois" && r[3] == ""
         e.mouse(terminal.MOUSE_PRESS, 8, 2, 0, 0)
@@ -885,7 +888,7 @@ test "in the window, Markdown stays in a column of the chosen width, in the midd
         // One of the user's own shows in the menu too.
         put("/h/c/config", "width = 66\nspacing = wide\n")
         e.read_config()
-        assert e.prefs.width == 66 && e.prefs.spacing == .Wide && e.width_items()[0].name == "● 66 caractères"
+        assert e.prefs.width == 66 && e.prefs.spacing == .Wide && e.width_items()[6].name == "● 66 caractères"
         put("/h/c/config", "width = full\n")
         e.read_config()
         assert e.prefs.width == 0 && e.text_end() == 160
@@ -1050,5 +1053,197 @@ test "the font submenu can scroll beyond the first screen and pick with the mous
         e.mouse(terminal.MOUSE_MOVE, font.left + 2, to, 0, 0)
         e.mouse(terminal.MOUSE_PRESS, font.left + 2, to, 0, 0)
         assert e.prefs.font == "Family 22"
+    }
+}
+
+/// The row of the open menu whose name has `name`.
+priv fn row_with(e: Editor, name: str) -> u64 {
+    let .Some(m) = e.menu else { return 99 }
+    let items = m.items()
+    for i in 0..items.len() { if items[i].name.contains(name) { return i } }
+    99
+}
+
+/// Clicks the row of the open menu whose name has `name`, where it is drawn.
+priv fn click_row(mut e: Editor, name: str) needs { std.sys.Fs } {
+    let at = row_with(e, name)
+    let all = e.sheets()
+    let s = all[all.len() - 1].clone()
+    e.mouse(terminal.MOUSE_PRESS, s.left + 2, s.top + s.ask + at, 0, 1)
+}
+
+/// The name of the picked row of the open menu, empty when there is none.
+priv fn picked(e: Editor) -> str {
+    let .Some(m) = e.menu else { return "" }
+    let items = m.items()
+    if m.pick < items.len() { items[m.pick].name.trim().clone() } else { "" }
+}
+
+test "the boxes of the View menu change one after the other, by the mouse and by Enter" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        let e = open_at("/h/a.md")
+        e.config_file = "/h/c/config"
+        e.in_window = true
+        for floating in [false, true] {
+            e.floating = floating
+            let _ = rows_of(mut e, 120, 30)
+            e.open_bar(3)
+            // Each twice: by the mouse, then back by Enter.
+            for name in ["Marques", "Chemin complet", "Numéros", "Curseur fluide", "Aide au départ"] {
+                let was = e.menu is .Some(m) && m.list[row_with(e, name)].name.starts_with("☑")
+                let row = row_with(e, name)
+                click_row(mut e, name)
+                assert e.menu is .Some(m) && m.kind is .Bar { .. } && m.pick == row && picked(e).starts_with(if was { "☐" } else { "☑" })
+                e.key(terminal.KEY_ENTER, 0)
+                assert e.menu is .Some(m) && m.pick == row && picked(e).starts_with(if was { "☑" } else { "☐" })
+                assert e.note.is_empty()
+            }
+            click_row(mut e, "Marques")
+            click_row(mut e, "Numéros")
+            assert e.prefs.marks == floating && e.prefs.numbers == floating
+            // A click elsewhere, Escape and F2 close it.
+            e.mouse(terminal.MOUSE_PRESS, 2, 25, 0, 1)
+            assert e.menu is .None
+            e.open_bar(3)
+            e.key(terminal.KEY_ESCAPE, 0)
+            assert e.menu is .None
+            e.open_bar(3)
+            e.key(terminal.KEY_F1 + 1, 0)
+            assert e.menu is .None && body(e) == "un"
+        }
+        let f = open_at("/h/a.md")
+        f.config_file = "/h/c/config"
+        f.read_config()
+        assert f.prefs.marks && f.prefs.numbers
+    }
+}
+
+test "every list of choices stays open on the one just taken, with its dot" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        put("/h/c/config", "width = 66\n")
+        let e = open_at("/h/a.md")
+        e.config_file = "/h/c/config"
+        e.read_config()
+        e.in_window = true
+        let _ = rows_of(mut e, 120, 30)
+        for (parent, first, second) in [(Act.Widths, "80 car", "Toute la"), (Act.Spacings, "Serré", "Très"), (Act.Looks, "Nord", "Encre clair"), (Act.Infos, "En bas", "En haut"), (Act.Tongues, "English", "Français"), (Act.Updates, "Installer", "Ne rien")] {
+            e.open_choices(parent)
+            for name in [first.clone(), second.clone()] {
+                let row = row_with(e, name)
+                click_row(mut e, name)
+                assert e.menu is .Some(m) && m.kind is .Sub { .. } && m.pick == row && picked(e).starts_with("●") && picked(e).contains(name)
+                assert e.menu is .Some(m) && m.list.any(|it| it.name.starts_with("○"))
+                // The mouse is still on it.
+                let s = e.sheets()[1].clone()
+                assert s.lines[row].on
+                e.key(terminal.KEY_ENTER, 0)
+                assert e.menu is .Some(m) && m.pick == row
+            }
+            // Left goes back to the row that leads there.
+            e.key(terminal.KEY_LEFT, 0)
+            assert e.menu is .Some(m) && m.kind is .Bar { .. } && m.list[m.pick].act == parent
+        }
+        assert e.prefs.width == 0 && e.prefs.spacing == .Wide && e.prefs.look == .Light && e.prefs.infos == .Top && !e.prefs.english && e.prefs.updates == .Off
+        // The size shows its value in the first menu, and what shows of the infos comes and goes.
+        e.open_choices(.Sizes)
+        click_row(mut e, "Plus petit")
+        click_row(mut e, "Plus petit")
+        assert e.prefs.size == 12 && picked(e) == "Plus petit"
+        let first = e.sheets()[0].clone()
+        assert first.lines[5].bits[1].text == "12 ▸"
+        e.open_choices(.Infos)
+        click_row(mut e, "Cachées")
+        assert e.menu is .Some(m) && m.list.len() == 3
+        click_row(mut e, "En bas")
+        click_row(mut e, "Colonne")
+        assert e.menu is .Some(m) && m.list.len() == 8 && picked(e) == "☐ Colonne"
+    }
+}
+
+test "the open menu turns to the language just chosen" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        let e = open_at("/h/a.md")
+        let _ = rows_of(mut e, 100, 24)
+        e.open_choices(.Tongues)
+        click_row(mut e, "English")
+        let r = rows_of(mut e, 100, 24)
+        assert r[0].contains("View") && r[2].contains("Full path") && r[3].contains("Line numbers") && picked(e) == "● English"
+        e.key(terminal.KEY_LEFT, 0)
+        assert picked(e) == "Interface language"
+    }
+}
+
+test "what leads elsewhere still closes its menu" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        let e = open_at("/h/a.md")
+        let _ = rows_of(mut e, 100, 30)
+        for (at, name) in [(1u64, "Tout sélectionner"), (2, "Gras"), (4, "Guide en ligne")] {
+            e.open_bar(at)
+            click_row(mut e, name)
+            assert e.menu is .None
+        }
+        e.open_bar(3)
+        click_row(mut e, "Langage…")
+        assert e.menu is .Some(m) && m.kind == .Langs
+        e.key(terminal.KEY_ESCAPE, 0)
+        // Ctrl+E on its own opens nothing, and says what it did, as the list of commands does.
+        e.key('e', CTRL)
+        assert e.menu is .None && !e.prefs.marks && !e.note.is_empty()
+        e.key('P', CTRL | terminal.MOD_SHIFT)
+        write_keys(mut e, "marques")
+        click_row(mut e, "Marques")
+        assert e.menu is .None && e.prefs.marks && !e.note.is_empty()
+        e.key('P', CTRL | terminal.MOD_SHIFT)
+        write_keys(mut e, "en bas\n")
+        assert e.menu is .None && e.prefs.infos == .Bottom
+    }
+}
+
+test "the list of fonts stays open, narrowed and scrolled as it was" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("a", "n.md", 100, 24)
+        e.in_window = true
+        e.floating = true
+        let list: Vec<str> = []
+        for i in 0..32u64 { list.push("Family $i") }
+        let _ = rows_of(mut e, 100, 24)
+        e.open_choices(.Fonts)
+        e.show_fonts(list)
+        for _i in 0..24u64 { e.mouse(terminal.MOUSE_SCROLL_DOWN, 0, 0, 0, 0) }
+        // A click on the first row that shows, with no move of the mouse before it.
+        let s = e.sheets()[1].clone()
+        let name = s.lines[1].bits[0].text.clone()
+        e.mouse(terminal.MOUSE_PRESS, s.left + 2, s.top + s.ask, 0, 0)
+        let after = e.sheets()[1].clone()
+        assert name.starts_with("○") && after.top == s.top && after.lines[1].on && after.lines[1].bits[0].text == "●${name[3..name.len()]}"
+        assert !e.wants_fonts() && e.prefs.font == name[4..name.len()]
+        write_keys(mut e, "31")
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.prefs.font == "Family 31" && e.menu is .Some(m) && m.typed == "31" && m.items().len() == 1 && picked(e) == "● Family 31"
+        let dots: u64 = 0
+        if e.menu is .Some(m) { for it in m.list { if it.name.starts_with("●") { dots += 1 } } }
+        assert dots == 1
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert picked(e) == "Police"
+    }
+}
+
+test "in a low window, a cut menu stays where it is when a box is clicked" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        let e = open_at("/h/a.md")
+        let _ = rows_of(mut e, 100, 8)
+        e.open_bar(3)
+        e.key(terminal.KEY_UP, 0)
+        let s = e.sheets()[0].clone()
+        let name = s.lines[0].bits[0].text.clone()
+        assert name == "☐ Chemin complet"
+        e.mouse(terminal.MOUSE_PRESS, s.left + 2, s.top, 0, 0)
+        let after = e.sheets()[0].clone()
+        assert after.lines[0].on && after.lines[0].bits[0].text == "☑ Chemin complet"
     }
 }

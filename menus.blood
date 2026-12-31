@@ -129,98 +129,95 @@ fn Editor.open_menu(mut e: Editor, kind: MenuKind, move list: Vec<Item>, pick: u
     e.menu = .Some(Menu { kind, list, typed: "", pick })
 }
 
+/// Runs row `i` of the menu `m`, just closed. One that changes a setting opens it again on the same
+/// row, to change several; the list of all the commands stays closed.
+priv fn Editor.take_row(mut e: Editor, move m: Menu, i: u64) needs { std.sys.Fs } {
+    let items = m.items()
+    if i >= items.len() { return }
+    if m.kind == .Commands || !e.apply(items[i]) { e.choose(items[i]); return }
+    m.pick = i
+    e.refresh(mut m, items[i].act)
+    e.menu = .Some(m)
+}
+
+/// Brings the boxes, the dots and the values of `m` up to date, and stays on the row that does `act`.
+priv fn Editor.refresh(e: Editor, mut m: Menu, act: Act) {
+    if m.kind is .Fonts { .. } {
+        // Its families came from the window, and what was typed still narrows them.
+        for i in 0..m.list.len() {
+            let it = m.list[i].clone()
+            m.list[i] = font_item(it.name[4..it.name.len()], it.path, it.path == e.prefs.font)
+        }
+        return
+    }
+    m.list = match m.kind {
+        .Bar { at } => e.bar_items(at),
+        .Sub { at, from } => e.sub_items(e.bar_items(at)[from].act),
+        _ => return,
+    }
+    m.pick = row_of(m.list, act)
+}
+
+/// Changes the setting an item stands for. False when it stands for something else.
+priv fn Editor.apply(mut e: Editor, it: Item) -> bool needs { std.sys.Fs } {
+    match it.act {
+        .Marks => e.prefs.marks = !e.prefs.marks,
+        .LineNumbers => e.prefs.numbers = !e.prefs.numbers,
+        .Glide => e.prefs.glide = !e.prefs.glide,
+        .Hint => e.prefs.hint = !e.prefs.hint,
+        .Place { to } => e.prefs.infos = to,
+        .Show { what } => match what {
+            .Line => e.prefs.line = !e.prefs.line,
+            .Total => e.prefs.total = !e.prefs.total,
+            .Column => e.prefs.column = !e.prefs.column,
+            .Lang => e.prefs.lang = !e.prefs.lang,
+            .Words => e.prefs.words = !e.prefs.words,
+        },
+        .Tongue { english } => {
+            e.prefs.english = english
+            e.prefs.tongue_set = true
+        },
+        .UseFont => {
+            if !e.in_window { return true }
+            e.prefs.font = it.path.clone()
+            e.font_chosen = true
+        },
+        .Width { to } => e.prefs.width = to,
+        .Space { spacing } => e.prefs.spacing = spacing,
+        .Wear { look } => e.prefs.look = look,
+        .Updating { how } => e.prefs.updates = how,
+        // The file does not keep this one, and the size waits until it settles.
+        .FullPath => { e.title_full = !e.title_full; return true },
+        .Larger | .Smaller | .Usual => {
+            e.resize_text(if it.act is .Larger { 1 } else if it.act is .Smaller { -1 } else { 0 })
+            return true
+        },
+        _ => return false,
+    }
+    e.write_config()
+    true
+}
+
 /// Runs what an item stands for.
 priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
+    if leads(it.act) { e.open_choices(it.act); return }
     match it.act {
         .Key { code, mods } => e.key(code, mods),
-        .FullPath => e.title_full = !e.title_full,
-        .LineNumbers => {
-            e.prefs.numbers = !e.prefs.numbers
-            e.write_config()
-        },
-        .Glide => {
-            e.prefs.glide = !e.prefs.glide
-            e.write_config()
-        },
-        .Hint => {
-            e.prefs.hint = !e.prefs.hint
-            e.write_config()
-        },
+        // As its key, which tells what it did: no box shows it here.
+        .Marks => e.key('e', terminal.MOD_CTRL),
         .Report => {
             // A new issue that already tells the version. Nothing is sent before its writer does.
             e.open_out = .Some("$SITE/issues/new?body=%0A%0Aencre%20$VERSION,%20${if e.in_window { "window" } else { "terminal" }},%20${system_name()}")
             e.note = e.t("Ouverture de la page des problèmes", "Opening the page of problems")
         },
         .About => e.panel = .About,
-        .Place { to } => {
-            e.prefs.infos = to
-            e.write_config()
-            // The menu stays, to set several in a row.
-            e.open_infos(it.act)
-        },
-        .Show { what } => {
-            match what {
-                .Line => e.prefs.line = !e.prefs.line,
-                .Total => e.prefs.total = !e.prefs.total,
-                .Column => e.prefs.column = !e.prefs.column,
-                .Lang => e.prefs.lang = !e.prefs.lang,
-                .Words => e.prefs.words = !e.prefs.words,
-            }
-            e.write_config()
-            e.open_infos(it.act)
-        },
-        .Infos => e.open_infos(.Place { to: .Top }),
-        .Tongues => e.open_tongues(),
-        .Tongue { english } => {
-            e.prefs.english = english
-            e.prefs.tongue_set = true
-            e.write_config()
-            e.open_tongues()
-        },
         .Update => if e.can_install() { e.panel = .Update } else if e.news.busy {
             e.note = e.t("Installation en cours…", "Still installing…")
         } else {
             e.news.wish = .Check
             e.note = e.t("Recherche d'une mise à jour…", "Looking for an update…")
         },
-        .Fonts => e.open_fonts(),
-        .UseFont => if e.in_window {
-            e.prefs.font = it.path.clone()
-            e.font_chosen = true
-            e.write_config()
-        },
-        .Sizes => e.open_sizes(.Larger),
-        .Larger | .Smaller | .Usual => {
-            e.resize_text(if it.act is .Larger { 1 } else if it.act is .Smaller { -1 } else { 0 })
-            // The menu stays, to try several.
-            e.open_sizes(it.act)
-        },
         .Commands => e.list_commands(),
-        .Widths => e.open_widths(),
-        .Width { to } => {
-            e.prefs.width = to
-            e.write_config()
-            e.open_widths()
-        },
-        .Spacings => e.open_spacings(),
-        .Space { spacing } => {
-            e.prefs.spacing = spacing
-            e.write_config()
-            e.open_spacings()
-        },
-        .Looks => e.open_looks(),
-        .Wear { look } => {
-            e.prefs.look = look
-            e.write_config()
-            // The menu stays, to try several.
-            e.open_looks()
-        },
-        .Updates => e.open_updates(),
-        .Updating { how } => {
-            e.prefs.updates = how
-            e.write_config()
-            e.open_updates()
-        },
         .Folder => { let _ = e.list_files(it.path, false) },
         .PictureFolder => { let _ = e.list_files(it.path, true) },
         .Pictures => e.ask_picture_file(),
@@ -235,7 +232,7 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
             e.note = e.t("Liste des fichiers récents effacée", "Recent files cleared")
             e.write_recents()
         },
-        _ => e.make(it.act),
+        _ => if !e.apply(it) { e.make(it.act) },
     }
 }
 
@@ -257,15 +254,13 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
         return true
     }
     if code == terminal.KEY_ENTER || code == terminal.KEY_TAB {
-        if n > 0 { e.choose(items[std.num.min(m.pick, n - 1)]) }
-        // Nothing stays open after a command.
-        if m.kind == .Commands && e.menu is .Some(after) && after.kind is .Sub { .. } { e.menu = .None }
+        if n > 0 { let i = std.num.min(m.pick, n - 1); e.take_row(move m, i) }
         return true
     }
     if bar_of(m.kind) is .Some(at) {
         let count = e.bar_words().len()
         if code == terminal.KEY_LEFT { e.open_bar(if at > 0 { at - 1 } else { count - 1 }); return true }
-        if code == terminal.KEY_RIGHT && m.kind is .Bar { .. } && m.pick < n && items[m.pick].act is .Infos | .Fonts | .Sizes | .Widths | .Spacings | .Looks | .Tongues | .Updates { e.choose(items[m.pick]); return true }
+        if code == terminal.KEY_RIGHT && m.kind is .Bar { .. } && m.pick < n && leads(items[m.pick].act) { e.choose(items[m.pick]); return true }
         if code == terminal.KEY_RIGHT { e.open_bar(if at + 1 < count { at + 1 } else { 0 }); return true }
         // Nothing to narrow here, and a letter must not end up in the text.
         if !(m.kind is .Fonts { .. }) && code != terminal.KEY_UP && code != terminal.KEY_DOWN {
@@ -381,7 +376,7 @@ fn Editor.list_commands(mut e: Editor) {
         for it in e.bar_items(at) {
             if it.act is .Commands { continue }
             // A row that leads to choices gives each of them.
-            if it.act is .Infos | .Sizes | .Widths | .Spacings | .Looks | .Tongues | .Updates {
+            if leads(it.act) && !(it.act is .Fonts) {
                 for sub in e.sub_items(it.act) { list.push(command(e.t("${it.name.trim()} :", "${it.name.trim()}:"), sub, words[at])) }
             } else { list.push(command(e.t("${words[at]} :", "${words[at]}:"), it, words[at])) }
         }
@@ -439,7 +434,7 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
         e.all_items()
     } else if at + 2 == e.bar_words().len() {
         let l: Vec<Item> = []
-        if is_markdown(e.ext) { l.push(key_item(boxed(e.prefs.marks, e.t("Marques # *", "Marks # *")), "^E", 'e', c)) }
+        if is_markdown(e.ext) { l.push(Item { name: boxed(e.prefs.marks, e.t("Marques # *", "Marks # *")), hint: "^E", words: "", act: .Marks }) }
         l.push(Item { name: boxed(e.title_full, e.t("Chemin complet", "Full path")), hint: "", words: "", act: .FullPath })
         l.push(Item { name: boxed(e.prefs.numbers, e.t("Numéros de ligne", "Line numbers")), hint: "", words: "", act: .LineNumbers })
         // In a terminal, the cursor and the size of the text are the terminal's.
@@ -470,6 +465,23 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
     }
 }
 
+/// Whether a row leads to a list of choices.
+priv fn leads(act: Act) -> bool { act is .Infos | .Fonts | .Sizes | .Widths | .Spacings | .Looks | .Tongues | .Updates }
+
+/// Opens the list that the row `parent` leads to.
+fn Editor.open_choices(mut e: Editor, parent: Act) {
+    match parent {
+        .Infos => e.open_sub(.Infos, .Place { to: .Top }),
+        .Fonts => e.open_fonts(),
+        .Sizes => e.open_sub(.Sizes, .Larger),
+        .Widths => e.open_widths(),
+        .Spacings => e.open_sub(.Spacings, .Space { spacing: e.prefs.spacing }),
+        .Looks => e.open_looks(),
+        .Tongues => e.open_sub(.Tongues, .Tongue { english: e.prefs.english }),
+        _ => e.open_updates(),
+    }
+}
+
 /// The choices beside a row of the view menu.
 priv fn Editor.sub_items(e: Editor, parent: Act) -> Vec<Item> {
     match parent {
@@ -483,9 +495,7 @@ priv fn Editor.sub_items(e: Editor, parent: Act) -> Vec<Item> {
     }
 }
 
-/// Opens the choices of the infos, beside their row in the view menu: one place, then what shows.
-priv fn Editor.open_infos(mut e: Editor, pick: Act) { e.open_sub(.Infos, e.info_items(), pick) }
-
+/// The choices of the infos: one place, then what shows.
 priv fn Editor.info_items(e: Editor) -> Vec<Item> {
     let l: Vec<Item> = []
     for (name, to) in [(e.t("En haut", "At the top"), Infos.Top), (e.t("En bas", "At the bottom"), Infos.Bottom), (e.t("Cachées", "Hidden"), Infos.Hidden)] {
@@ -528,9 +538,7 @@ priv fn font_item(name: str, family: str, on: bool) -> Item {
     Item { name: "${if on { "●" } else { "○" }} $name", hint: "", words: "", act: .UseFont, path: family.clone() }
 }
 
-/// Opens the size of the text, which shows beside its row in the view menu.
-priv fn Editor.open_sizes(mut e: Editor, pick: Act) { e.open_sub(.Sizes, e.size_items(), pick) }
-
+/// What changes the size of the text, which shows beside its row in the view menu.
 priv fn Editor.size_items(e: Editor) -> Vec<Item> {
     let l: Vec<Item> = [
         Item { name: e.t("Plus grand", "Larger"), hint: "^+", words: "", act: .Larger },
@@ -541,23 +549,21 @@ priv fn Editor.size_items(e: Editor) -> Vec<Item> {
 }
 
 /// Opens the choice of how many characters a line of Markdown may have.
-fn Editor.open_widths(mut e: Editor) { e.open_sub(.Widths, e.width_items(), .Width { to: e.prefs.width }) }
+fn Editor.open_widths(mut e: Editor) { e.open_sub(.Widths, .Width { to: e.prefs.width }) }
 
 fn Editor.width_items(e: Editor) -> Vec<Item> {
     let l: Vec<Item> = []
     let own = e.prefs.width
     let known = own == 0
     for to in WIDTHS { if to == own { known = true } }
-    // One written in the file of settings.
-    if !known { l.push(Item { name: e.t("● $own caractères", "● $own characters"), hint: "", words: "", act: .Width { to: own } }) }
     for to in WIDTHS { l.push(Item { name: "${if own == to { "●" } else { "○" }} ${e.t("$to caractères", "$to characters")}", hint: "", words: "", act: .Width { to } }) }
     l.push(Item { name: "${if own == 0 { "●" } else { "○" }} ${e.t("Toute la fenêtre", "The whole window")}", hint: "", words: "", act: .Width { to: 0 } })
+    // One written in the file of settings. It goes once another is chosen, so nothing is under it.
+    if !known { l.push(Item { name: e.t("● $own caractères", "● $own characters"), hint: "", words: "", act: .Width { to: own } }) }
     l
 }
 
-/// Opens the choice of the room between the lines.
-priv fn Editor.open_spacings(mut e: Editor) { e.open_sub(.Spacings, e.spacing_items(), .Space { spacing: e.prefs.spacing }) }
-
+/// The choice of the room between the lines.
 priv fn Editor.spacing_items(e: Editor) -> Vec<Item> {
     let l: Vec<Item> = []
     for (name, spacing) in [(e.t("Serré", "Tight"), Spacing.Tight), (e.t("Aéré", "Airy"), Spacing.Airy), (e.t("Très aéré", "Very airy"), Spacing.Wide)] {
@@ -567,7 +573,7 @@ priv fn Editor.spacing_items(e: Editor) -> Vec<Item> {
 }
 
 /// Opens the choice of the colours of the window.
-fn Editor.open_looks(mut e: Editor) { e.open_sub(.Looks, e.look_items(), .Wear { look: e.prefs.look }) }
+fn Editor.open_looks(mut e: Editor) { e.open_sub(.Looks, .Wear { look: e.prefs.look }) }
 
 priv fn Editor.look_items(e: Editor) -> Vec<Item> {
     let l: Vec<Item> = []
@@ -577,9 +583,7 @@ priv fn Editor.look_items(e: Editor) -> Vec<Item> {
     l
 }
 
-/// Opens the choice of the language of the menus. Each is named in its own.
-priv fn Editor.open_tongues(mut e: Editor) { e.open_sub(.Tongues, e.tongue_items(), .Tongue { english: e.prefs.english }) }
-
+/// The choice of the language of the menus. Each is named in its own.
 priv fn Editor.tongue_items(e: Editor) -> Vec<Item> {
     let l: Vec<Item> = []
     for (name, english) in [("Français", false), ("English", true)] {
@@ -589,7 +593,7 @@ priv fn Editor.tongue_items(e: Editor) -> Vec<Item> {
 }
 
 /// Opens the choice of what encre does by itself about a new version.
-fn Editor.open_updates(mut e: Editor) { e.open_sub(.Updates, e.update_items(), .Updating { how: e.prefs.updates }) }
+fn Editor.open_updates(mut e: Editor) { e.open_sub(.Updates, .Updating { how: e.prefs.updates }) }
 
 priv fn Editor.update_items(e: Editor) -> Vec<Item> {
     let l: Vec<Item> = []
@@ -606,10 +610,11 @@ priv fn row_of(list: Vec<Item>, act: Act) -> u64 {
 }
 
 /// Opens a list beside the row `parent` of the view menu, on the row that does `pick`.
-priv fn Editor.open_sub(mut e: Editor, parent: Act, move list: Vec<Item>, pick: Act) {
+priv fn Editor.open_sub(mut e: Editor, parent: Act, pick: Act) {
     let at = e.bar_words().len() - 2
     e.open_bar(at)
     let from = if e.menu is .Some(m) { row_of(m.list, parent) } else { 0 }
+    let list = e.sub_items(parent)
     let on = row_of(list, pick)
     e.open_menu(.Sub { at, from }, move list, on)
 }
@@ -634,17 +639,13 @@ fn Editor.hover(mut e: Editor, col: u64, row: u64) {
     }
     let .Some(i) = on else { return }
     let .Some(m) = std.mem.take(mut e.menu) else { return }
-    if m.kind is .Fonts { .. } {
-        m.first = e.menu_box(m, m.items().len()).first
-        m.pick = i
-        e.menu = .Some(m)
-        return
-    }
+    m.first = e.menu_box(m, m.items().len()).first
     m.pick = i
+    if m.kind is .Fonts { .. } { e.menu = .Some(m); return }
     let act: Act = if i < m.list.len() { m.list[i].act } else { .SaveHere }
     e.menu = .Some(m)
     // A row that leads to a list opens it at once.
-    if act is .Infos { e.open_infos(.Place { to: .Top }) } else if act is .Sizes { e.open_sizes(.Larger) } else if act is .Fonts { e.open_fonts() } else if act is .Looks { e.open_looks() } else if act is .Widths { e.open_widths() } else if act is .Spacings { e.open_spacings() } else if act is .Tongues { e.open_tongues() } else if act is .Updates { e.open_updates() }
+    if leads(act) { e.open_choices(act) }
 }
 
 /// A press while a menu is open: picks, goes to another word of the bar, or closes.
@@ -656,13 +657,11 @@ fn Editor.menu_press(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
     }
     let .Some(m) = std.mem.take(mut e.menu) else { return }
     if picked is .Some(i) {
-        let items = m.items()
-        if i < items.len() {
-            if m.kind == .SaveTo { m.pick = i; e.choose_save(move m) } else {
-                e.choose(items[i])
-                if m.kind == .Commands && e.menu is .Some(after) && after.kind is .Sub { .. } { e.menu = .None }
-            }
-        }
+        let count = m.items().len()
+        if i >= count { return }
+        if m.kind == .SaveTo { m.pick = i; e.choose_save(move m); return }
+        m.first = e.menu_box(m, count).first
+        e.take_row(move m, i)
     } else if m.kind == .SaveTo {
         e.next = .None
     } else if bar_of(m.kind) is .Some(at) && row == 0 && e.bar_at(col) is .Some(i) && i != at {
@@ -729,7 +728,7 @@ priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
     // A sheet that floats has more room: a taller first line, and a gap beside the first menu.
     let ask: u64 = if e.floating { 2 } else { 1 }
     let gap: u64 = if e.floating { 2 } else { 0 }
-    let b = Box { left: 0, top: head, wide, ask, shown: std.num.min(std.num.min(count, 15), room.saturating_sub(ask)), first: 0 }
+    let b = Box { left: 0, top: head, wide, ask, shown: std.num.min(std.num.min(count, 15), room.saturating_sub(ask)), first: m.first }
     match m.kind {
         .Bar { at } => {
             b.ask = 0
@@ -741,7 +740,6 @@ priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
                 b.ask = 0
                 b.shown = std.num.min(count, room)
             } else {
-                b.first = std.num.min(m.first, count.saturating_sub(b.shown))
                 b.ask = std.num.min(b.ask, room)
             }
             b.top = std.num.min(head + from, bottom - b.shown - b.ask)
@@ -766,6 +764,7 @@ priv fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Box {
             b.left = std.num.min(e.gutter() + x, most)
         },
     }
+    b.first = std.num.min(b.first, count.saturating_sub(b.shown))
     if m.pick < b.first { b.first = m.pick }
     if m.pick >= b.first + b.shown { b.first = m.pick + 1 - std.num.max(b.shown, 1) }
     b
