@@ -111,6 +111,10 @@ pub struct Editor {
     pub era: u64 = 0,
     /// The open menu.
     pub menu: Option<Menu> = .None,
+    name_root: str = "",
+    seek_root_last: str = "",
+    seek_word: str = "",
+    seek_last: Option<SeekPlace> = .None,
     priv ext: str,
     /// Colouring state at the start of each line already coloured, from line 0.
     priv states: Vec<Colours> = [],
@@ -131,6 +135,7 @@ pub struct Editor {
     clip_line: bool = false,
     /// What F3 looks for.
     sought: str = "",
+    find_seed: bool = false,
     /// Whether what is looked for will be replaced, and by what.
     replacing: bool = false,
     substitute: str = "",
@@ -213,6 +218,7 @@ pub fn Editor.new(text: str, path: str, cols: u64, rows: u64) -> Editor {
 fn Editor.ask(mut e: Editor, move p: Prompt) {
     e.prompt = p
     e.input = ""
+    e.find_seed = false
 }
 
 /// The selection in order, when there is one.
@@ -765,6 +771,12 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool, alt
         }
         return
     }
+    if e.prompt is .Find && !e.replacing && ctrl && !alt && !(shift && e.on_mac) && is_either(code, 'f') {
+        let typed = e.input.clone()
+        let again = typed.is_empty() || (e.find_seed && typed.len() == e.seek_word.len() && (typed.find_fold_from(e.seek_word, 0) ?? 1) == 0)
+        e.ask_seek(if again { .None } else { .Some(typed) })
+        return
+    }
     if code == terminal.KEY_BACKSPACE {
         e.input = shorter(e.input)
         return
@@ -774,7 +786,12 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool, alt
         return
     }
     if code == terminal.KEY_F1 + 2 {
-        if e.prompt is .Find && !e.input.is_empty() { let needle = e.input.clone(); e.find(needle, shift) }
+        if e.prompt is .Find && !e.input.is_empty() {
+            if e.find_seed && e.range() is .Some((a, _)) { e.go(a, false) }
+            e.find_seed = false
+            let needle = e.input.clone()
+            e.find(needle, shift)
+        }
         return
     }
     if e.prompt is .With && ctrl && code == 'a' {
@@ -788,7 +805,11 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool, alt
     }
     let input = e.input.clone()
     match e.prompt {
-        .Find => if e.replacing { e.other_field() } else { e.find_next(input) },
+        .Find => if e.replacing { e.other_field() } else {
+            if e.find_seed && e.range() is .Some((a, _)) { e.go(a, false) }
+            e.find_seed = false
+            e.find_next(input)
+        },
         .With => e.replace_next(input),
         .Goto => {
             e.prompt = .None
@@ -862,6 +883,10 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         return
     }
     if e.menu.is_some() && e.menu_key(code, mods) { return }
+    if ctrl && shift && !alt && !e.on_mac && !std.os.macos() && is_either(code, 'f') {
+        e.ask_seek(.None)
+        return
+    }
     if e.side.keys && e.side_key(code, mods) { return }
     if f1 { e.panel = .Keys; return }
     // Only a save goes on with what was waiting for it.
@@ -939,7 +964,9 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
             e.replacing = c == 'h'
             if !needle.is_empty() {
                 // Enter finds the selection itself first.
-                if e.range() is .Some((a, _)) { e.go(a, false) }
+                if e.replacing {
+                    if e.range() is .Some((a, _)) { e.go(a, false) }
+                } else { e.find_seed = true }
                 e.input = needle
             }
         }

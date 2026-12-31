@@ -10,6 +10,7 @@ pub enum Next {
     New,
     /// A file, the heading to go to when a link named one, and whether it comes from the recent ones.
     Open { path: str, heading: str, recent: bool },
+    Found { hit: SeekPlace },
     /// A new file, which is not there yet.
     Create { path: str },
 }
@@ -160,15 +161,13 @@ fn Editor.go_next(mut e: Editor) needs { std.sys.Fs } {
             let fresh = Editor.open("") catch { _ => return }
             e.become(move fresh)
         },
-        .Open { path, heading, recent } => {
-            let other = Editor.open(path) catch {
-                std.Malformed { .. } => { e.note = e.t("${e.short(path)} n'est pas du texte", "${e.short(path)} is not text"); return },
-                std.sys.IoError { .. } => { e.note = e.t("Impossible d'ouvrir ${e.short(path)}", "Cannot open ${e.short(path)}"); return },
+        .Open { path, heading, recent } => { let _ = e.open_next(path, heading, recent) },
+        .Found { hit } => {
+            if !(std.sys.Fs.exists(hit.path) catch { _ => false }) {
+                e.note = e.t("Impossible d'ouvrir ${e.short(hit.path)}", "Cannot open ${e.short(hit.path)}")
+                return
             }
-            e.become(move other)
-            e.find_place()
-            e.side_follows(recent)
-            if !heading.is_empty() { e.go_heading(heading) }
+            if e.open_next(hit.path, "", false) { e.land_seek(hit) }
         },
         .Create { path } => {
             let empty: [u8] = ""
@@ -192,6 +191,18 @@ fn Editor.go_next(mut e: Editor) needs { std.sys.Fs } {
     }
 }
 
+priv fn Editor.open_next(mut e: Editor, path: str, heading: str, recent: bool) -> bool needs { std.sys.Fs } {
+    let other = Editor.open(path) catch {
+        std.Malformed { .. } => { e.note = e.t("${e.short(path)} n'est pas du texte", "${e.short(path)} is not text"); return false },
+        std.sys.IoError { .. } => { e.note = e.t("Impossible d'ouvrir ${e.short(path)}", "Cannot open ${e.short(path)}"); return false },
+    }
+    e.become(move other)
+    e.find_place()
+    e.side_follows(recent)
+    if !heading.is_empty() { e.go_heading(heading) }
+    true
+}
+
 /// Takes another text in this window, and keeps what belongs to the window.
 fn Editor.become(mut e: Editor, move n: Editor) {
     n.out = e.out.clone()
@@ -208,6 +219,9 @@ fn Editor.become(mut e: Editor, move n: Editor) {
     n.clip = e.clip.clone()
     n.clip_line = e.clip_line
     n.sought = e.sought.clone()
+    n.seek_word = std.mem.take(mut e.seek_word)
+    n.seek_root_last = std.mem.take(mut e.seek_root_last)
+    n.seek_last = std.mem.take(mut e.seek_last)
     n.home = e.home.clone()
     n.pictures_from = e.pictures_from.clone()
     n.prefs = e.prefs.clone()
@@ -387,6 +401,9 @@ fn Editor.list_files(mut e: Editor, folder: str, pictures: bool) -> bool needs {
     }
     let first = if list.len() == above { 0 } else { above }
     e.folder = folder.clone()
+    if !pictures && (e.name_root.is_empty() || (e.name_root != folder && !is_under(e.name_root, folder))) {
+        e.name_root = folder.clone()
+    }
     // Start on the first file that shows.
     let pick: u64 = 0
     for i in 0..first { if !list[i].name.starts_with(".") || list[i].name == "../" { pick += 1 } }
@@ -403,6 +420,7 @@ fn Editor.ask_picture_file(mut e: Editor) needs { std.sys.Fs } {
 }
 
 fn Editor.ask_open(mut e: Editor) needs { std.sys.Fs } {
+    e.name_root = e.seek_root()
     let _ = e.list_files(e.here(), false)
 }
 

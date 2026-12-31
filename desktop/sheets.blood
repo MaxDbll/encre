@@ -138,9 +138,13 @@ priv fn draw_sheet(face: Face, s: encre.Sheet, coat: Coat, mut view: ui.View<u8>
         for bit in s.lines[r].bits {
             let at = x + bit.col.to_f32() * w
             let label = bit.ink == .Label
-            if label { let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(at, row, columns(bit.text).to_f32() * w, h), radius: 6.0, fill: coat.red }) }
-            let color = if on || label { coat.on } else if asks { coat.text } else { match bit.ink { .Plain => coat.text, .Faint => coat.faint, .Red => coat.red, .Label => coat.on } }
-            write(face, mut view, bit.text, at, row, high, color, on || label, mut dots)
+            let hit = bit.ink == .Match
+            if label || hit {
+                let top = if asks { row + (high - h) / 2.0 } else { row }
+                let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(at, top, columns(bit.text).to_f32() * w, h), radius: 6.0, fill: if hit && on { coat.sheet } else { coat.red } })
+            }
+            let color = if hit && on { coat.text } else if on || label || hit { coat.on } else if asks { coat.text } else { match bit.ink { .Plain => coat.text, .Faint => coat.faint, .Red => coat.red, .Label | .Match => coat.on } }
+            write(face, mut view, bit.text, at, row, high, color, on || label || hit, mut dots)
         }
         if asks && s.cursor is .Some(col) {
             let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(x + col.to_f32() * w, row + (high - h) / 2.0, BAR, h), fill: ui.terminal.srgb_to_ui(face.pane.theme.cursor, 1.0) })

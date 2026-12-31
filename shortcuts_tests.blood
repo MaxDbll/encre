@@ -100,8 +100,9 @@ test "the menus of the other systems and of a terminal keep their text" {
             let view = "^E|F4|14 ▸|▸|^$shift L|^,|F1|^$shift P"
             // In a terminal of a Mac, Format has no key to tell.
             let format = if std.os.macos() { "" } else { "|Alt $shift F" }
+            let seek = if std.os.macos() { if english { "^F then ^F" } else { "^F puis ^F" } } else { "^$shift F" }
             let insert = "|- [ ]|| ||```|>|▸|-|1.|#|##|###|[ ]( )|[^1]|▸|![ ]( )|---|^B|^I|~~|`|"
-            assert glued(hints(mut e), "|") == "^N|^O|^R|^Tab|^S|^$shift S|^Q|^Z|^Y|^X|^C|^V|^A|^F|^H|^G|^P$format$insert$view"
+            assert glued(hints(mut e), "|") == "^N|^O|^R|^Tab|^S|^$shift S|^Q|^Z|^Y|^X|^C|^V|^A|^F|$seek|^H|^G|^P$format$insert$view"
             e.in_window = false
             assert hints(mut e).contains("^N") && !glued(hints(mut e), "").contains("⌘")
         }

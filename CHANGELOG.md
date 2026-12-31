@@ -2,6 +2,11 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
+## Next
+
+- Search the folder from Edit or with Ctrl+F twice, then open a match on its line.
+- Type part of a file or folder name in Ctrl+O to find notes in subfolders.
+
 ## 0.9.0 (2026-12-31)
 
 - **The text scrolls smoothly** in the window with the wheel, and follows the fingers on a touchpad where the system tells their moves (not on X11). Smooth motion in the settings turns it off, with the glide of the cursor and of the folder panel.

@@ -481,7 +481,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         if face.letters.colors.wait(drawing.is_some()) is .Some(ms) { wait = std.num.min(wait, ms) }
         if face.moving.is_some() || face.slide.is_some() { wait = std.num.min(wait, GLIDE_FRAME) }
         if face.roll.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
-        if counted || editor.has_to_count() { wait = 0 }
+        if counted || editor.has_to_count() || editor.has_seek_work() { wait = 0 }
         if face.rail.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
         if tip_wait(face.tip, now) is .Some(ms) { wait = std.num.min(wait, ms) }
         let count = if waiting > 0 { std.mem.take(mut waiting) } else { window.poll(wait, mut events.view_of_mut()) }
@@ -596,6 +596,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let sun = daylight.pump(editor.prefs.look, now)
         if sun != 0 && (back == 0 || sun < back) { back = sun }
         if editor.pump_words() || told || found { changed = true }
+        if editor.pump_seek() { changed = true }
         if pump_letters(mut face.letters, mut asking, 0) { changed = true }
         if face.open_italics(mut window) { changed = true }
         if pump_colors(mut face.letters.colors, mut drawing, now, 0) { changed = true }

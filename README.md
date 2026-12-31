@@ -137,6 +137,8 @@ Drag its right edge, which shows a line under the mouse, to make it wider or nar
 
 `encreui ~/notes` opens a folder, and so does **File → Open a folder…**: the panel then shows for that time only.
 
+**Edit → Find in the folder…** searches the folder shown and its subfolders when it contains the open text or when the text has no file. Otherwise it starts from the text's folder. Ctrl+O uses the same folder for name matches.
+
 ### Updates
 
 Once a day, encre asks GitHub for the number of its last version, after your text is on the screen. When there is a new one, a line at the bottom says so, once, and **Help → Install encre X.Y.Z** puts it in place for the next time you open it.
@@ -209,6 +211,8 @@ F1 shows the main ones inside encre, with its version. `encre --version` prints 
 | Ctrl+S, Ctrl+Shift+S | save, save under another name |
 | Ctrl+Q or Ctrl+W | quit |
 
+In Ctrl+O, type part of a name to open a file from the folder or its subfolders. Words can match the name or its folder, in any order, with or without accents.
+
 To save under a name, type it and pick the folder with the arrows, Tab or the mouse. A path works too, `~/notes/idea` for example, and notes get `.md` by themselves.
 
 encre asks before it leaves a text with unsaved changes. A file opens again where the cursor was.
@@ -226,6 +230,7 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | Ctrl+Shift+K, Ctrl+/ or Ctrl+: | delete lines, comment lines |
 | Tab, Shift+Tab | indent or unindent the selected lines |
 | Ctrl+F, then Enter or F3, Shift+F3 | find, next, previous; the bottom tells how many there are |
+| Ctrl+F twice, or Ctrl+Shift+F where supported | find in the folder and its subfolders. Enter opens the selected match, and F3 finds the next one in that file. On macOS, use Cmd+F twice in the window or the Edit menu |
 | Ctrl+H, or Tab while finding | replace: Enter does one and shows the next, Ctrl+A does them all |
 | Ctrl+G, Ctrl+P | go to a line, go to a heading |
 

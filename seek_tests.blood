@@ -1,0 +1,187 @@
+namespace encre
+
+test "seek walks paths in order and leaves out hidden trees and folder links" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-seek-walk")?
+        let folder = slashed(temp.path())
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        for file in ["a.md", "a/z.md", "b/a.md", ".secret/a.md", ".hidden.md", "node_modules/a.md"] { put("$folder/$file", "word") }
+        if !on_windows() { std.sys.Fs.symlink(folder, "$folder/a/loop")? }
+        let walk = Walk.start(folder)
+        walk.step()
+        assert walk.files.is_empty() && !walk.left.is_empty()
+        while !walk.left.is_empty() { walk.step() }
+        assert walk.files == ["$folder/a.md", "$folder/a/z.md", "$folder/b/a.md"]
+        let limited = Walk.start(folder)
+        limited.most = 2
+        while !limited.left.is_empty() { limited.step() }
+        assert limited.more && limited.files.len() == 2
+    }
+}
+
+test "seek searches the live text and skips pictures and invalid or large text" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-seek-text")?
+        let folder = slashed(temp.path())
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let own = "$folder/own.md"
+        put(own, "word on disk")
+        put("$folder/a.md", "some WORD here\nword twice word\n3 word\n4 word\n5 word\n6 word\n7 word")
+        put("$folder/no.png", "word")
+        put("$folder/nul.md", "word\x00")
+        std.sys.Fs.write("$folder/broken.md", [0xffu8])?
+        let big = std.bytes.Bytes.with_capacity(SEEK_BYTES + 1)
+        for i in 0..501 { big.push_str(std.text.repeat("word", 2500)) }
+        std.sys.Fs.write("$folder/large.md", std.bytes.Bytes.into_vec(move big))?
+        let s = Seek { walk: Walk.start(folder) }
+        let live: Vec<str> = ["unsaved", "word in the window"]
+        s.pump("word", own, live, true, 0)
+        assert s.busy() && s.walk.files.is_empty()
+        while s.busy() { s.pump("word", own, live, true, SEEK_SLICE) }
+        assert s.lines == 8 && s.matched == 2 && s.rows.len() == 9
+        assert s.rows[1].word == "WORD" && s.rows[6].extra == 2 && s.rows[6].at.line == 5
+        assert s.rows[8].at.line == 1 && s.rows[8].after == " in the window"
+    }
+}
+
+test "seek caps the number of matching lines" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", std.text.repeat("match\n", 501))
+        put("/h/b.md", "match")
+        let s = Seek { walk: Walk.start("/h") }
+        while s.busy() { s.pump("match", "", [], false, SEEK_SLICE) }
+        assert s.more && s.lines == 500 && s.matched == 1 && s.rows.len() == 7
+    }
+}
+
+test "seek names adds ranked descendant files after local matches" {
+    provide { std.sys.MemFs } {
+        put("/h/atelier.md", "local")
+        put("/h/Été/Atelier résumé.md", "first")
+        put("/h/Été/Un atelier.md", "second")
+        put("/h/Été/Mon atelier/Notes.md", "third")
+        put("/h/.oubli/atelier.md", "hidden")
+        let e = open_at("/h/atelier.md")
+        e.key('o', CTRL)
+        assert !e.has_seek_work()
+        write_keys(mut e, "atelier")
+        assert e.has_seek_work()
+        while e.has_seek_work() { let _ = e.pump_seek() }
+        assert e.menu is .Some(m) && m.items().len() == 4
+        if e.menu is .Some(m) {
+            let items = m.items()
+            assert items[0].name == "atelier.md" && items[1].name == "Atelier résumé.md"
+            assert items[2].name == "Un atelier.md" && items[3].hint == "Été/Mon atelier"
+        }
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.key('o', CTRL)
+        e.paste("resume ETE")
+        while e.has_seek_work() { let _ = e.pump_seek() }
+        e.key(terminal.KEY_ENTER, 0)
+        assert body(e) == "first"
+    }
+}
+
+test "seek opens an unsaved match in place and asks before leaving for another file" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "old")
+        put("/h/b/notes.md", "first CHAT\nnext chat")
+        let e = open_at("/h/a.md")
+        write_keys(mut e, "chat ")
+        let at = e.cur
+        e.key('f', CTRL)
+        write_keys(mut e, "chat")
+        e.key('f', CTRL)
+        assert e.menu is .Some(m) && m.typed == "chat"
+        while e.has_seek_work() { let _ = e.pump_seek() }
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.cur == at && e.doc.is_dirty()
+        e.ask_seek(.None)
+        while e.has_seek_work() { let _ = e.pump_seek() }
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.range() == .Some((Pos { line: 0, col: 0 }, Pos { line: 0, col: 4 }))
+        assert e.doc.is_dirty() && e.prompt is .None
+        e.key('f', CTRL)
+        e.key('f', CTRL)
+        while e.has_seek_work() { let _ = e.pump_seek() }
+        e.key(terminal.KEY_DOWN, 0)
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.prompt is .Leave
+        e.key('n', 0)
+        assert e.full == "/h/b/notes.md"
+        assert e.range() == .Some((Pos { line: 0, col: 6 }, Pos { line: 0, col: 10 }))
+        e.key(terminal.KEY_F1 + 2, 0)
+        assert e.cur == Pos { line: 1, col: 9 }
+        e.ask_seek(.None)
+        while e.has_seek_work() { let _ = e.pump_seek() }
+        assert e.menu is .Some(m) && m.fresh && m.seek is .Some(s) && s.walk.root == "/h" && s.rows[m.pick].at.line == 0
+        e.key('x', 0)
+        assert e.menu is .Some(m) && m.typed == "x"
+    }
+}
+
+test "seek opens the sixth result and clamps a changed file" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "none")
+        put("/h/b.md", std.text.repeat("résumé word\n", 7))
+        let e = open_at("/h/a.md")
+        e.prefs.english = true
+        e.ask_seek(.Some("word"))
+        while e.has_seek_work() { let _ = e.pump_seek() }
+        assert e.menu is .Some(m) && m.seek is .Some(s) && s.rows[6].extra == 2
+        let sheet = e.sheets()[0]
+        assert sheet.lines[1].bits[0].ink == .Faint
+        assert sheet.lines[2].bits[2].ink == .Match
+        assert sheet.lines[7].bits[0].text == "  2 more"
+        put("/h/b.md", "é")
+        e.mouse(terminal.MOUSE_PRESS, sheet.left + 2, sheet.top + 7, 0, 0)
+        assert e.full == "/h/b.md" && e.cur == Pos { line: 0, col: 2 } && e.range().is_none()
+    }
+}
+
+test "seek uses the panel only when it contains the open text" {
+    provide { std.sys.MemFs } {
+        put("/h/elsewhere/a.md", "a")
+        let e = open_at("/h/elsewhere/a.md")
+        e.in_window = true
+        e.side.shown = true
+        e.side.folder = "/h/notes"
+        assert e.seek_root() == "/h/elsewhere"
+        e.side.folder = "/h"
+        assert e.seek_root() == "/h"
+        e.in_window = false
+        assert e.seek_root() == "/h/elsewhere"
+        e.in_window = true
+        e.path = ""
+        e.full = ""
+        assert e.seek_root() == "/h"
+    }
+}
+
+test "seek is in the commands and does not take the Mac format shortcut" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "chat")
+        let e = open_at("/h/a.md")
+        e.in_window = true
+        e.on_mac = true
+        e.key('f', terminal.MOD_CTRL | terminal.MOD_SHIFT)
+        assert e.menu.is_none() && e.prompt is .None
+        e.key('p', terminal.MOD_CTRL | terminal.MOD_SHIFT)
+        e.paste("dossier chercher")
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.menu is .Some(m) && m.kind == .Seek
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.key('d', CTRL)
+        let before = e.cur
+        let selection = e.range()
+        e.key('f', CTRL)
+        e.key('f', CTRL)
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.cur == before && e.range() == selection
+        e.on_mac = false
+        if !std.os.macos() {
+            e.key('F', terminal.MOD_CTRL | terminal.MOD_SHIFT)
+            assert e.menu is .Some(m) && m.kind == .Seek
+        }
+    }
+}

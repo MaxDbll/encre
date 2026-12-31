@@ -64,10 +64,10 @@ test "the panel is hidden at first, and then nothing is read" {
         t.config_file = "/h/c/terminal"
         t.key(F4, 0)
         assert !t.side.shown && t.shelf() is .None && !is_there("/h/c/terminal")
-        for at in 0..t.bar_words().len() { t.open_bar(at); assert t.menu is .Some(m) && !m.list.any(|it| it.name.contains("ossier")) }
+        for at in 0..t.bar_words().len() { t.open_bar(at); assert t.menu is .Some(m) && !m.list.any(|it| it.name == "Ouvrir un dossier…" || it.act == FOLDER_PANEL) }
         t.list_commands()
         write_keys(mut t, "dossier")
-        assert picked(t) == ""
+        assert picked(t).contains("Chercher dans le dossier…")
         t.write_config()
         assert !std.sys.Fs.read_text("/h/c/terminal")?.contains("folder")
     }

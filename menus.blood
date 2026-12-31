@@ -9,6 +9,7 @@ pub enum MenuKind {
     /// Languages, next to the one of the text.
     Langs,
     Files,
+    Seek,
     /// Pictures, to insert one.
     Pictures,
     /// Folders, to save the text in one under the name that is typed.
@@ -48,7 +49,7 @@ fn in_page(kind: MenuKind) -> bool { kind is .Page | .Choices { .. } | .Fonts }
 
 /// An open menu: its items, what was typed to narrow them, and the picked row. A list of the page of
 /// settings has the page `under` it, to go back to.
-pub struct Menu { pub kind: MenuKind, pub list: Vec<Item>, pub typed: str, pub pick: u64, pub first: u64 = 0, pub under: Vec<Menu> = [] }
+pub struct Menu { pub kind: MenuKind, pub list: Vec<Item>, pub typed: str, pub pick: u64, pub first: u64 = 0, pub under: Vec<Menu> = [], names: Option<Names> = .None, seek: Option<Seek> = .None, fresh: bool = false }
 
 /// Takes the page of settings from under one of its lists.
 fn Menu.below(mut m: Menu) -> Option<Menu> {
@@ -63,6 +64,12 @@ const TABLE_ROWS: u64 = 14
 
 /// The items that match what was typed: names that start with it first.
 pub fn Menu.items(m: Menu) -> Vec<Item> {
+    if m.names is .Some(n) && name_query(m.typed) {
+        let out: Vec<Item> = []
+        for i in 0..n.count() { out.push(n.row(i)) }
+        return out
+    }
+    if m.kind == .Seek { return [] }
     if m.kind is .SaveTo | .ToFolder { return m.save_items() }
     if m.kind == .Commands { return m.commands() }
     if m.kind == .Page { return m.page_rows() }
@@ -107,7 +114,7 @@ fn has_words(it: Item, typed: str) -> bool {
 }
 
 /// `text` in small letters without accents, as one types in a hurry.
-priv fn bare(text: str) -> str {
+fn bare(text: str) -> str {
     let out: str = ""
     for c in std.text.lower(text).chars() {
         match c {
@@ -155,6 +162,11 @@ fn Editor.open_menu(mut e: Editor, kind: MenuKind, move list: Vec<Item>, pick: u
 /// Runs row `i` of the menu `m`, just closed. One that changes a setting opens it again on the same
 /// row, to change several; the list of all the commands stays closed.
 fn Editor.take_row(mut e: Editor, move m: Menu, i: u64) needs { std.sys.Fs } {
+    if m.kind == .Seek { e.take_seek(move m, i); return }
+    if m.names is .Some(n) && name_query(m.typed) {
+        if i < n.count() { e.choose(n.row(i)) }
+        return
+    }
     let items = m.items()
     if i >= items.len() { return }
     if m.kind is .Shelf { .. } { e.do_in_side(items[i]); return }
@@ -245,6 +257,7 @@ fn Editor.apply(mut e: Editor, it: Item) -> bool needs { std.sys.Fs } {
 priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
     if leads(it.act) { e.open_choices(it.act); return }
     match it.act {
+        .Key { code, .. } if code == FIND_FOLDER => e.ask_seek(.None),
         .Key { code, mods } if code != F4 => e.key(code, mods),
         // As its key, which tells what it did: no box shows it here.
         .Marks if is_markdown(e.ext) => e.key('e', terminal.MOD_CTRL),
@@ -289,8 +302,11 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
         e.menu = m.below()
         return true
     }
-    let items = m.items()
-    let n = items.len()
+    if m.kind == .Seek { return e.seek_key(move m, code, mods) }
+    let names = m.names.is_some() && name_query(m.typed)
+    let items = if names { [] } else { m.items() }
+    let n = if names && m.names is .Some(there) { there.count() } else { items.len() }
+    let typed = m.typed.clone()
     if beside(m.kind) is .Some((at, from)) && (code == terminal.KEY_ESCAPE || code == terminal.KEY_LEFT) {
         e.open_bar_on(at, from)
         return true
@@ -354,6 +370,7 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
     } else {
         return false
     }
+    if m.typed != typed { e.name_rows(mut m) }
     e.menu = .Some(m)
     true
 }
@@ -363,9 +380,17 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
 fn Editor.paste_in_list(mut e: Editor, text: str) -> bool needs { std.sys.Fs } {
     let .Some(m) = std.mem.take(mut e.menu) else { return false }
     if bar_of(m.kind).is_some() || m.kind is .Choices { .. } | .Shelf { .. } { return false }
+    if m.kind == .Seek {
+        let typed = if m.fresh { "" } else { m.typed.clone() }
+        typed.push(text.replace("\n", " ").replace("\r", " "))
+        e.seek_query(mut m, typed)
+        e.menu = .Some(m)
+        return true
+    }
     let typed = m.typed.clone()
     typed.push(slashed(text.trim().replace("\n", " ")))
-    m.narrow(typed)
+    if m.kind == .Files { m.typed = typed; m.pick = 0; m.first = 0 }
+    else { m.narrow(typed) }
     if m.kind is .Files | .Pictures && m.typed.contains("/") {
         // A whole path leads to its folder, then narrows it to the file.
         let path = e.from_folder(m.typed)
@@ -377,6 +402,7 @@ fn Editor.paste_in_list(mut e: Editor, text: str) -> bool needs { std.sys.Fs } {
             m.list = if std.mem.take(mut e.menu) is .Some(there) { there.list.clone() } else { [] }
         }
     }
+    e.name_rows(mut m)
     e.menu = .Some(m)
     true
 }
@@ -499,6 +525,7 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
             e.key_item(e.t("Coller", "Paste"), "^V", 'v', c),
             e.key_item(e.t("Tout sélectionner", "Select all"), "^A", 'a', c),
             e.key_item(e.t("Chercher…", "Find…"), "^F", 'f', c),
+            e.key_item(e.t("Chercher dans le dossier…", "Find in the folder…"), e.seek_hint(), FIND_FOLDER, 0),
             e.key_item(e.t("Remplacer…", "Replace…"), "^H", 'h', c),
             e.key_item(e.t("Aller à la ligne…", "Go to line…"), "^G", 'g', c),
         ]
@@ -704,7 +731,14 @@ fn Editor.hover(mut e: Editor, col: u64, row: u64) {
     }
     let .Some(i) = on else { return }
     let .Some(m) = std.mem.take(mut e.menu) else { return }
-    m.first = e.menu_box(m, m.items().len()).first
+    m.first = e.menu_box(m, m.row_count()).first
+    if m.kind is .Files | .Seek {
+        if m.seek is .None || (m.seek is .Some(s) && i < s.rows.len() && !s.rows[i].heading) {
+            m.pick = i
+        }
+        e.menu = .Some(m)
+        return
+    }
     m.pick = i
     let act = m.act_on()
     // A row that leads to a list opens it at once.
@@ -740,11 +774,16 @@ fn Editor.menu_press(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
     }
     let .Some(m) = std.mem.take(mut e.menu) else { return }
     if picked is .Some(i) {
-        let count = m.items().len()
+        let count = m.row_count()
         if i >= count { return }
         if m.kind is .SaveTo | .ToFolder { m.pick = i; e.choose_save(move m); return }
         m.first = e.menu_box(m, count).first
         e.take_row(move m, i)
+    } else if m.kind == .Seek {
+        let b = e.menu_box(m, m.row_count())
+        if col >= b.left && col < b.left + b.wide && row >= b.top && row < b.top + b.ask + b.shown + b.foot {
+            e.menu = .Some(m)
+        }
     } else if m.kind == .SaveTo {
         e.next = .None
     } else if bar_of(m.kind) is .Some(at) && row == 0 && e.bar_at(col) is .Some(i) && i != at {
@@ -813,7 +852,7 @@ priv fn Editor.panel_faint(e: Editor) -> terminal.Style {
 
 /// Where a menu goes. `ask` is how many rows above the items show what is typed.
 @derive(Copy)
-struct Frame { left: u64, top: u64, wide: u64, ask: u64, shown: u64, first: u64 }
+struct Frame { left: u64, top: u64, wide: u64, ask: u64, shown: u64, first: u64, foot: u64 = 0 }
 
 fn Frame.has(b: Frame, col: u64, row: u64) -> bool { col >= b.left && col < b.left + b.wide && row >= b.top && row < b.top + b.ask + b.shown }
 
@@ -823,7 +862,9 @@ fn Frame.row_at(b: Frame, col: u64, row: u64) -> Option<u64> { if b.has(col, row
 fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Frame {
     let head = e.head()
     let bottom = head + e.text_rows()
-    let wide = std.num.min(if m.kind is .Files | .Pictures | .Recents | .Outline | .SaveTo | .ToFolder | .Commands { FILES_WIDTH } else { MENU_WIDTH }, e.cols)
+    let width = if m.kind is .Files | .Pictures | .Recents | .Outline | .SaveTo | .ToFolder | .Commands | .Seek { FILES_WIDTH }
+        else if bar_of(m.kind) == .Some(1) { 42u64 } else { MENU_WIDTH }
+    let wide = std.num.min(width, e.cols)
     let most = e.cols - wide
     let room = bottom - head
     // A sheet that floats has more room: a taller first line, and a gap beside the first menu.
@@ -864,7 +905,7 @@ fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Frame {
             b.left = most
             if e.prefs.infos == .Bottom { b.top = bottom - b.shown - std.num.min(ask, bottom - b.shown) }
         },
-        .Files | .Pictures | .Recents | .Outline | .SaveTo | .ToFolder | .Commands => {
+        .Files | .Pictures | .Recents | .Outline | .SaveTo | .ToFolder | .Commands | .Seek => {
             b.left = most / 2
             if room > b.shown + ask + gap { b.top += gap / 2 }
         },
@@ -878,6 +919,8 @@ fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Frame {
             b.left = std.num.min(e.gutter() + x, most)
         },
     }
+    b.foot = if m.kind == .Seek || (m.kind == .Files && name_query(m.typed)) { 1 } else { 0 }
+    if b.foot > 0 { b.shown = std.num.min(b.shown, room.saturating_sub(ask + b.foot + b.top - head)) }
     b.first = std.num.min(b.first, count.saturating_sub(b.shown))
     if m.pick < b.first { b.first = m.pick }
     if m.pick >= b.first + b.shown { b.first = m.pick + 1 - std.num.max(b.shown, 1) }
@@ -887,14 +930,14 @@ fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Frame {
 /// The menu item drawn at a cell.
 priv fn Editor.menu_row(mut e: Editor, col: u64, row: u64) -> Option<u64> {
     let .Some(m) = std.mem.take(mut e.menu) else { return .None }
-    let b = e.menu_box(m, m.items().len())
+    let b = e.menu_box(m, m.row_count())
     e.menu = .Some(m)
     b.row_at(col, row)
 }
 
 /// How a text of a menu or a panel stands out.
 @derive(Copy, Eq)
-pub enum Ink { Plain, Faint, Red, Label }
+pub enum Ink { Plain, Faint, Red, Label, Match }
 
 /// A text of a menu or a panel, from column `col` of it.
 pub struct Bit { pub col: u64, pub text: str, pub ink: Ink }
@@ -941,13 +984,28 @@ priv fn Editor.add_menu(mut e: Editor, mut out: Vec<Sheet>) {
         e.add_menu(mut out)
         if std.mem.take(mut e.menu) is .Some(page) { m.under.push(page) }
     }
-    let items = m.items()
-    let b = e.menu_box(m, items.len())
+    let names = m.names.is_some() && name_query(m.typed)
+    let seeker = m.kind == .Seek
+    let items = if names || seeker { [] } else { m.items() }
+    let count = if names || seeker { m.row_count() } else { items.len() }
+    let b = e.menu_box(m, count)
+    if names || seeker { m.first = b.first }
     let sheet = Sheet { left: b.left, top: b.top, wide: b.wide, ask: b.ask, lines: [] }
     if b.ask > 0 {
         let title: str = match m.kind {
+            .Seek => {
+                let folder = if m.seek is .Some(s) {
+                    if s.walk.root == e.home { "~" } else { e.short(s.walk.root) }
+                } else { "" }
+                let verb = e.t("Chercher dans ", "Find in ")
+                let place = tail_fitted(folder, b.wide.saturating_sub(wide_of(verb) + wide_of(m.typed) + 5))
+                if place.is_empty() { e.t("Chercher : ", "Find: ") } else { "$verb$place${e.t(" : ", ": ")}" }
+            },
             .Langs => e.t("Langage : ", "File type: "),
-            .Files => e.t("Ouvrir ${e.short(e.folder)} : ", "Open ${e.short(e.folder)}: "),
+            .Files => {
+                let folder = if names && e.folder == e.home { "~" } else { e.short(e.folder) }
+                e.t("Ouvrir $folder : ", "Open $folder: ")
+            },
             .Pictures => e.t("Image de ${e.short(e.folder)} : ", "Image from ${e.short(e.folder)}: "),
             .SaveTo => e.t("Enregistrer dans ${e.short(e.folder)} : ", "Save in ${e.short(e.folder)}: "),
             .ToFolder => e.t("Dossier ${e.short(e.folder)} : ", "Folder ${e.short(e.folder)}: "),
@@ -959,13 +1017,17 @@ priv fn Editor.add_menu(mut e: Editor, mut out: Vec<Sheet>) {
             .Table => e.t("Tableau : ", "Table: "),
             _ => e.t("Insérer : ", "Insert: "),
         }
-        let ask = if items.is_empty() { e.t(" Rien pour : ${m.typed}", " Nothing for: ${m.typed}") } else { " $title${m.typed}" }
+        let ask = if count == 0 && !seeker && !names { e.t(" Rien pour : ${m.typed}", " Nothing for: ${m.typed}") } else { " $title${m.typed}" }
         // A deep folder is cut on the left, so that what is typed shows.
         let from: u64 = 0
         while wide_of(ask) - x_of(ask, from) + 1 > b.wide && from < ask.len() { from = next_cluster(ask, from) }
         sheet.cursor = .Some(wide_of(ask) - x_of(ask, from))
         sheet.lines.push(Line { bits: [Bit { col: 0, text: ask[from..ask.len()].clone(), ink: .Faint }] })
-        if m.kind == .Page { page_more(b, items.len(), mut sheet.lines[0]) }
+        if m.kind == .Seek && m.fresh && !m.typed.is_empty() {
+            let at = std.num.max(from, ask.len() - m.typed.len())
+            sheet.lines[0].bits.push(Bit { col: wide_of(ask[from..at]), text: ask[at..ask.len()].clone(), ink: .Label })
+        }
+        if m.kind == .Page { page_more(b, count, mut sheet.lines[0]) }
     }
     for r in 0..b.shown {
         let i = b.first + r
@@ -973,10 +1035,28 @@ priv fn Editor.add_menu(mut e: Editor, mut out: Vec<Sheet>) {
             sheet.lines.push(Line { bits: page_bits(items[i], b.wide), on: i == m.pick })
             continue
         }
-        let bits: Vec<Bit> = [Bit { col: 1, text: fitted(items[i].name, b.wide - std.num.min(1, b.wide)), ink: .Plain }]
-        let w = wide_of(items[i].hint)
-        if w > 0 && (b.wide > w + 20 || b.wide > w + wide_of(items[i].name) + 3) { bits.push(Bit { col: b.wide - w - 1, text: items[i].hint.clone(), ink: .Faint }) }
+        if seeker && m.seek is .Some(s) {
+            sheet.lines.push(e.seek_line(s.rows[i], s.walk.root, b.wide, i == m.pick))
+            continue
+        }
+        let it = if names && m.names is .Some(n) { n.row(i) } else { items[i].clone() }
+        let room = b.wide.saturating_sub(2)
+        let hint = if names { tail_fitted(it.hint, room / 2) } else { it.hint.clone() }
+        let w = wide_of(hint)
+        let folder_find = it.act is .Key { code, .. } && code == FIND_FOLDER
+        let show = w > 0 && (names || (!folder_find && b.wide > w + 20) || b.wide > w + wide_of(it.name) + 3)
+        let width = if !names { b.wide.saturating_sub(1) } else if show { room.saturating_sub(w + 1) } else { room }
+        let bits: Vec<Bit> = [Bit { col: 1, text: fitted(it.name, width), ink: .Plain }]
+        if show { bits.push(Bit { col: b.wide - w - 1, text: hint, ink: .Faint }) }
         sheet.lines.push(Line { bits, on: i == m.pick })
+    }
+    if b.foot > 0 {
+        let status = if seeker { e.seek_status(m) } else if m.names is .Some(n) && n.busy() { e.t("Recherche…", "Searching…") }
+            else if m.names is .Some(n) && n.walk.more { e.t("Dossier parcouru en partie", "Folder partly searched") }
+            else if count == 0 { e.t("Aucun résultat", "No matches") } else { "" }
+        if !status.is_empty() && b.top + b.ask + b.shown < e.head() + e.text_rows() {
+            sheet.lines.push(Line { bits: [Bit { col: 1, text: fitted(status, b.wide.saturating_sub(1)), ink: .Faint }] })
+        }
     }
     out.push(sheet)
     e.menu = .Some(m)
@@ -992,7 +1072,7 @@ fn Editor.draw_sheets(mut e: Editor, mut g: terminal.Grid) {
             let faint = e.panel_faint()
             fill(mut g, s.left, row, s.wide, if on { label() } else if r == 0 && s.ask > 0 { faint } else { e.panel() })
             for bit in s.lines[r].bits {
-                let style = if on { label() } else { match bit.ink { .Plain => e.panel(), .Faint => faint, .Red => e.panel(), .Label => label() } }
+                let style = if on { if bit.ink == .Match { e.panel() } else { label() } } else { match bit.ink { .Plain => e.panel(), .Faint => faint, .Red => e.panel(), .Label | .Match => label() } }
                 if bit.ink == .Red && !on { style.fg = terminal.ansi(terminal.ANSI_RED) }
                 if bit.col < s.wide { let _ = terminal.put_str_range(mut g, s.left + bit.col, row, s.wide - bit.col, bit.text, 0, bit.text.len(), style) }
             }
@@ -1076,4 +1156,38 @@ priv fn Editor.panel_sheet(e: Editor, title: str, lines: Vec<(str, str)>) -> She
         sheet.lines.push(Line { bits })
     }
     sheet
+}
+
+priv fn tail_fitted(text: str, room: u64) -> str {
+    if wide_of(text) <= room { return text.clone() }
+    if room == 0 { return "" }
+    let from = col_at(text, wide_of(text) - room + 1)
+    let next = if wide_of(text[from..text.len()]) >= room { next_cluster(text, from) } else { from }
+    "…${text[next..text.len()]}"
+}
+
+priv fn Editor.seek_line(e: Editor, row: SeekRow, root: str, width: u64, on: bool) -> Line {
+    let room = width.saturating_sub(2)
+    if row.heading {
+        let name = if row.path.is_empty() { e.t("Sans titre", "Untitled") } else { between(root, row.path) }
+        return Line { bits: [Bit { col: 1, text: tail_fitted(name, room), ink: .Faint }] }
+    }
+    let line = row.at.line + 1
+    if row.extra > 0 {
+        let name = e.t("encore ${row.extra}", "${row.extra} more")
+        return Line { bits: [Bit { col: 1, text: fitted("  $name", room), ink: .Faint }], on }
+    }
+    let number = fitted("$line  ", room)
+    let w = wide_of(number)
+    let left = room - w
+    let word = fitted(row.word, left)
+    let before = tail_fitted(row.before, left.saturating_sub(wide_of(word)) / 3)
+    let col = 1 + w + wide_of(before)
+    let after = col + wide_of(word)
+    Line { bits: [
+        Bit { col: 1, text: number, ink: .Faint },
+        Bit { col: 1 + w, text: before, ink: .Plain },
+        Bit { col, text: word, ink: .Match },
+        Bit { col: after, text: fitted(row.after, room.saturating_sub(after - 1)), ink: .Plain },
+    ], on }
 }
