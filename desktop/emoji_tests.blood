@@ -152,3 +152,18 @@ test "the emoji are found in the menus too, and a letter alone stays a letter" {
     l.learn(.Color, "NotoColorEmoji\tNoto Color Emoji\t0\tTrue\t/f.ttf\t1f642\n")
     assert l.colors.font == "Noto Color Emoji" && !l.mute
 }
+
+test "the folders of a killed window go, never one in use nor another's" {
+    provide { std.sys.MemFs } {
+        let now = 100 * DRAWING_NS
+        for name in ["$FOLDER${now - 3 * DRAWING_NS}", "$FOLDER${now * 2}", "$FOLDER${now - 5}", "$FOLDER${now + 5}", "${FOLDER}mine", "encre-7"] { std.sys.Fs.make_dir_all("/run/$name")? }
+        sweep("/run", now)
+        let left: Vec<str> = []
+        for e in std.sys.Fs.list("/run")? { left.push(e.name.clone()) }
+        left.sort()
+        let want: Vec<str> = ["encre-7", "$FOLDER${now - 5}", "$FOLDER${now + 5}", "${FOLDER}mine"]
+        want.sort()
+        assert left == want
+        sweep("/none", now)
+    }
+}

@@ -9,6 +9,7 @@ priv const ACROSS: u64 = 24
 /// How long an emoji stays blank before it shows in one colour, and how long a drawing may take.
 priv const BLANK_NS: u64 = 250_000_000
 priv const DRAWING_NS: u64 = 5_000_000_000
+priv const FOLDER: str = "encre-emoji-"
 /// More bytes than any emoji takes.
 priv const LONGEST: u64 = 48
 
@@ -275,14 +276,28 @@ fn Colors.tires(mut c: Colors, now: u64) -> bool {
 /// A folder that only the user can open. `pango-view` tells a picture by the end of its name: a link
 /// there with such a name leads to its output, and nothing is written on the disk.
 priv fn own_folder(now: u64) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
-    let above = std.sys.temp_dir()
-    for k in 0..16u64 {
-        let folder = "$above/encre-emoji-${now + k}"
-        std.sys.Fs.create_dir_mode(folder, 0x1C0) catch { std.sys.IoError { kind, .. } => { if kind == .Exists { continue }; return .None } }
-        std.sys.Fs.symlink("/dev/stdout", "$folder/emoji.png") catch { _ => { leave_folder(folder); return .None } }
-        return .Some(folder)
+    for above in [std.sys.Env.var("XDG_RUNTIME_DIR") ?? "", std.sys.temp_dir()] {
+        if above.is_empty() { continue }
+        sweep(above, now)
+        for k in 0..16u64 {
+            let folder = "$above/$FOLDER${now + k}"
+            std.sys.Fs.create_dir_mode(folder, 0x1C0) catch { std.sys.IoError { kind, .. } => { if kind == .Exists { continue }; break } }
+            std.sys.Fs.symlink("/dev/stdout", "$folder/emoji.png") catch { _ => { leave_folder(folder); break } }
+            return .Some(folder)
+        }
     }
     .None
+}
+
+/// Removes those that a killed window left: the name tells when each was made. The clock starts over
+/// with the computer.
+fn sweep(above: str, now: u64) needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(above) catch { _ => return }
+    for e in all {
+        if e.kind != .Dir || !e.name.starts_with(FOLDER) { continue }
+        let made = std.num.parse_u64(e.name[FOLDER.len()..e.name.len()].clone()) catch { _ => continue }
+        if made + 2 * DRAWING_NS < now || made > now + DRAWING_NS { leave_folder("$above/${e.name}") }
+    }
 }
 
 priv fn leave_folder(folder: str) needs { std.sys.Fs } {
