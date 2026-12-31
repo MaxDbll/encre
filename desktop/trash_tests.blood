@@ -1,8 +1,10 @@
 namespace encre_desktop
 
+priv layer WindowsBin.Unused: WindowsBin { fn recycle(_path: str) -> bool { false } }
+
 test "Linux bin records the original path and keeps both kinds of occupied names" {
     if std.os.target() != .Linux { return }
-    provide { std.sys.Host } {
+    provide { std.sys.Host, WindowsBin.Unused } {
         let temp = std.r#test.TempDir.with_prefix("encre-bin")?
         defer { std.r#test.TempDir.close_quiet(move temp) }
         let root = std.sys.Fs.resolve(temp.path())?
@@ -39,7 +41,7 @@ test "Linux bin records the original path and keeps both kinds of occupied names
 
 test "Linux bin escapes odd names and moves a dangling link itself" {
     if std.os.target() != .Linux { return }
-    provide { std.sys.Host } {
+    provide { std.sys.Host, WindowsBin.Unused } {
         let temp = std.r#test.TempDir.with_prefix("encre-bin")?
         defer { std.r#test.TempDir.close_quiet(move temp) }
         let home = std.sys.Fs.resolve(temp.path())?
@@ -73,7 +75,7 @@ test "Linux bin escapes odd names and moves a dangling link itself" {
 
 test "Linux bin keeps the source on refusal" {
     if std.os.target() != .Linux { return }
-    provide { std.sys.Host } {
+    provide { std.sys.Host, WindowsBin.Unused } {
         let temp = std.r#test.TempDir.with_prefix("encre-bin")?
         defer { std.r#test.TempDir.close_quiet(move temp) }
         let home = std.sys.Fs.resolve(temp.path())?
@@ -96,7 +98,7 @@ test "Linux bin keeps the source on refusal" {
 
 test "macOS bin moves and restores only the test file and link" {
     if std.os.target() != .MacOs { return }
-    provide { std.sys.Host } {
+    provide { std.sys.Host, WindowsBin.Unused } {
         let temp = std.r#test.TempDir.with_prefix("encre-bin")?
         defer { std.r#test.TempDir.close_quiet(move temp) }
         let folder = std.sys.Fs.resolve(temp.path())?
@@ -117,6 +119,12 @@ test "macOS bin moves and restores only the test file and link" {
 
         // A temporary folder on the home volume uses the home Trash.
         assert std.sys.Fs.stat(folder)?.dev == std.sys.Fs.stat(home)?.dev
+        let first = try std.sys.Fs.stat(trashed)
+        if first is .Err(error) && (error.kind == .Denied || error.kind == .NotPermitted) {
+            assert move_to_bin(source)
+            assert bin_source_gone(source)
+            return
+        }
         assert mac_bin_round_trip(source, trashed)?
         assert std.sys.Fs.read_text(source)? == "test file"
 
@@ -130,7 +138,7 @@ test "macOS bin moves and restores only the test file and link" {
 }
 
 priv fn mac_bin_round_trip(source: str, trashed: str) -> bool
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, WindowsBin } fails { std.sys.IoError } {
     let absent = try std.sys.Fs.stat(trashed)
     if !(absent is .Err(error) && error.kind == .NotFound) { return false }
     let id = std.sys.Fs.stat(source)?.file_id()
@@ -143,4 +151,57 @@ priv fn mac_bin_round_trip(source: str, trashed: str) -> bool
         return moved
     }
     false
+}
+
+priv extern service WinBinTest {
+    @target(os: "windows")
+    fn open(@ptr path: [u16], access: u32, sharing: u32, security: u64,
+        disposition: u32, flags: u32, template: u64) -> u64 = "CreateFileW"
+    @target(os: "windows")
+    fn close(handle: u64) -> i32 = "CloseHandle"
+}
+
+test "Windows bin moves files given either slash and refuses a missing file or folder" {
+    if std.os.target() != .Windows { return }
+    provide { std.Unsafe } {
+        provide { std.sys.Host, WinBinNative, WinBinCalls, WindowsBin.Live } {
+            let temp = std.r#test.TempDir.with_prefix("encre-bin")?
+            defer { std.r#test.TempDir.close_quiet(move temp) }
+            let folder = encre.slashed(std.sys.Fs.resolve(temp.path())?)
+            assert !move_to_bin("$folder/missing")
+            assert !move_to_bin(folder)
+            assert std.sys.Fs.stat(folder)?.kind == .Dir
+
+            let plain = "$folder/plain.txt"
+            std.sys.write_text(plain, "")?
+            assert move_to_bin(plain)
+            assert bin_source_gone(plain)
+
+            let odd = "$folder/-café 🗑.txt".replace("/", "\\")
+            std.sys.write_text(odd, "")?
+            assert move_to_bin(odd)
+            assert bin_source_gone(odd)
+        }
+    }
+}
+
+test "Windows bin leaves a file held open without delete sharing" {
+    if std.os.target() != .Windows { return }
+    provide { std.Unsafe } {
+        provide { std.sys.Host, WinBinNative, WinBinCalls, WinBinTest, WindowsBin.Live } {
+            let temp = std.r#test.TempDir.with_prefix("encre-bin")?
+            defer { std.r#test.TempDir.close_quiet(move temp) }
+            let folder = encre.slashed(std.sys.Fs.resolve(temp.path())?)
+            let source = "$folder/locked.txt"
+            std.sys.write_text(source, "still here")?
+            let wide = std.utf16.utf8_to_utf16(source.replace("/", "\\"))
+            wide.push(0)
+            // GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING and FILE_ATTRIBUTE_NORMAL.
+            let handle = WinBinTest.open(wide.view_of(), 0x80000000, 1, 0, 3, 0x80, 0)
+            assert handle != std.u64.MAX
+            defer { let _ = WinBinTest.close(handle) }
+            assert !move_to_bin(source)
+            assert std.sys.Fs.read_text(source)? == "still here"
+        }
+    }
 }

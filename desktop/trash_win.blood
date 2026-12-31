@@ -1,0 +1,331 @@
+namespace encre_desktop
+
+service WindowsBin {
+    fn recycle(path: str) -> bool
+}
+
+layer WindowsBin.Live: WindowsBin needs { WinBinNative, WinBinCalls, std.Unsafe } {
+    fn recycle(path: str) -> bool { win_recycle(path) }
+}
+
+// Win64 GUID: one DWORD, two WORDs and eight bytes.
+@repr(C)
+@derive(Copy, Eq)
+priv struct BinGuid {
+    a: u32,
+    b: u16,
+    c: u16,
+    d: [u8; 8],
+}
+
+priv const FILE_OPERATION: BinGuid = BinGuid {
+    a: 0x3ad05575, b: 0x8857, c: 0x4850, d: [0x92, 0x77, 0x11, 0xb8, 0x5b, 0xdb, 0x8e, 0x09],
+}
+priv const IID_OPERATION: BinGuid = BinGuid {
+    a: 0x947aab5f, b: 0x0a5c, c: 0x4c13, d: [0xb4, 0xd6, 0x4b, 0xf7, 0x83, 0x6f, 0xc9, 0xf8],
+}
+priv const IID_SHELL_ITEM: BinGuid = BinGuid {
+    a: 0x43826d1e, b: 0xe718, c: 0x42ee, d: [0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe],
+}
+priv const IID_SINK: BinGuid = BinGuid {
+    a: 0x04b0f1a7, b: 0x9490, c: 0x44bc, d: [0x96, 0xe1, 0x42, 0x96, 0xa3, 0x12, 0x52, 0xe2],
+}
+priv const IID_UNKNOWN: BinGuid = BinGuid {
+    a: 0, b: 0, c: 0, d: [0xc0, 0, 0, 0, 0, 0, 0, 0x46],
+}
+
+extern service WinBinNative {
+    @target(os: "windows")
+    priv fn start(reserved: u64, mode: u32) -> i32 = "CoInitializeEx"
+    @target(os: "windows")
+    priv fn stop() = "CoUninitialize"
+    @target(os: "windows")
+    priv fn make(class: BinGuid, outer: u64, context: u32, iid: BinGuid, mut out: u64) -> i32 = "CoCreateInstance"
+    @target(os: "windows")
+    priv fn item(@ptr path: [u16], bind: u64, iid: BinGuid, mut out: u64) -> i32 = "SHCreateItemFromParsingName"
+    @target(os: "windows")
+    priv fn alloc(size: std.ffi.CSize) -> u64 = "CoTaskMemAlloc"
+    @target(os: "windows")
+    priv fn free(p: u64) = "CoTaskMemFree"
+    @target(os: "windows")
+    priv fn lock(p: u64) = "AcquireSRWLockExclusive"
+    @target(os: "windows")
+    priv fn unlock(p: u64) = "ReleaseSRWLockExclusive"
+
+    @target(os: "windows")
+    @c_symbol("encre_bin_query")
+    priv fn query() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("encre_bin_add_ref")
+    priv fn add_ref() -> std.ffi.CFn<fn(u64) -> u32>
+    @target(os: "windows")
+    @c_symbol("encre_bin_release")
+    priv fn release() -> std.ffi.CFn<fn(u64) -> u32>
+    @target(os: "windows")
+    @c_symbol("encre_bin_pre_delete")
+    priv fn pre_delete() -> std.ffi.CFn<fn(u64, u32, u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("encre_bin_post_delete")
+    priv fn post_delete() -> std.ffi.CFn<fn(u64, u32, u64, i32, u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("encre_bin_event")
+    priv fn event() -> std.ffi.CFn<fn(u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("encre_bin_finish")
+    priv fn finish() -> std.ffi.CFn<fn(u64, i32) -> i32>
+    @target(os: "windows")
+    @c_symbol("encre_bin_pre_rename")
+    priv fn pre_rename() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("encre_bin_post_rename")
+    priv fn post_rename() -> std.ffi.CFn<fn(u64, u32, u64, u64, i32, u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("encre_bin_pre_move")
+    priv fn pre_move() -> std.ffi.CFn<fn(u64, u32, u64, u64, u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("encre_bin_post_move")
+    priv fn post_move() -> std.ffi.CFn<fn(u64, u32, u64, u64, u64, i32, u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("encre_bin_post_new")
+    priv fn post_new() -> std.ffi.CFn<fn(u64, u32, u64, u64, u64, u32, i32, u64) -> i32>
+    @target(os: "windows")
+    @c_symbol("encre_bin_progress")
+    priv fn progress() -> std.ffi.CFn<fn(u64, u32, u32) -> i32>
+}
+
+extern service WinBinCalls {
+    @target(os: "windows")
+    @indirect fn release(call: u64, object: u64) -> u32
+    @target(os: "windows")
+    @indirect fn flags(call: u64, object: u64, flags: u32) -> i32
+    @target(os: "windows")
+    @indirect fn queue_delete(call: u64, object: u64, item: u64, sink: u64) -> i32
+    @target(os: "windows")
+    @indirect fn perform(call: u64, object: u64) -> i32
+    @target(os: "windows")
+    @indirect fn aborted(call: u64, object: u64, mut aborted: i32) -> i32
+}
+
+// Slots include IUnknown. These are indices in a table of 64-bit pointers.
+priv const RELEASE: u64 = 2
+priv const SET_FLAGS: u64 = 5
+priv const DELETE_ITEM: u64 = 18
+priv const PERFORM: u64 = 21
+priv const WAS_ABORTED: u64 = 22
+
+priv const CHANGED_MODE: i32 = 0x80010106u32.to_i32()
+priv const NO_INTERFACE: i32 = 0x80004002u32.to_i32()
+priv const BAD_POINTER: i32 = 0x80004003u32.to_i32()
+priv const ABORT: i32 = 0x80004004u32.to_i32()
+
+// COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE, and CLSCTX_INPROC_SERVER.
+priv const APARTMENT: u32 = 0x2 | 0x4
+priv const IN_PROCESS: u32 = 0x1
+// SILENT, NOCONFIRMATION, NOCONFIRMMKDIR, NOERRORUI, ALLOWUNDO, NO_CONNECTED_ELEMENTS.
+priv const NO_UI: u32 = 0x4 | 0x10 | 0x200 | 0x400 | 0x40 | 0x2000
+// RECYCLEONDELETE, EARLYFAILURE, NOCOPYHOOKS.
+priv const RECYCLE: u32 = 0x80000 | 0x100000 | 0x800000
+priv const DELETE_RECYCLE_IF_POSSIBLE: u32 = 0x80
+
+priv fn win_recycle(path: str) -> bool needs { WinBinNative, WinBinCalls, std.Unsafe } {
+    if std.os.target() == .Windows {
+        let started = WinBinNative.start(0, APARTMENT)
+        if started < 0 && started != CHANGED_MODE { return false }
+        defer { if started == 0 || started == 1 { WinBinNative.stop() } }
+        let item = win_shell_item(path)
+        if item == 0 { return false }
+        defer win_bin_release(item)
+        let sink = win_bin_sink()
+        if sink == 0 { return false }
+        defer { let _ = sink_release(sink) }
+        let operation: u64 = 0
+        if WinBinNative.make(FILE_OPERATION, 0, IN_PROCESS, IID_OPERATION, mut operation) < 0 || operation == 0 { return false }
+        defer win_bin_release(operation)
+        if WinBinCalls.flags(bin_slot(operation, SET_FLAGS), operation, NO_UI | RECYCLE) < 0 { return false }
+        if WinBinCalls.queue_delete(bin_slot(operation, DELETE_ITEM), operation, item, sink) < 0 { return false }
+        if WinBinCalls.perform(bin_slot(operation, PERFORM), operation) < 0 { return false }
+        let cancelled: i32 = 1
+        return WinBinCalls.aborted(bin_slot(operation, WAS_ABORTED), operation, mut cancelled) >= 0 &&
+            cancelled == 0 && sink_recycled(sink)
+    }
+    false
+}
+
+priv fn win_shell_item(path: str) -> u64 needs { WinBinNative } {
+    if std.os.target() == .Windows {
+        let wide = std.utf16.utf8_to_utf16(path)
+        wide.push(0)
+        let item: u64 = 0
+        if WinBinNative.item(wide.view_of(), 0, IID_SHELL_ITEM, mut item) >= 0 { return item }
+        if wide.len() <= 260 || path.starts_with("\\\\?\\") { return 0 }
+        // Some Shell versions accept the verbatim spelling for a long filesystem path.
+        let long = if path.starts_with("\\\\") { "\\\\?\\UNC\\${path[2..path.len()]}" } else { "\\\\?\\$path" }
+        let extended = std.utf16.utf8_to_utf16(long)
+        extended.push(0)
+        if WinBinNative.item(extended.view_of(), 0, IID_SHELL_ITEM, mut item) >= 0 { return item }
+    }
+    0
+}
+
+priv fn bin_slot(object: u64, index: u64) -> u64 needs { std.Unsafe } {
+    let vtable = std.ffi.Ptr.from_raw<u64>(object).read()
+    std.ffi.Ptr.from_raw<u64>(vtable).read_at(index)
+}
+
+priv fn win_bin_release(object: u64) needs { WinBinCalls, std.Unsafe } {
+    if std.os.target() == .Windows {
+        let _ = WinBinCalls.release(bin_slot(object, RELEASE), object)
+    }
+}
+
+// One COM allocation holds the object and its table. The SRW lock starts at SRWLOCK_INIT (zero).
+// The caller owns the first reference, and the shell may retain more through IUnknown.
+priv const SINK_LOCK: u64 = 8
+priv const SINK_REFS: u64 = 16
+priv const SINK_RECYCLED: u64 = 20
+priv const SINK_TABLE: u64 = 24
+
+priv fn win_bin_sink() -> u64 needs { WinBinNative, std.Unsafe } {
+    if std.os.target() == .Windows {
+        let table: Vec<u64> = [
+            WinBinNative.query().raw(), WinBinNative.add_ref().raw(), WinBinNative.release().raw(),
+            WinBinNative.event().raw(), WinBinNative.finish().raw(),
+            WinBinNative.pre_rename().raw(), WinBinNative.post_rename().raw(),
+            WinBinNative.pre_move().raw(), WinBinNative.post_move().raw(),
+            WinBinNative.pre_move().raw(), WinBinNative.post_move().raw(),
+            WinBinNative.pre_delete().raw(), WinBinNative.post_delete().raw(),
+            WinBinNative.pre_rename().raw(), WinBinNative.post_new().raw(),
+            WinBinNative.progress().raw(), WinBinNative.event().raw(),
+            WinBinNative.event().raw(), WinBinNative.event().raw(),
+        ]
+        let size = SINK_TABLE + table.len() * 8
+        let sink = WinBinNative.alloc(std.ffi.CSize.from_u64(size))
+        if sink == 0 { return 0 }
+        std.ffi.MutPtr.from_raw<u64>(sink).write(sink + SINK_TABLE)
+        std.ffi.MutPtr.from_raw<u64>(sink + SINK_LOCK).write(0)
+        std.ffi.MutPtr.from_raw<u32>(sink + SINK_REFS).write(1)
+        std.ffi.MutPtr.from_raw<u32>(sink + SINK_RECYCLED).write(0)
+        let slots = std.ffi.MutPtr.from_raw<u64>(sink + SINK_TABLE)
+        for i in 0..table.len() { slots.write_at(i, table[i]) }
+        return sink
+    }
+    0
+}
+
+priv fn sink_add_ref(sink: u64) -> u32 needs { WinBinNative, std.Unsafe } {
+    if std.os.target() == .Windows {
+        WinBinNative.lock(sink + SINK_LOCK)
+        defer WinBinNative.unlock(sink + SINK_LOCK)
+        let refs = std.ffi.MutPtr.from_raw<u32>(sink + SINK_REFS)
+        let count = refs.read() + 1
+        refs.write(count)
+        return count
+    }
+    0
+}
+
+priv fn sink_release(sink: u64) -> u32 needs { WinBinNative, std.Unsafe } {
+    if std.os.target() == .Windows {
+        WinBinNative.lock(sink + SINK_LOCK)
+        let refs = std.ffi.MutPtr.from_raw<u32>(sink + SINK_REFS)
+        let count = refs.read() - 1
+        refs.write(count)
+        WinBinNative.unlock(sink + SINK_LOCK)
+        if count == 0 { WinBinNative.free(sink) }
+        return count
+    }
+    0
+}
+
+priv fn sink_recycled(sink: u64) -> bool needs { WinBinNative, std.Unsafe } {
+    if std.os.target() == .Windows {
+        WinBinNative.lock(sink + SINK_LOCK)
+        defer WinBinNative.unlock(sink + SINK_LOCK)
+        return std.ffi.Ptr.from_raw<u32>(sink + SINK_RECYCLED).read() == 1
+    }
+    false
+}
+
+@target(os: "windows")
+@c_fn("encre_bin_query")
+pub fn bin_query(sink: u64, iid: u64, out: u64) -> i32 {
+    if out == 0 { return BAD_POINTER }
+    provide { std.Unsafe } {
+        provide { WinBinNative } {
+            let ptr = std.ffi.MutPtr.from_raw<u64>(out)
+            ptr.write(0)
+            if iid == 0 { return BAD_POINTER }
+            let asked = std.ffi.Ptr.from_raw<BinGuid>(iid).read()
+            if asked != IID_UNKNOWN && asked != IID_SINK { return NO_INTERFACE }
+            let _ = sink_add_ref(sink)
+            ptr.write(sink)
+            return 0
+        }
+    }
+}
+
+@target(os: "windows")
+@c_fn("encre_bin_add_ref")
+pub fn bin_add_ref(sink: u64) -> u32 {
+    provide { std.Unsafe } { provide { WinBinNative } { sink_add_ref(sink) } }
+}
+
+@target(os: "windows")
+@c_fn("encre_bin_release")
+pub fn bin_release(sink: u64) -> u32 {
+    provide { std.Unsafe } { provide { WinBinNative } { sink_release(sink) } }
+}
+
+@target(os: "windows")
+@c_fn("encre_bin_pre_delete")
+pub fn bin_pre_delete(_sink: u64, flags: u32, _item: u64) -> i32 {
+    if flags & DELETE_RECYCLE_IF_POSSIBLE != 0 { 0 } else { ABORT }
+}
+
+@target(os: "windows")
+@c_fn("encre_bin_post_delete")
+pub fn bin_post_delete(sink: u64, _flags: u32, _item: u64, result: i32, recycled: u64) -> i32 {
+    if result >= 0 && recycled != 0 {
+        provide { std.Unsafe } {
+            provide { WinBinNative } {
+                WinBinNative.lock(sink + SINK_LOCK)
+                defer WinBinNative.unlock(sink + SINK_LOCK)
+                std.ffi.MutPtr.from_raw<u32>(sink + SINK_RECYCLED).write(1)
+            }
+        }
+    }
+    0
+}
+
+// This sink is passed to a single DeleteItem. Abort any other item operation.
+@target(os: "windows")
+@c_fn("encre_bin_pre_rename")
+pub fn bin_pre_rename(_sink: u64, _flags: u32, _item: u64, _name: u64) -> i32 { ABORT }
+
+@target(os: "windows")
+@c_fn("encre_bin_pre_move")
+pub fn bin_pre_move(_sink: u64, _flags: u32, _item: u64, _folder: u64, _name: u64) -> i32 { ABORT }
+
+@target(os: "windows")
+@c_fn("encre_bin_event")
+pub fn bin_event(_sink: u64) -> i32 { 0 }
+
+@target(os: "windows")
+@c_fn("encre_bin_finish")
+pub fn bin_finish(_sink: u64, _result: i32) -> i32 { 0 }
+
+@target(os: "windows")
+@c_fn("encre_bin_post_rename")
+pub fn bin_post_rename(_sink: u64, _flags: u32, _item: u64, _name: u64, _result: i32, _created: u64) -> i32 { 0 }
+
+@target(os: "windows")
+@c_fn("encre_bin_post_move")
+pub fn bin_post_move(_sink: u64, _flags: u32, _item: u64, _folder: u64, _name: u64, _result: i32, _created: u64) -> i32 { 0 }
+
+@target(os: "windows")
+@c_fn("encre_bin_post_new")
+pub fn bin_post_new(_sink: u64, _flags: u32, _folder: u64, _name: u64, _template: u64, _attrs: u32, _result: i32, _created: u64) -> i32 { 0 }
+
+@target(os: "windows")
+@c_fn("encre_bin_progress")
+pub fn bin_progress(_sink: u64, _total: u32, _done: u32) -> i32 { 0 }

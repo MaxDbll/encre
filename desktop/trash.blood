@@ -1,7 +1,7 @@
 /// Moves a file or a link into the system bin so it can be put back.
 namespace encre_desktop
 
-pub fn move_to_bin(path: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+pub fn move_to_bin(path: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, WindowsBin } {
     match std.os.target() {
         .Linux => {
             let .Some(source) = bin_source(path) else { return false }
@@ -13,7 +13,10 @@ pub fn move_to_bin(path: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.P
             let .Some(source) = bin_source(path) else { return false }
             run_bin("/usr/bin/trash", ["-s", source.clone()], source)
         },
-        .Windows => false,
+        .Windows => {
+            let .Some(source) = bin_source(encre.slashed(path)) else { return false }
+            WindowsBin.recycle(source) && bin_source_gone(source)
+        },
         _ => false,
     }
 }
@@ -26,7 +29,12 @@ priv fn bin_source(path: str) -> Option<str> needs { std.sys.Fs } {
     if name.is_empty() || name == "." || name == ".." { return .None }
     let parent = if slash == path.len() { "." } else { path[0..slash + 1].clone() }
     let folder = std.sys.Fs.resolve(parent) catch { _ => return .None }
-    let source = if folder == "/" { "/$name" } else { "$folder/$name" }
+    let source = if std.os.target() == .Windows {
+        let base = folder.replace("/", "\\")
+        if !std.path.is_abs_in(.Windows, base) || base.starts_with("\\\\.\\") { return .None }
+        let sep = if base.ends_with("\\") { "" } else { "\\" }
+        "$base$sep$name"
+    } else if folder == "/" { "/$name" } else { "$folder/$name" }
     let kind = (std.sys.Fs.stat(source) catch { _ => return .None }).kind
     if kind == .File || kind == .Symlink { .Some(move source) } else { .None }
 }
@@ -153,6 +161,10 @@ priv fn run_bin(tool: str, move args: Vec<str>, source: str) -> bool needs { std
     cmd.stdout = .Null
     cmd.stderr = .Null
     let _ = std.sys.Process.run(cmd) catch { _ => return false }
+    bin_source_gone(source)
+}
+
+priv fn bin_source_gone(source: str) -> bool needs { std.sys.Fs } {
     let _ = std.sys.Fs.stat(source) catch { error => return error.kind == .NotFound }
     false
 }

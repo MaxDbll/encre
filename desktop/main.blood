@@ -345,7 +345,7 @@ priv fn render(mut face: Face, editor: encre.Editor, mut scene: ui.Scene<u8>, mu
     }
 }
 
-priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.WindowHost, encre.Win, TitleBar, Mac, MacKeys, WinFonts, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.WindowHost, encre.Win, TitleBar, Mac, MacKeys, WinFonts, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, WindowsBin } {
     let headless = screenshot.is_some()
     // Elsewhere the desktop decides what a title bar looks like.
     let capped = !headless && std.os.target() == .Windows
@@ -441,7 +441,7 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     status
 }
 
-priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: Daylight, mut face: Face, mut window: ui.Window, mut scene: ui.Scene<u8>, move events: Vec<ui.engine.HostEvent>, early: u64) -> encre.Courier needs { ui.WindowHost, encre.Win, TitleBar, Mac, WinFonts, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: Daylight, mut face: Face, mut window: ui.Window, mut scene: ui.Scene<u8>, move events: Vec<ui.engine.HostEvent>, early: u64) -> encre.Courier needs { ui.WindowHost, encre.Win, TitleBar, Mac, WinFonts, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, WindowsBin } {
     // What came before the first draw.
     let waiting = early
     let actions: Vec<ui.terminal.PaneAction> = []
@@ -643,6 +643,10 @@ pub fn main() -> u8 {
         editor.floating = true
         editor.prefs.infos = .Bottom
         encre.set_up(mut editor)
-        run(mut editor, if shot { .Some(args[1].clone()) } else { .None })
+        provide { std.Unsafe } {
+            provide { WinBinNative, WinBinCalls, WindowsBin.Live } {
+                run(mut editor, if shot { .Some(args[1].clone()) } else { .None })
+            }
+        }
     }
 }

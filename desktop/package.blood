@@ -18,6 +18,11 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
+            "CoInitializeEx", "CoUninitialize", "CoCreateInstance", "SHCreateItemFromParsingName",
+            "CreateFileW", "CloseHandle", "CoTaskMemAlloc", "CoTaskMemFree", "AcquireSRWLockExclusive", "ReleaseSRWLockExclusive", "@indirect",
+            "encre_bin_query", "encre_bin_add_ref", "encre_bin_release", "encre_bin_pre_delete",
+            "encre_bin_post_delete", "encre_bin_event", "encre_bin_finish", "encre_bin_progress",
+            "encre_bin_pre_rename", "encre_bin_post_rename", "encre_bin_pre_move", "encre_bin_post_move", "encre_bin_post_new",
             "GetDC", "ReleaseDC", "EnumFontFamiliesExW", "encre_font_found", "memcpy",
             "CreateFontIndirectW", "SelectObject", "DeleteObject", "GetFontData",
             "NSFontManager", "NSFont", "sharedFontManager", "availableFontNamesWithTraits:",
@@ -35,6 +40,6 @@ Package {
             "NSUserDefaults", "NSNumber", "standardUserDefaults", "registerDefaults:", "numberWithBool:", "dictionaryWithObject:forKey:",
             "isFileURL", "path", "dataUsingEncoding:", "appendData:", "increaseLengthBy:", "mainBundle", "executablePath",
         ]
-        windows: Link { libs: ["gdi32", "user32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        windows: Link { libs: ["gdi32", "user32", "ole32", "shell32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }
