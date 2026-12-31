@@ -10,22 +10,43 @@ struct Slide {
     since: u64,
 }
 
+/// How much of the way is left, from 1 to 0: fast at first, then slower.
+fn Slide.left(s: Slide, now: u64) -> f32 {
+    let left = 1.0 - std.num.min(now.saturating_sub(s.since), SLIDE_NS).to_f32() / SLIDE_NS.to_f32()
+    left * left * left
+}
+
 /// The fraction of the panel in sight.
 fn Slide.at(s: Slide, now: u64) -> f32 {
-    let left = 1.0 - std.num.min(now.saturating_sub(s.since), SLIDE_NS).to_f32() / SLIDE_NS.to_f32()
     let to = if s.open { 1.0 } else { 0.0 }
-    to + (s.from - to) * left * left * left
+    to + (s.from - to) * s.left(now)
 }
 
 fn Slide.ended(s: Slide, now: u64) -> bool {
     now.saturating_sub(s.since) >= SLIDE_NS
 }
 
-/// Where to draw the text relative to the place where it lands.
-fn Slide.text_offset(s: Slide, shown: f32, travel: f32) -> f32 {
-    let target = if s.open { 1.0 } else { 0.0 }
-    (shown - target) * travel
+/// How far each part is from the place where it lands, in points, as the slide starts.
+struct Away { text: f32 = 0.0, title: f32 = 0.0, foot: f32 = 0.0, welcome: Vec<f32> = [] }
+
+/// How far a part is from column `to`, when it left column `from` with `still` points to go.
+priv fn far(from: u64, to: u64, cell: f32, still: f32) -> f32 { (from.to_f32() - to.to_f32()) * cell + still }
+
+/// How far the parts of `to` are when the panel turns: on the screen they are those of `was`, with
+/// `left` of their way still to go. One that was not there is in its place at once.
+fn Away.turn(a: Away, left: f32, was: encre.Places, to: encre.Places, cell: f32) -> Away {
+    let away = Away { text: far(was.text, to.text, cell, a.text * left) }
+    // By its end: a title too long loses its start, and its last letters stay where they are.
+    if was.title.0 < was.title.1 && to.title.0 < to.title.1 { away.title = far(was.title.1, to.title.1, cell, a.title * left) }
+    if was.foot is .Some(old) && to.foot is .Some(new) { away.foot = far(old.0, new.0, cell, a.foot * left) }
+    if was.welcome.len() == to.welcome.len() {
+        for i in 0..to.welcome.len() { away.welcome.push(far(was.welcome[i].col, to.welcome[i].col, cell, a.of_line(i) * left)) }
+    }
+    away
 }
+
+/// The same for the drop of the welcome, 0, and for its lines.
+fn Away.of_line(a: Away, i: u64) -> f32 { if i < a.welcome.len() { a.welcome[i] } else { 0.0 } }
 
 fn slide_turn(was: Option<Slide>, open: bool, now: u64) -> Option<Slide> {
     let to = if open { 1.0 } else { 0.0 }
@@ -37,18 +58,103 @@ fn Face.stop_slide(mut face: Face) {
     face.slide = .None
     face.leaving = .None
     face.shown = 1.0
-    face.slide_text = 0.0
+    face.left = 0.0
+    face.away = Away {}
 }
 
-fn Face.flip(mut face: Face, editor: encre.Editor, was_gutter: u64, now: u64) {
+/// Starts the slide from what the window shows, when the panel has just opened or closed.
+fn Face.flip(mut face: Face, editor: encre.Editor, now: u64) {
     let open = editor.side_cols() >= 4
     if !open && face.shelf.is_none() { face.stop_slide(); return }
+    let left = if face.slide is .Some(s) { s.left(now) } else { 0.0 }
     face.slide = slide_turn(face.slide, open, now)
     let .Some(s) = face.slide else { face.stop_slide(); return }
-    face.shown = s.at(now)
-    face.slide_text = (editor.gutter().to_f32() - was_gutter.to_f32()).abs() * face.pane.metrics.cell_w
+    let to = editor.places()
+    face.away = face.away.turn(left, face.places, to, face.pane.metrics.cell_w)
+    face.places = to
+    face.move_on(s, now)
     if open {
         face.shelf = editor.shelf()
         face.leaving = .None
     } else { face.leaving = std.mem.take(mut face.shelf) }
+}
+
+/// Brings the slide to `now`. Whether something moved.
+fn Face.move_on(mut face: Face, s: Slide, now: u64) -> bool {
+    let left = s.left(now)
+    let moved = left != face.left
+    face.left = left
+    face.shown = s.at(now)
+    moved
+}
+
+/// Where a part is now, relative to where it lands, on whole dots of the screen.
+priv fn Face.shift(face: Face, away: f32) -> f32 { snap(std.num.max(face.pane.metrics.scale_factor, 1.0), away * face.left) }
+
+priv fn col_x(m: ui.terminal.CellMetrics, col: u64) -> f32 { m.pad_x + col.to_f32() * m.cell_w }
+
+priv fn row_y(m: ui.terminal.CellMetrics, row: u64) -> f32 { m.pad_y + row.to_f32() * m.cell_h }
+
+/// Draws what is `at` this place of a drawing as large as the window, `shift` points further.
+priv fn draw_part(face: Face, mut view: ui.View<u8>, key: str, at: ui.Rect, shift: f32, body: |mut ui.View<u8>| -> ()) {
+    let dots = std.num.max(face.pane.metrics.scale_factor, 1.0)
+    let (x, y) = (snap(dots, at.x), snap(dots, at.y))
+    let (end, bottom) = (snap(dots, at.x + at.w), snap(dots, at.y + at.h))
+    if end <= x || bottom <= y || end + shift <= 0.0 { return }
+    let cut = view.style(ui.Style { clip_children: true })
+    // What ends with the box around it may start before that box.
+    view.col(key, ui.Box { w: .Fixed { pt: end + shift }, h: .Fixed { pt: bottom }, align: .End, justify: .End }) { mut view =>
+        view.col("cut", ui.Box.fixed(end - x, bottom - y).with_style(cut)) { mut view =>
+            view.col("whole", ui.Box { w: .Fixed { pt: face.width - x }, h: .Fixed { pt: face.height - y }, align: .End, justify: .End }) { mut view =>
+                view.stack("drawing", ui.Box.fixed(face.width, face.height)) { mut view => body(mut view) }
+            }
+        }
+    }
+}
+
+/// Draws the text and the top row while the panel slides: each part has its own way to go, and what
+/// has the same place before and after stays there.
+priv fn draw_parts(face: Face, mut view: ui.View<u8>) {
+    let m = face.pane.metrics
+    let to = face.places
+    let foot = if to.foot.is_some() { row_y(m, face.screen.grid.rows - 1) } else { face.height }
+    // The lines of the welcome are under the text, and those that go the same way go together.
+    let from: f32 = 0.0
+    let shift = face.shift(face.away.text)
+    for i in 1..to.welcome.len() {
+        let next = face.shift(face.away.of_line(i))
+        if next == shift { continue }
+        let y = row_y(m, to.welcome[i].row)
+        draw_part(face, mut view, "text$i", ui.Rect.new(0.0, from, face.width, y - from), shift) { mut view => draw_body(face, mut view) }
+        from = y
+        shift = next
+    }
+    draw_part(face, mut view, "text", ui.Rect.new(0.0, from, face.width, foot - from), shift) { mut view => draw_body(face, mut view) }
+    if face.drop is .Some(place) { view.col("drop", ui.Box.fill()) { mut view => draw_drop(face, place, mut view, face.shift(face.away.of_line(0))) } }
+    if to.foot is .Some((first, right)) { draw_foot(face, first, right, foot, mut view) }
+    let tall = band_of(m)
+    view.col("band", ui.Box { h: .Fixed { pt: tall } }) { mut view =>
+        let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, face.width, tall), fill: of(face.pane.theme.bg) })
+    }
+    let (start, end) = to.title
+    let (left, right) = (col_x(m, start), col_x(m, end))
+    // The blanks around it have room for what a letter has out of its cell.
+    if start < end { draw_part(face, mut view, "title", ui.Rect.new(left - m.cell_w / 2.0, 0.0, right - left + m.cell_w, tall), face.shift(face.away.title)) { mut view => draw_band(face, mut view) } }
+    draw_part(face, mut view, "infos", ui.Rect.new(col_x(m, to.infos), 0.0, face.width - col_x(m, to.infos), tall), 0.0) { mut view => draw_band(face, mut view) }
+}
+
+/// The bottom row, `y` points down: what it tells goes with the panel, what is at its right stays.
+priv fn draw_foot(face: Face, first: u64, kept: u64, y: f32, mut view: ui.View<u8>) {
+    let m = face.pane.metrics
+    let g = face.screen.grid
+    let shift = face.shift(face.away.foot)
+    let (start, right) = (col_x(m, first), col_x(m, kept))
+    // Its band goes on up to the end, wherever it starts.
+    view.col("foot band", ui.Box.fill()) { mut view =>
+        let ground = shade(terminal.cell_style(g, first, g.rows - 1).bg, face.pane.theme, face.pane.theme.bg)
+        let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(start + shift, y, col_x(m, g.cols) - start - shift, m.cell_h), fill: of(ground) })
+    }
+    let room = right - start - std.num.max(shift, 0.0)
+    draw_part(face, mut view, "foot", ui.Rect.new(start, y, room, face.height - y), shift) { mut view => draw_body(face, mut view) }
+    draw_part(face, mut view, "foot right", ui.Rect.new(right, y, face.width - right, face.height - y), 0.0) { mut view => draw_body(face, mut view) }
 }

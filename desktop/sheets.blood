@@ -256,12 +256,12 @@ priv fn drop_rect(metrics: ui.terminal.CellMetrics, place: (u64, u64)) -> ui.Rec
     ui.Rect.new(left, top, wide, tall)
 }
 
-/// The drop of the welcome page, with the shape of the icon rather than that of the cells.
-priv fn draw_drop(face: Face, place: (u64, u64), mut view: ui.View<u8>) {
+/// The drop of the welcome page, with the shape of the icon rather than that of the cells, `shift` points further.
+priv fn draw_drop(face: Face, place: (u64, u64), mut view: ui.View<u8>, shift: f32 = 0.0) {
     let metrics = face.pane.metrics
     let dots = std.num.max(metrics.scale_factor, 1.0)
     // On whole dots of the screen, so that no line shows between two parts.
-    let rect = drop_rect(metrics, place)
+    let rect = drop_rect(metrics, place).offset(shift, 0.0)
     let (left, top, tall) = (rect.x, rect.y, rect.h)
     let halves = encre.DROP.len() * 2
     for h in 0..halves {

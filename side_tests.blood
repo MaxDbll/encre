@@ -639,3 +639,28 @@ test "a flip gives the final text view to a press" {
         assert e.take_side_change() is .Some(.Folder)
     }
 }
+
+test "the places told to the window are those of the drawing" {
+    provide { std.sys.MemFs } {
+        let e = notes(100)
+        e.prefs.line = true
+        let g = terminal.new_grid(100, 24)
+        for _ in 0..2u64 {
+            e.note = "Enregistré"
+            e.draw(mut g)
+            let at = e.places()
+            assert part_of(g, 0, at.title.0, at.title.1) == "idees.md" && at.text == e.gutter() && at.welcome.is_empty()
+            assert at.foot is .Some((from, right)) && from == e.beside() && part_of(g, 23, from, right) == "Enregistré" && part_of(g, 23, right, 100).starts_with("Ln 1")
+            e.flip_side(false)
+        }
+        let blank = in_window("")
+        let _ = rows_of(mut blank, 100, 24)
+        for _ in 0..2u64 {
+            blank.draw(mut g)
+            let at = blank.places()
+            assert at.welcome.len() == 5 && blank.drop_place() is .Some((col, _)) && col == at.welcome[0].col
+            assert part_of(g, at.welcome[1].row, at.welcome[1].col, at.welcome[1].col + 7) == "ENCRE"
+            blank.flip_side(false)
+        }
+    }
+}

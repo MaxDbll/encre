@@ -717,23 +717,35 @@ fn Editor.drop_rows(e: Editor) -> u64 {
 
 /// Where the window draws the drop: its first column, and the row after its last one.
 pub fn Editor.drop_place(e: Editor) -> Option<(u64, u64)> {
-    if !e.floating || !e.is_blank() || e.menu.is_some() || !e.has_welcome() { return .None }
-    .Some((e.centred(16), (e.rows - 7 - e.drop_rows()) / 2 + e.drop_rows()))
+    let spots = e.welcome_spots()
+    if !e.floating || spots.is_empty() { return .None }
+    .Some((spots[0].col, spots[0].row + e.drop_rows()))
+}
+
+/// The lines of the welcome under the drop: its name, then what to do.
+priv fn Editor.welcome_lines(e: Editor) -> [str; 4] {
+    [" ENCRE ", e.t("écris, c'est du Markdown", "write, it's Markdown"), e.keys(e.t("^O ouvrir   ^R récents   ^Espace insérer", "^O open   ^R recent   ^Space insert")), e.t("F2 menus   F1 raccourcis", "F2 menus   F1 shortcuts")]
+}
+
+/// Where the drop starts, then each line under it. Nothing when the welcome does not show.
+priv fn Editor.welcome_spots(e: Editor) -> Vec<Spot> {
+    if !e.is_blank() || e.menu.is_some() || !e.has_welcome() { return [] }
+    let tall = e.drop_rows()
+    let row = (e.rows - 7 - tall) / 2
+    let spots: Vec<Spot> = [Spot { col: e.centred(16), row }]
+    let lines = e.welcome_lines()
+    for i in 0..lines.len() { spots.push(Spot { col: e.centred(wide_of(lines[i])), row: row + tall + if i == 0 { 1 } else { 2 + i } }) }
+    spots
 }
 
 priv fn Editor.draw_welcome(e: Editor, mut g: terminal.Grid) {
-    if !e.has_welcome() { return }
+    let spots = e.welcome_spots()
+    if spots.is_empty() { return }
     let red = ink(terminal.ANSI_RED)
     let faint = grey()
-    let tall = e.drop_rows()
-    let row = (e.rows - 7 - tall) / 2
-    if !e.floating { for i in 0..DROP.len() { let _ = terminal.put_str(mut g, e.centred(16), row + i, DROP[i], red) } }
-    let _ = terminal.put_str(mut g, e.centred(7), row + tall + 1, " ENCRE ", label())
-    let lines = [e.t("écris, c'est du Markdown", "write, it's Markdown"), e.keys(e.t("^O ouvrir   ^R récents   ^Espace insérer", "^O open   ^R recent   ^Space insert")), e.t("F2 menus   F1 raccourcis", "F2 menus   F1 shortcuts")]
-    for i in 0..lines.len() {
-        let w = wide_of(lines[i])
-        let _ = terminal.put_str(mut g, e.centred(w), row + tall + 3 + i, lines[i], faint)
-    }
+    if !e.floating { for i in 0..DROP.len() { let _ = terminal.put_str(mut g, spots[0].col, spots[0].row + i, DROP[i], red) } }
+    let lines = e.welcome_lines()
+    for i in 0..lines.len() { let _ = terminal.put_str(mut g, spots[i + 1].col, spots[i + 1].row, lines[i], if i == 0 { label() } else { faint }) }
 }
 
 /// What the prompt asks, before what is typed, in a bar `room` wide.
@@ -752,6 +764,26 @@ priv fn Editor.asks(e: Editor, room: u64) -> str {
         .Goto => e.t("Aller à la ligne : ", "Go to line: "),
         .Leave => e.t("Enregistrer avant ? (o)ui, (n)on, Échap pour rester", "Save first? (y)es, (n)o, Escape to stay"),
     }
+}
+
+/// What the bar shows while it asks, `room` wide: the question with what is typed, how many there
+/// are, in grey, and what else the keys do, on the right, where nothing is in its way.
+priv fn Editor.asked(e: Editor, room: u64) -> (str, str, str) {
+    let text = "${e.asks(room)}${e.input}"
+    if !e.note.is_empty() { text.push("   ${e.note}") }
+    let end = wide_of(text)
+    let count = ""
+    if e.prompt is .Find | .With && e.note.is_empty() && !e.hits.needle.is_empty() {
+        let told = "   ${e.tell_hits()}"
+        if end + wide_of(told) <= room { end += wide_of(told); count = told }
+    }
+    let keys: str = match e.prompt {
+        .Find => if e.replacing { "" } else { e.t("Tab remplacer ", "Tab replace ") },
+        .With => e.keys(e.t("Entrée remplacer   ^A tout ", "Enter replace   ^A all ")),
+        _ => "",
+    }
+    if end + wide_of(keys) + 3 > room { keys = "" }
+    (text, count, keys)
 }
 
 /// The column where the bottom bar starts: after the panel, or the first one when a question or a
@@ -783,27 +815,10 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     told.fg = terminal.Color.Default
     let ask = e.asks(room)
     if !ask.is_empty() {
-        let asked: str = ask.clone()
-        asked.push(e.input)
-        if !e.note.is_empty() { asked.push("   ${e.note}") }
+        let (asked, count, keys) = e.asked(room)
         let _ = terminal.put_str_range(mut g, from, row, room, asked, 0, asked.len(), told)
-        let end = wide_of(asked)
-        // How many there are, in grey.
-        if e.prompt is .Find | .With && e.note.is_empty() && !e.hits.needle.is_empty() {
-            let count = e.tell_hits()
-            if end + 3 + wide_of(count) <= room {
-                let _ = terminal.put_str(mut g, from + end + 3, row, count, bar)
-                end += 3 + wide_of(count)
-            }
-        }
-        // What else the keys do, on the right, where nothing is in its way.
-        let keys: str = match e.prompt {
-            .Find => if e.replacing { "" } else { e.t("Tab remplacer ", "Tab replace ") },
-            .With => e.keys(e.t("Entrée remplacer   ^A tout ", "Enter replace   ^A all ")),
-            _ => "",
-        }
-        let w = wide_of(keys)
-        if w > 0 && end + w + 3 <= room { let _ = terminal.put_str(mut g, e.cols - w, row, keys, bar) }
+        let _ = terminal.put_str(mut g, from + wide_of(asked), row, count, bar)
+        let _ = terminal.put_str(mut g, e.cols - wide_of(keys), row, keys, bar)
         let typed: str = ask.clone()
         typed.push(e.input)
         terminal.set_cursor(mut g, std.num.min(from + wide_of(typed), e.cols - 1), row, true)
@@ -820,6 +835,35 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     }
     let _ = terminal.put_str_range(mut g, from, row, room, left, 0, left.len(), told)
     if e.prefs.infos == .Bottom { e.draw_infos(mut g, row, bar) }
+}
+
+/// Where a line of the welcome starts.
+@derive(Copy)
+pub struct Spot { pub col: u64, pub row: u64 }
+
+/// Where the parts of the window that the panel moves are, in columns.
+pub struct Places {
+    /// The text, with the numbers of its lines.
+    pub text: u64,
+    /// The start and the end of the title, the same when it does not show.
+    pub title: (u64, u64),
+    /// The infos of the top row, up to its end.
+    pub infos: u64,
+    /// The bottom row, when it shows: its start, and that of what stays at its right.
+    pub foot: Option<(u64, u64)>,
+    /// The drop of the welcome, then its lines.
+    pub welcome: Vec<Spot>,
+}
+
+pub fn Editor.places(e: Editor) -> Places {
+    let (_, from, to, infos) = e.top_row()
+    let foot: Option<(u64, u64)> = .None
+    if e.foot() == 1 {
+        let from = e.foot_from()
+        let right = if !(e.prompt is .None) { e.cols - wide_of(e.asked(e.cols - from).2) } else if e.prefs.infos == .Bottom { e.infos_col() } else { e.cols }
+        foot = .Some((from, right))
+    }
+    Places { text: e.gutter(), title: (from, to), infos, foot, welcome: e.welcome_spots() }
 }
 
 /// What takes the mouse on the top row, in columns: the end of the menus or of the buttons that stand for them, the start and the end of
@@ -887,7 +931,7 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
         let x = x_of(e.doc.lines[e.cur.line], e.cur.col)
         terminal.set_cursor(mut g, std.num.min(gut + x - e.left, e.cols - 1), head + e.cur.line - top, true)
     }
-    if e.is_blank() && e.menu is .None { e.draw_welcome(mut g) }
+    e.draw_welcome(mut g)
     if !e.floating { e.draw_sheets(mut g) } else if e.menu.is_some() || e.panel != .None || e.side_has_keys() { terminal.set_cursor(mut g, 0, 0, false) }
     if e.foot() == 1 { e.draw_bar(mut g) }
 }

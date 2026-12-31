@@ -22,27 +22,111 @@ test "the panel turns from where it is" {
     assert slide_turn(.Some(s), false, 0) is .None
 }
 
-test "the text reaches its final gutter in both directions" {
+/// A window `cols` wide, as it was last drawn.
+priv fn slide_face(mut editor: encre.Editor, cols: u64) -> Face {
+    editor.cols = cols
+    editor.in_window = true
+    editor.floating = true
+    editor.prefs.folder_width = 30
+    editor.prefs.infos = .Bottom
+    let face = pointer_face()
+    face.places = editor.places()
+    face
+}
+
+/// F4 at `now`, before the next draw.
+priv fn slide_key(mut face: Face, mut editor: encre.Editor, now: u64) needs { std.sys.Fs } {
+    editor.key(terminal.KEY_F1 + 3, 0)
+    face.flip(editor, now)
+}
+
+/// Where the parts are drawn at `now`, in columns: the text, the end of the title, the bottom row,
+/// then the welcome.
+priv fn slide_parts(mut face: Face, now: u64) -> Vec<f32> {
+    if face.slide is .Some(s) { let _ = face.move_on(s, now) }
+    let to: view encre.Places = face.places
+    let w = face.pane.metrics.cell_w
+    let out = [to.text.to_f32() + face.away.text * face.left / w, to.title.1.to_f32() + face.away.title * face.left / w]
+    if to.foot is .Some((from, _)) { out.push(from.to_f32() + face.away.foot * face.left / w) }
+    for i in 0..to.welcome.len() { out.push(to.welcome[i].col.to_f32() + face.away.of_line(i) * face.left / w) }
+    out
+}
+
+priv fn near(a: Vec<f32>, b: Vec<f32>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if (a[i] - b[i]).abs() > 0.01 { return false } }
+    true
+}
+
+test "each part goes from its place before to its place after" {
     provide { std.sys.MemFs } {
-        for (cols, expected) in [(180u64, 15u64), (100u64, 30u64)] {
-            let editor = encre.Editor.new("Un texte", "a.md", cols, 30)
-            editor.in_window = true
-            editor.prefs.folder_width = 30
-            let face = pointer_face()
-            let closed = editor.gutter()
-            editor.key(terminal.KEY_F1 + 3, 0)
-            assert editor.gutter() - closed == expected
-            face.flip(editor, closed, 0)
-            let .Some(opening) = face.slide else { assert false; return }
-            let travel = expected.to_f32() * face.pane.metrics.cell_w
-            assert opening.text_offset(opening.at(0), face.slide_text) == -travel
-            assert opening.text_offset(opening.at(SLIDE_NS), face.slide_text) == 0.0
-            let open = editor.gutter()
-            editor.key(terminal.KEY_F1 + 3, 0)
-            face.flip(editor, open, SLIDE_NS)
-            let .Some(closing) = face.slide else { assert false; return }
-            assert closing.text_offset(closing.at(SLIDE_NS), face.slide_text) == travel
-            assert closing.text_offset(closing.at(2 * SLIDE_NS), face.slide_text) == 0.0
+        // The text in the middle, then not; then the welcome, with an even and an odd width.
+        for (name, cols, wide) in [("a.md", 180u64, 30u64), ("a.md", 100u64, 30u64), ("", 130u64, 28u64), ("", 130u64, 29u64)] {
+            let editor = encre.Editor.new(if name.is_empty() { "" } else { "Un texte" }, name, cols, 30)
+            let face = slide_face(mut editor, cols)
+            editor.prefs.folder_width = wide
+            let closed = slide_parts(mut face, 0)
+            assert closed.len() == if name.is_empty() { 8 } else { 3 }
+            slide_key(mut face, mut editor, 0)
+            let landed = editor.places()
+            assert landed.title.1.to_f32() > closed[1] && landed.text.to_f32() > closed[0]
+            assert near(slide_parts(mut face, 0), closed)
+            let half = slide_parts(mut face, SLIDE_NS / 2)
+            let open = slide_parts(mut face, SLIDE_NS)
+            assert open[0] == landed.text.to_f32() && open[1] == landed.title.1.to_f32()
+            for i in 0..open.len() { assert (half[i] - (closed[i] + (open[i] - closed[i]) * 0.875)).abs() < 0.01 }
+            face.stop_slide()
+            face.shelf = editor.shelf()
+            slide_key(mut face, mut editor, SLIDE_NS)
+            assert near(slide_parts(mut face, SLIDE_NS), open)
+            assert slide_parts(mut face, 2 * SLIDE_NS) == closed
         }
+    }
+}
+
+test "each part turns from where it is" {
+    provide { std.sys.MemFs } {
+        for name in ["a.md", ""] {
+            let editor = encre.Editor.new(if name.is_empty() { "" } else { "Un texte" }, name, 130, 30)
+            let face = slide_face(mut editor, 130)
+            let closed = slide_parts(mut face, 0)
+            slide_key(mut face, mut editor, 0)
+            let third = SLIDE_NS / 3
+            let there = slide_parts(mut face, third)
+            slide_key(mut face, mut editor, third)
+            assert near(slide_parts(mut face, third), there)
+            let after = slide_parts(mut face, third + SLIDE_NS / 4)
+            for i in 0..after.len() { assert after[i] < there[i] && after[i] >= closed[i] }
+            // Once more, before it is drawn.
+            slide_key(mut face, mut editor, third + SLIDE_NS / 4)
+            assert near(slide_parts(mut face, third + SLIDE_NS / 4), after)
+            slide_key(mut face, mut editor, third + SLIDE_NS / 4)
+            assert slide_parts(mut face, 3 * SLIDE_NS) == closed
+        }
+    }
+}
+
+test "over the text, only the panel and the title it would cover move" {
+    provide { std.sys.MemFs } {
+        for name in ["a.md", ""] {
+            let editor = encre.Editor.new(if name.is_empty() { "" } else { "Un texte" }, name, 64, 30)
+            let face = slide_face(mut editor, 64)
+            let closed = slide_parts(mut face, 0)
+            slide_key(mut face, mut editor, 0)
+            assert face.slide.is_some() && face.away.title < 0.0
+            let half = slide_parts(mut face, SLIDE_NS / 2)
+            for i in 0..closed.len() { if i != 1 { assert half[i] == closed[i] } }
+        }
+    }
+}
+
+test "a title cut for its new room keeps its last letters in place" {
+    provide { std.sys.MemFs } {
+        let editor = encre.Editor.new("Un texte", "un nom de fichier vraiment beaucoup trop long pour tenir à côté du panneau.md", 100, 30)
+        let face = slide_face(mut editor, 100)
+        let (start, end) = face.places.title
+        slide_key(mut face, mut editor, 0)
+        let (from, to) = face.places.title
+        assert to - from < end - start && (slide_parts(mut face, 0)[1] - end.to_f32()).abs() < 0.01
     }
 }

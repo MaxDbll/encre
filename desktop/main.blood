@@ -42,7 +42,11 @@ struct Face {
     leaving: Option<encre.Shelf> = .None,
     slide: Option<Slide> = .None,
     shown: f32 = 1.0,
-    slide_text: f32 = 0.0,
+    /// How much of the slide is left, how far each part was as it started, and the places it leads to:
+    /// those of the last draw.
+    left: f32 = 0.0,
+    away: Away = Away {},
+    places: encre.Places,
     /// Whether the mouse is on its edge, which then has a line.
     edged: bool = false,
     /// Where the drop of the welcome page is, when it shows.
@@ -136,6 +140,7 @@ fn Face.new(metrics: ui.terminal.CellMetrics, points: u64, system_bold: u8, font
         pane: ui.terminal.PaneState.new(size.rows, size.cols, .Dark), screen: new_screen(size),
         capped, size: points, system_bold,
         top: ui.terminal.PaneState.new(1, size.cols, .Dark), line: new_screen(row),
+        places: encre.Places { text: 0, title: (0, 0), infos: 0, foot: .None, welcome: [] },
         cell: (0, 0),
         tip_words: ("", ""),
     }
@@ -199,27 +204,29 @@ priv fn draw_body(face: Face, mut view: ui.View<u8>) {
             })
         }
     }
-    if face.drop is .Some(place) { view.col("drop", ui.Box.fill()) { mut view => draw_drop(face, place, mut view) } }
     if !face.table_edges.is_empty() {
         let over = view.style(ui.Style { overlay: true, blocks_input: false })
         view.col("table edges", ui.Box.fill().with_style(over)) { mut view => draw_table_edges(face, mut view) }
     }
 }
 
+/// The top row. It has the background of the pane, whose row 0 is blank under it.
+priv fn draw_band(face: Face, mut view: ui.View<u8>) {
+    view.col("band", ui.Box { h: .Fixed { pt: band_of(face.pane.metrics) } }) { mut view =>
+        ui.terminal.view_pane(face.top, mut view)
+    }
+    if !face.letters.top.is_empty() { view.col("top letters", ui.Box.fill()) { mut view => draw_letters(face, face.letters.top, face.top.metrics, mut view) } }
+}
+
 priv fn draw(face: Face, mut view: ui.View<u8>) {
     // The library makes letters thinner or thicker after the ground it knows under them.
     let ground = view.style(ui.Style { bg: .Some(of(face.pane.theme.bg)), clip_children: true })
     view.stack("window", ui.Box.fill().with_style(ground)) { mut view =>
-        // Keep the text at its final width and slide the whole drawing.
-        let shift = if face.slide is .Some(s) { s.text_offset(face.shown, face.slide_text) } else { 0.0 }
-        view.col("text passage", ui.Box { w: .Fixed { pt: face.width + shift }, h: .Fill, align: .End }) { mut view =>
-            view.stack("text", ui.Box.fixed(face.width, face.height)) { mut view => draw_body(face, mut view) }
+        if face.slide.is_some() { draw_parts(face, mut view) } else {
+            view.stack("text", ui.Box.fill()) { mut view => draw_body(face, mut view) }
+            if face.drop is .Some(place) { view.col("drop", ui.Box.fill()) { mut view => draw_drop(face, place, mut view) } }
+            draw_band(face, mut view)
         }
-        // It has the background of the pane, whose row 0 is blank under it.
-        view.col("band", ui.Box { h: .Fixed { pt: band_of(face.pane.metrics) } }) { mut view =>
-            ui.terminal.view_pane(face.top, mut view)
-        }
-        if !face.letters.top.is_empty() { view.col("top letters", ui.Box.fill()) { mut view => draw_letters(face, face.letters.top, face.top.metrics, mut view) } }
         // The pictures are above the text: only what is laid on top goes over them.
         let above = ui.Box.fill().with_style(view.style(ui.Style { overlay: true, blocks_input: false }))
         if face.rail.light > 0.0 { view.col("rail", above) { mut view => draw_rail(face, mut view) } }
@@ -258,6 +265,7 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     editor.look_for_picture()
     editor.draw(mut face.screen.grid)
     face.drop = editor.drop_place()
+    face.places = editor.places()
     face.table_edges = editor.take_table_edges()
     terminal.clear_rect(mut face.screen.grid, ui.tokens.Area { x: 0, y: 0, w: size.cols.to_u16(), h: 1 }, terminal.default_style())
     face.line.fit(size.cols.to_u16(), 1)
@@ -489,7 +497,6 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
             } else if mouse.on_shelf(mut editor, face, event, now) is .Some(changed) {
                 if changed { face.stop_slide(); redraw = true }
             } else {
-                let was_gutter = editor.gutter()
                 let era = editor.era
                 if face.slide.is_some() {
                     if event.kind == ui.engine.EV_COMMIT { editor.side_typing(.None) }
@@ -504,7 +511,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                     if editor.wants_fonts() { fill_fonts(mut editor) }
                     let side = editor.take_side_change()
                     if side is .Some(.Flip) && editor.prefs.glide && editor.era == era && mouse.edge.is_none() {
-                        face.flip(editor, was_gutter, std.sys.Clock.now())
+                        face.flip(editor, std.sys.Clock.now())
                     } else if face.slide.is_some() && (side.is_some() || editor.era != era || !editor.prefs.glide) {
                         face.stop_slide()
                     }
@@ -573,12 +580,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
             if s.ended(now) {
                 face.stop_slide()
                 true
-            } else {
-                let shown = s.at(now)
-                let moved = shown != face.shown
-                face.shown = shown
-                moved
-            }
+            } else { face.move_on(s, now) }
         } else { false }
         let glides = face.moving.is_some()
         if redraw || changed {
