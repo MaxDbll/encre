@@ -4,12 +4,9 @@ namespace encre_desktop
 
 /// The rows of a step of the wheel.
 priv const STEP: f32 = 3.0
-/// The time in which about a third of the way is left, after a step and as the text settles. A step
-/// takes about 120 ms.
-priv const PACE_NS: f32 = 25_000_000.0
-priv const SOFT_NS: f32 = 50_000_000.0
-/// A way shorter than this has ended, in rows: about a dot.
-priv const NEAR: f32 = 0.025
+/// How long the text takes to go where the last step leads, and to settle after the fingers.
+priv const STEP_NS: u64 = 120_000_000
+priv const SETTLE_NS: u64 = 180_000_000
 /// Without a move for this long, the fingers have left the touchpad.
 priv const QUIET_NS: u64 = 120_000_000
 
@@ -22,10 +19,11 @@ struct Roll {
     on: bool = false,
     /// How much of the first row is hidden, from 0 to 1.
     part: f32 = 0.0,
-    /// The rows still to go at `since`, down when more than 0.
-    left: f32 = 0.0,
+    /// The rows there were to go at `since`, down when more than 0, in how long, and those still to go.
+    way: f32 = 0.0,
     since: u64 = 0,
-    soft: bool = false,
+    time: u64 = STEP_NS,
+    left: f32 = 0.0,
     fingers: Fingers = .Gone,
     /// Whether the text has moved, and by a row or more, which the editor has to draw.
     moved: bool = false,
@@ -40,20 +38,20 @@ struct Roll {
 
 /// A step of the wheel. The other way, the text turns back from where it is.
 fn Roll.step(mut r: Roll, down: bool, now: u64) {
-    let way = if down { STEP } else { -STEP }
-    r.left = way + if r.left * way > 0.0 { r.left } else { r.part.round() - r.part }
+    let more = if down { STEP } else { -STEP }
+    r.head_for(more + if r.left * more > 0.0 { r.left } else { r.part.round() - r.part }, STEP_NS, now)
+}
+
+priv fn Roll.head_for(mut r: Roll, way: f32, time: u64, now: u64) {
+    r.way = way
+    r.left = way
+    r.time = time
     r.since = now
-    r.soft = false
     r.fingers = .Gone
 }
 
 /// Sends the text to the nearest row.
-fn Roll.settle(mut r: Roll, now: u64) {
-    r.left = r.part.round() - r.part
-    r.since = now
-    r.soft = true
-    r.fingers = .Gone
-}
+fn Roll.settle(mut r: Roll, now: u64) { r.head_for(r.part.round() - r.part, SETTLE_NS, now) }
 
 /// What the fingers do, as the system tells it. Without a word from it, they are down until it is quiet.
 fn Roll.touch(mut r: Roll, phase: ui.ScrollPhase, momentum: ui.ScrollPhase, now: u64) {
@@ -69,9 +67,9 @@ fn Roll.due(mut r: Roll, now: u64) -> f32 {
     if r.fingers == .Loose && now.saturating_sub(r.last) >= QUIET_NS { r.settle(now) }
     if r.left == 0.0 { return 0.0 }
     let was = r.left
-    r.left = was * std.f32.exp(-(now.saturating_sub(r.since).to_f32()) / if r.soft { SOFT_NS } else { PACE_NS })
-    if r.left.abs() < NEAR { r.left = 0.0 }
-    r.since = now
+    // Steps in a row then make one even movement, which a curve that starts faster would not.
+    let rest = 1.0 - std.num.min(now.saturating_sub(r.since), r.time).to_f32() / r.time.to_f32()
+    r.left = r.way * rest * rest
     was - r.left
 }
 
@@ -139,7 +137,6 @@ priv fn Face.land(mut face: Face, mut editor: encre.Editor) {
     face.roll.left = 0.0
     face.roll.fingers = .Gone
     face.roll.turned = true
-    editor.rolling = false
     editor.land()
 }
 

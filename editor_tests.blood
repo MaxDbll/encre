@@ -548,3 +548,33 @@ test "a text on its way shows one more row, the bottom bar under it, and the cur
         }
     }
 }
+
+test "a text on its way crosses a picture, and the cursor waits on the line after it" {
+    provide { std.sys.MemFs } {
+        for (last, marks) in [(false, true), (false, false), (true, true)] {
+            let text = "ligne\nligne\n![i](i.png)"
+            if !last { for i in 0..30u64 { text.push("\nligne $i") } }
+            let e = Editor.new(text, "a.md", 60, 20)
+            e.in_window = true
+            e.prefs.marks = marks
+            e.cell_w = 10
+            e.cell_h = 20
+            // Eight rows tall.
+            e.pics.push(Pic { src: "i.png", wide: 0, state: .Ready, why: "", w: 100, h: 160, cols: 0, rows: 0, placed: false })
+            let g = terminal.new_grid(60, 20)
+            e.draw(mut g)
+            assert e.height(2) == 9
+            for row in 1..16u64 {
+                e.rolling = true
+                let more = e.roll(true)
+                assert more == (!last || row < 3)
+                e.land()
+                e.draw(mut g)
+                // It never comes back.
+                let line = if row < 3 { row } else if row < 11 { 2u64 } else { row - 8 }
+                if !last { assert e.top == line && e.skip == row - e.top - if row < 11 { 0 } else { 8 } } else { assert e.top == std.num.min(row, 2) && e.skip == 0 }
+                assert g.cursor_visible && (last || e.cur.line == if row > 2 && row < 11 { 3u64 } else { line })
+            }
+        }
+    }
+}
