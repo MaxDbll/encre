@@ -157,7 +157,7 @@ test "no step of the wheel is lost, whichever way it turns" {
         assert !face.roll.on && height_at(face, mut editor) == rows
     }
     // Two at once, then five lines of a fast wheel on macOS.
-    assert face.roll.steps(768) == 2 && face.roll.steps(-384) == 1 && Roll {}.steps(-3200) == 5 && Roll {}.steps(64) == 1
+    assert Roll { notch: 384 }.steps(768) == 2 && Roll { notch: 384 }.steps(-384) == 1 && Roll {}.steps(-3200) == 5 && Roll {}.steps(64) == 1
 }
 
 test "a touchpad moves the text dot for dot, which then settles on the nearest row" {
@@ -167,7 +167,8 @@ test "a touchpad moves the text dot for dot, which then settles on the nearest r
     let mods = ui.engine.WHEEL_PRECISE
     let far: f32 = 0.0
     for (i, points) in [(0u64, 3i32), (1u64, 11i32), (2u64, 40i32), (3u64, -9i32)] {
-        far += points.to_f32()
+        // Dots, but on Windows, which counts in lines.
+        far += fine_rows(-points * 16, cell, std.os.target()) * cell
         assert face.wheel(mut editor, mouse, scroll_event(-points * 16, mods), START + i * 8 * MS)
         assert (height_at(face, mut editor) * cell - far).abs() < 0.01
     }
