@@ -41,6 +41,7 @@ struct Face {
     cell: (u64, u64),
     lit: u64 = 0,
     focused: bool = true,
+    typing: Typing = Typing {},
 }
 
 priv fn new_screen(size: vt.GridSize) -> terminal.Screen {
@@ -197,6 +198,11 @@ priv fn draw(face: Face, mut view: ui.View<u8>) {
             for i in 0..face.sheets.len() {
                 view.col("sheet$i", above) { mut view => draw_sheet(face, face.sheets[i], coat, mut view) }
             }
+        }
+        if !face.typing.text.is_empty() {
+            let coat = coat_of(face.pane.theme, face.look == .Light)
+            // Over the sheets too: it may go in the search of one.
+            view.col("typing", above) { mut view => draw_typing(face, coat, mut view) }
         }
     }
 }
@@ -356,6 +362,7 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
         render(mut face, editor, mut scene, mut window, false)
         // macOS forgets to show a window whose program is given a file before its first draw.
         if std.os.macos() { window.set_visible(true) }
+        face.typing.tell(mut window, typing_place(face.pane.metrics, face.cell, face.sheets.view_of()))
         editor.remember()
         encre.Courier.leave(std.mem.replace(mut courier, edit(mut editor, mut keeper, mut daylight, mut face, mut window, mut scene, move events, early)))
         editor.keep_place()
@@ -408,7 +415,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                 // Back from the settings of the system, maybe.
                 if face.focused { daylight.next = 0 }
                 face.pane.handle_input(.Focus(face.focused), now, mut actions)
-            } else if input(mut editor, mut mouse, face.pane.metrics, window, event, now) {
+            } else if input(mut editor, mut mouse, mut face.typing, face.pane.metrics, mut window, event, now) {
                 respond(mut editor, mut keeper, window)
                 if editor.wants_fonts() { fill_fonts(mut editor) }
                 redraw = true
@@ -469,6 +476,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let glides = face.moving.is_some()
         if redraw || changed {
             draw_editor(mut editor, mut face, now, mut actions)
+            face.typing.tell(mut window, typing_place(face.pane.metrics, face.cell, face.sheets.view_of()))
             editor.remember()
         } else if glides { face.moving = face.glide.at(now) }
         let light = face.rail.at(now)

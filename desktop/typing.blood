@@ -1,0 +1,85 @@
+/// What the keyboard writes on macOS beyond a key for a letter: the signs of Option, the accents of a
+/// dead key, and the languages written with an input method. The window tells the system where the
+/// text goes, and the system then gives the text itself, in line with the other keys.
+namespace encre_desktop
+
+/// The text the system still composes, as `^` before the letter it goes on.
+struct Typing {
+    text: str = "",
+    /// Where the system's cursor is in it, in bytes.
+    caret: u64 = 0,
+    /// Where the system was last told that the text goes, `None` when it has to be told again.
+    told: Option<ui.Rect> = .None,
+}
+
+/// What a character given by the system writes. Its private characters are the codes of our keys, and
+/// a new line is the one of Enter.
+fn written(scalar: u32) -> Option<u32> {
+    if scalar == 10 || scalar == 13 { .Some(terminal.KEY_ENTER) }
+    else if scalar < 32 || scalar == 127 || (scalar >= 0xE000 && scalar <= 0xF8FF) { .None }
+    else { .Some(scalar) }
+}
+
+fn write_text(mut editor: encre.Editor, text: str) needs { std.sys.Fs } {
+    for scalar in text.chars() { if written(scalar) is .Some(code) { editor.key(code, 0) } }
+}
+
+/// Takes what the system composes now. It may have gone since the event.
+fn Typing.compose(mut t: Typing, text: str, caret: i32) {
+    t.text = text.clone()
+    t.caret = std.num.min(std.num.max(caret, 0).to_u64(), text.len())
+    // The text may be newer than the event: never inside a character.
+    while t.caret > 0 && t.caret < text.len() && text.byte(t.caret) & 0xC0 == 0x80 { t.caret -= 1 }
+}
+
+/// Whether what is composed has to be written before this event: a click or a shortcut would leave it
+/// behind, or carry it elsewhere.
+fn Typing.must_settle(t: Typing, event: ui.engine.HostEvent) -> bool {
+    !t.text.is_empty() && (event.kind == ui.engine.EV_KEY || event.kind == ui.engine.EV_DOWN)
+}
+
+/// Writes what is composed, and has the system forget it.
+fn Typing.settle(mut t: Typing, mut editor: encre.Editor, mut window: ui.Window) needs { std.sys.Fs, ui.WindowHost } {
+    t.text = ""
+    t.caret = 0
+    // What was just written is no longer there: its own event comes later.
+    write_text(mut editor, ui.field_ime_text(window.host_handle(), ui.engine.HostEvent { kind: ui.engine.EV_PREEDIT, mods: 1, a: 0, b: 0, t_ns: 0 }))
+    let _ = window.set_ime_cursor(ui.ImeCursor.inactive())
+    if t.told is .Some(at) { let _ = window.set_ime_cursor(ui.ImeCursor.at(at, 0, 0)) }
+}
+
+/// Tells macOS where the text goes: it writes there, and opens its lists of characters beside it.
+/// Linux and Windows give every sign without this.
+fn Typing.tell(mut t: Typing, mut window: ui.Window, at: ui.Rect) needs { ui.WindowHost } {
+    if !std.os.macos() || t.told == .Some(at) { return }
+    if window.set_ime_cursor(ui.ImeCursor.at(at, 0, 0)) { t.told = .Some(at) }
+}
+
+/// Where the next letter goes: in the search of the highest menu, else at the cursor of the text.
+fn typing_place(metrics: ui.terminal.CellMetrics, cell: (u64, u64), sheets: [encre.Sheet]) -> ui.Rect {
+    let (w, h) = (metrics.cell_w, metrics.cell_h)
+    if sheets.len > 0 {
+        let s = sheets[sheets.len - 1]
+        if s.ask > 0 && s.cursor is .Some(col) {
+            // As `draw_sheet` places it.
+            let high = s.ask.to_f32() * h - 6.0
+            return ui.Rect.new(metrics.pad_x + (s.left + col).to_f32() * w, metrics.pad_y + s.top.to_f32() * h + (high - h) / 2.0, BAR, h)
+        }
+    }
+    ui.Rect.new(metrics.pad_x + cell.0.to_f32() * w, metrics.pad_y + cell.1.to_f32() * h, BAR, h)
+}
+
+/// What is composed, underlined over the place where it will be written.
+priv fn draw_typing(face: Face, coat: Coat, mut view: ui.View<u8>) {
+    let metrics = face.pane.metrics
+    let at = typing_place(metrics, face.cell, face.sheets.view_of())
+    let text = face.typing.text
+    let wide = columns(text).to_f32() * metrics.cell_w
+    let x = std.num.max(std.num.min(at.x, face.width - wide - metrics.pad_x), metrics.pad_x)
+    let ground = if face.sheets.is_empty() { of(face.pane.theme.bg) } else { coat.sheet }
+    let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(x, at.y, wide + BAR, at.h), fill: ground })
+    write(face, mut view, text, x, at.y, at.h, coat.text, false)
+    let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(x, at.y + at.h - 2.0, wide, 1.0), fill: coat.text })
+    let caret = x + columns(text[0..face.typing.caret]).to_f32() * metrics.cell_w
+    let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(caret, at.y, BAR, at.h), fill: of(face.pane.theme.cursor) })
+}

@@ -1,0 +1,104 @@
+namespace encre_desktop
+
+priv const SYSTEMS: [std.os.Os; 3] = [.Linux, .Windows, .MacOs]
+
+priv fn event_of(kind: u32, mods: u32, a: i32, b: i32) -> ui.engine.HostEvent { ui.engine.HostEvent { kind, mods, a, b, t_ns: 0 } }
+
+test "the signs that macOS gives as text are written, in the text and in what is asked" {
+    provide { std.sys.MemFs } {
+        let editor = encre.Editor.new("", "a.txt", 40, 10)
+        editor.in_window = true
+        // One event may bring several characters: a dead key before a letter it does not go on.
+        let given: [str; 7] = ["|", "~", "\\", "·", "ê", "^x", "日本"]
+        for text in given { write_text(mut editor, text) }
+        assert editor.doc.lines[0] == "|~\\·ê^x日本"
+        // The search at the bottom, then the list of commands.
+        let opens: [(u32, u8); 2] = [('f', 0), ('p', terminal.MOD_SHIFT)]
+        for (key, shift) in opens {
+            editor.key(key, terminal.MOD_CTRL | shift)
+            write_text(mut editor, "|~")
+            assert editor.doc.lines[0] == "|~\\·ê^x日本"
+            if key == 'f' { assert editor.input == "|~" }
+            editor.key(terminal.KEY_ESCAPE, 0)
+        }
+    }
+}
+
+test "text and keys stay in order" {
+    provide { std.sys.MemFs } {
+        let editor = encre.Editor.new("", "a.txt", 40, 10)
+        editor.in_window = true
+        write_text(mut editor, "a~")
+        editor.key(terminal.KEY_LEFT, 0)
+        write_text(mut editor, "|")
+        editor.key(terminal.KEY_BACKSPACE, 0)
+        write_text(mut editor, "é")
+        editor.key(terminal.KEY_END, 0)
+        write_text(mut editor, "\n#")
+        assert editor.doc.lines.len() == 2 && editor.doc.lines[0] == "aé~" && editor.doc.lines[1] == "#"
+    }
+}
+
+test "what the system writes is never taken for one of our keys" {
+    let keys: [u32; 5] = [terminal.KEY_LEFT, terminal.KEY_DELETE, terminal.KEY_F1, 0xF8FF, 0xE000]
+    for key in keys { assert written(key) is .None }
+    assert written(27) is .None && written(127) is .None && written(9) is .None
+    assert written('\n') == .Some(terminal.KEY_ENTER) && written('[') == .Some('[') && written(0x1F600) == .Some(0x1F600u32)
+}
+
+test "a dead key waits, then a key or a click writes it first" {
+    let t = Typing {}
+    let key = event_of(ui.engine.EV_KEY, 1, 's', 0)
+    let click = event_of(ui.engine.EV_DOWN, 0, 0, 0)
+    assert !t.must_settle(key) && !t.must_settle(click)
+    t.compose("^", 1)
+    assert t.text == "^" && t.caret == 1
+    assert t.must_settle(key) && t.must_settle(click)
+    // Its own text, the release of its key and the mouse that moves leave it.
+    let others: [u32; 5] = [ui.engine.EV_COMMIT, ui.engine.EV_PREEDIT, ui.engine.EV_KEY_UP, ui.engine.EV_MOVE, ui.engine.EV_TEXT]
+    for kind in others { assert !t.must_settle(event_of(kind, 0, 0, 0)) }
+    // The cursor stays in the text, and between two characters.
+    t.compose("日本", 4)
+    assert t.caret == 3
+    t.compose("日", 9)
+    assert t.caret == 3
+    t.compose("日", -1)
+    assert t.caret == 0
+    t.compose("", 0)
+    assert !t.must_settle(key)
+}
+
+test "each system keeps its keys" {
+    // The marks of the host: Command, or Ctrl elsewhere, is 1, Shift 2, Option or Alt 4, and Ctrl on macOS 8.
+    let named: [(i32, u32); 4] = [
+        (ui.engine.HOST_KEY_LEFT, terminal.KEY_LEFT), (ui.engine.HOST_KEY_UP, terminal.KEY_UP),
+        (ui.engine.HOST_KEY_ENTER, terminal.KEY_ENTER), (ui.engine.HOST_KEY_BACKSPACE, terminal.KEY_BACKSPACE),
+    ]
+    for system in SYSTEMS {
+        for (a, code) in named {
+            assert editor_key(event_of(ui.engine.EV_KEY, 4, a, 0), system) == .Some((code, terminal.MOD_ALT))
+            assert editor_key(event_of(ui.engine.EV_KEY, 1, a, 0), system) == .Some((code, terminal.MOD_CTRL))
+        }
+        assert editor_key(event_of(ui.engine.EV_KEY, 1, 's', 0), system) == .Some(('s', terminal.MOD_CTRL))
+        assert editor_key(event_of(ui.engine.EV_KEY, 0, ui.engine.HOST_KEY_SPACE, 0), system) == .Some((' ', 0u8))
+        // Format, where it comes as a key.
+        assert editor_key(event_of(ui.engine.EV_KEY, 6, 'f', 0), system) == .Some(('f', terminal.MOD_ALT | terminal.MOD_SHIFT))
+        // The text of an input method is not read here: its marks are not those of the keys.
+        assert editor_key(event_of(ui.engine.EV_COMMIT, 1, 1, '~'), system) is .None
+        assert editor_key(event_of(ui.engine.EV_PREEDIT, 1, 1, 1), system) is .None
+        let mac = system == .MacOs
+        assert editor_key(event_of(ui.engine.EV_TEXT, 4, 0, 'x'), system) == .Some(('x', if mac { 0u8 } else { terminal.MOD_ALT }))
+        assert editor_key(event_of(ui.engine.EV_KEY, 8, 'a', 0), system) == (if mac { .Some(('a', terminal.MOD_CTRL)) } else { .None })
+        assert editor_key(event_of(ui.engine.EV_KEY, 4, ui.engine.HOST_KEY_SPACE, 0), system) == .Some(if mac { (0xA0u32, 0u8) } else { (32u32, terminal.MOD_ALT) })
+    }
+}
+
+test "the next letter goes to the cursor of the text, or of the search over it" {
+    let metrics = ui.terminal.CellMetrics { cell_w: 8.0, cell_h: 16.0, ..ui.terminal.CellMetrics.default_mono() }
+    let (x, y) = (metrics.pad_x, metrics.pad_y)
+    assert typing_place(metrics, (3, 2), []) == ui.Rect.new(x + 24.0, y + 32.0, BAR, 16.0)
+    let menu = encre.Sheet { left: 4, top: 1, wide: 20, ask: 0, lines: [] }
+    assert typing_place(metrics, (3, 2), [menu]) == ui.Rect.new(x + 24.0, y + 32.0, BAR, 16.0)
+    let search = encre.Sheet { left: 4, top: 1, wide: 20, ask: 2, lines: [], cursor: .Some(5) }
+    assert typing_place(metrics, (3, 2), [search]) == ui.Rect.new(x + 72.0, y + 16.0 + 5.0, BAR, 16.0)
+}

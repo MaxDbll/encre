@@ -36,8 +36,9 @@ priv fn key_code(key: vt.Key) -> Option<u32> {
     }
 }
 
-fn editor_key(event: ui.engine.HostEvent) -> Option<(u32, u8)> {
-    let mods = ui.terminal.mods_from_host(event.mods)
+fn editor_key(event: ui.engine.HostEvent, system: std.os.Os) -> Option<(u32, u8)> {
+    let mac = system == .MacOs
+    let mods = ui.terminal.mods_from_host_for(event.mods, if mac { .MacOs } else { .Other })
     if event.kind == ui.engine.EV_TEXT {
         // The native host has already applied the keyboard layout and the text modifiers.
         let code = event.b
@@ -46,7 +47,7 @@ fn editor_key(event: ui.engine.HostEvent) -> Option<(u32, u8)> {
         }
         // On Linux, Alt with a letter comes here too, and it is a key. AltGr is another key, which `mods` leaves out.
         let letter = std.text.Char.check(code.to_u32()) is .Some(c) && std.text.is_alphabetic(c)
-        return .Some((code.to_u32(), if mods.alt && letter && !std.os.macos() { modifiers(mods) } else { 0u8 }))
+        return .Some((code.to_u32(), if mods.alt && letter && !mac { modifiers(mods) } else { 0u8 }))
     }
     if event.kind != ui.engine.EV_KEY { return .None }
     let .Some(key) = ui.terminal.key_from_host(event.a, mods) else { return .None }
@@ -54,7 +55,9 @@ fn editor_key(event: ui.engine.HostEvent) -> Option<(u32, u8)> {
         // The matching text event supplies the character.
         return .None
     }
-    if mods.super_key && !std.os.macos() { return .None }
+    if mods.super_key && !mac { return .None }
+    // On macOS, Space always comes as a key. With Option it writes a space that does not break.
+    if mac && event.a == ui.engine.HOST_KEY_SPACE && mods.alt && !mods.ctrl && !mods.super_key { return .Some((0xA0u32, 0u8)) }
     let .Some(code) = key_code(key) else { return .None }
     .Some((code, modifiers(mods) | if mods.super_key { terminal.MOD_CTRL } else { 0u8 }))
 }
@@ -91,19 +94,26 @@ fn mouse_event(mut mouse: Mouse, event: ui.engine.HostEvent, metrics: ui.termina
     }
 }
 
-priv fn input(mut editor: encre.Editor, mut mouse: Mouse, metrics: ui.terminal.CellMetrics, window: ui.Window, event: ui.engine.HostEvent, now: u64) -> bool needs { std.sys.Fs, ui.WindowHost } {
+priv fn input(mut editor: encre.Editor, mut mouse: Mouse, mut typing: Typing, metrics: ui.terminal.CellMetrics, mut window: ui.Window, event: ui.engine.HostEvent, now: u64) -> bool needs { std.sys.Fs, ui.WindowHost } {
     if event.kind == ui.engine.EV_QUIT {
         editor.request_close()
         return true
     }
-    if editor_key(event) is .Some((code, mods)) {
+    if typing.must_settle(event) { typing.settle(mut editor, mut window) }
+    if editor_key(event, std.os.target()) is .Some((code, mods)) {
         editor.key(code, mods)
         return true
     }
     if event.kind == ui.engine.EV_COMMIT {
         let text = ui.field_ime_text(window.host_handle(), event)
-        for scalar in text.chars() { editor.key(scalar, 0) }
-        return !text.is_empty()
+        let composed = !typing.text.is_empty()
+        typing.compose("", 0)
+        write_text(mut editor, text)
+        return composed || !text.is_empty()
+    }
+    if event.kind == ui.engine.EV_PREEDIT {
+        typing.compose(ui.field_ime_text(window.host_handle(), event), event.a)
+        return true
     }
     if event.kind == ui.engine.EV_DOWN && ui.engine.button_from_mods(event.mods) == .Right {
         let mods = ui.terminal.mods_from_host(event.mods)
