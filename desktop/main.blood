@@ -4,6 +4,8 @@ priv const WIDTH: f32 = 880.0
 priv const HEIGHT: f32 = 600.0
 /// The width of the cursor, as the pane draws it.
 priv const BAR: f32 = 2.0
+/// The rows of the drawing under those of the window. They show only while the text moves.
+priv const SPARE: u64 = 1
 
 /// What the window shows: the screen of the editor and the pane that draws it.
 struct Face {
@@ -16,6 +18,8 @@ struct Face {
     capped: bool,
     width: f32 = WIDTH,
     height: f32 = HEIGHT,
+    /// The rows of the window, without the spare one of the drawing.
+    rows: u64,
     /// The size of the text, in points.
     size: u64,
     font: str = "",
@@ -41,6 +45,7 @@ struct Face {
     /// The last panel drawing, while it goes out.
     leaving: Option<encre.Shelf> = .None,
     slide: Option<Slide> = .None,
+    roll: Roll = Roll {},
     shown: f32 = 1.0,
     /// How much of the slide is left, how far each part was as it started, and the places it leads to:
     /// those of the last draw.
@@ -134,11 +139,12 @@ priv fn Face.set_faces(mut face: Face, fonts: Faces) {
 }
 
 fn Face.new(metrics: ui.terminal.CellMetrics, points: u64, system_bold: u8, fonts: Faces, capped: bool) -> Face {
-    let size = below_band(metrics).grid_for(WIDTH, HEIGHT)
+    let seen = below_band(metrics).grid_for(WIDTH, HEIGHT)
+    let size = vt.GridSize.new(seen.rows + SPARE, seen.cols)
     let row = vt.GridSize.new(1, size.cols)
     let face = Face {
         pane: ui.terminal.PaneState.new(size.rows, size.cols, .Dark), screen: new_screen(size),
-        capped, size: points, system_bold,
+        capped, rows: seen.rows, size: points, system_bold,
         top: ui.terminal.PaneState.new(1, size.cols, .Dark), line: new_screen(row),
         places: encre.Places { text: 0, title: (0, 0), infos: 0, foot: .None, welcome: [] },
         cell: (0, 0),
@@ -173,7 +179,7 @@ priv fn Face.set_metrics(mut face: Face, metrics: ui.terminal.CellMetrics) {
 /// Fits the rows and columns to the window and to the size of the text.
 priv fn Face.fit(mut face: Face, window: ui.Window, now: u64, mut actions: Vec<ui.terminal.PaneAction>) needs { ui.WindowHost } {
     face.set_metrics(measure(window, false, face.size, face.spacing, face.pane.mono_face))
-    face.pane.handle_input(.Resize { width_pt: face.width, height_pt: face.height }, now, mut actions)
+    face.pane.handle_input(.Resize { width_pt: face.width, height_pt: face.height + SPARE.to_f32() * face.pane.metrics.cell_h }, now, mut actions)
     face.top.handle_input(.Resize { width_pt: face.width, height_pt: band_of(face.pane.metrics) }, now, mut actions)
 }
 
@@ -189,6 +195,8 @@ priv fn measure(window: ui.Window, headless: bool, points: u64, spacing: encre.S
     }
     let display = if window.window_display() is .Some(d) && d.scale > 0.0 { d.scale } else { 1.0 }
     metrics.scale_factor = if headless { 2.0 } else { display * window.ui_scale() }
+    // Rows of whole dots, or some would move by one dot more than the others.
+    metrics.cell_h = snap(metrics.scale_factor, metrics.cell_h)
     metrics
 }
 
@@ -222,7 +230,8 @@ priv fn draw(face: Face, mut view: ui.View<u8>) {
     // The library makes letters thinner or thicker after the ground it knows under them.
     let ground = view.style(ui.Style { bg: .Some(of(face.pane.theme.bg)), clip_children: true })
     view.stack("window", ui.Box.fill().with_style(ground)) { mut view =>
-        if face.slide.is_some() { draw_parts(face, mut view) } else {
+        if face.slide.is_some() { draw_parts(face, mut view) }
+        else if face.roll.on { draw_rolled(face, mut view) } else {
             view.stack("text", ui.Box.fill()) { mut view => draw_body(face, mut view) }
             if face.drop is .Some(place) { view.col("drop", ui.Box.fill()) { mut view => draw_drop(face, place, mut view) } }
             draw_band(face, mut view)
@@ -263,7 +272,9 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     editor.cell_w = std.num.max(1, (metrics.cell_w * metrics.scale_factor + 0.5).to_u64())
     editor.cell_h = std.num.max(1, (metrics.cell_h * metrics.scale_factor + 0.5).to_u64())
     editor.look_for_picture()
+    editor.spare = SPARE
     editor.draw(mut face.screen.grid)
+    face.rows = editor.rows
     face.drop = editor.drop_place()
     face.places = editor.places()
     face.table_edges = editor.take_table_edges()
@@ -287,7 +298,7 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
         face.lit = now + LIT_NS
         face.cell = cell
     }
-    if editor.prefs.glide && face.focused && face.slide.is_none() {
+    if editor.prefs.glide && face.focused && face.slide.is_none() && !face.roll.on {
         let to = Place { x: metrics.pad_x + cell.0.to_f32() * metrics.cell_w, y: metrics.pad_y + cell.1.to_f32() * metrics.cell_h }
         face.glide.send(to, editor.view(), now)
     } else { face.glide = Glide {} }
@@ -302,6 +313,7 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     face.shelf = editor.shelf()
     face.find_sheet_letters()
     face.rail.tell(editor.part(), now)
+    face.rail.row = editor.row_part()
 }
 
 /// What is under the cursor: the red of a title, the start of that red, or anything else.
@@ -378,7 +390,7 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
     face.pane.feed_deferred("\x1b[?1049h\x1b[5 q", now, mut actions)
     face.top.feed_deferred("\x1b[?1049h", now, mut actions)
     editor.cols = size.cols
-    editor.rows = size.rows
+    editor.rows = size.rows - SPARE
     let events = Vec.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let early: u64 = 0
     if std.os.macos() && !headless {
@@ -462,6 +474,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         if face.letters.wait(asking) is .Some(ms) { wait = std.num.min(wait, ms) }
         if face.letters.colors.wait(drawing.is_some()) is .Some(ms) { wait = std.num.min(wait, ms) }
         if face.moving.is_some() || face.slide.is_some() { wait = std.num.min(wait, GLIDE_FRAME) }
+        if face.roll.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
         if face.rail.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
         if tip_wait(face.tip, now) is .Some(ms) { wait = std.num.min(wait, ms) }
         let count = if waiting > 0 { std.mem.take(mut waiting) } else { window.poll(wait, mut events.view_of_mut()) }
@@ -471,6 +484,10 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         for index in 0..count {
             let event = events[index]
             tip_event(mut face, editor, mouse, event, now)
+            if ends_roll(event) {
+                face.roll.deaf = true
+                face.end_roll(mut editor)
+            }
             if event.kind == ui.engine.EV_RESIZE {
                 let width = event.a.to_f32() / 16.0
                 let height = event.b.to_f32() / 16.0
@@ -485,6 +502,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                     mouse.end_drag()
                     mouse.drop_edge(mut editor)
                     editor.end_mouse()
+                    if face.roll.fingers == .Down { face.roll.fingers = .Loose }
                     redraw = true
                 }
                 face.focused = event.kind == ui.engine.EV_FOCUS
@@ -494,6 +512,8 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                     if editor.reread_side() { redraw = true }
                 }
                 face.pane.handle_input(.Focus(face.focused), now, mut actions)
+            } else if face.wheel(mut editor, mut mouse, event, now) {
+                // What moved is drawn below.
             } else if mouse.on_shelf(mut editor, face, event, now) is .Some(changed) {
                 if changed { face.stop_slide(); redraw = true }
             } else {
@@ -526,7 +546,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         if editor.done { break }
         if std.os.macos() {
             let paths = mac_paths()
-            if !paths.is_empty() { tip_dismiss(mut face.tip); face.stop_slide(); open_paths(mut editor, paths); redraw = true }
+            if !paths.is_empty() { tip_dismiss(mut face.tip); face.stop_slide(); face.end_roll(mut editor); open_paths(mut editor, paths); redraw = true }
         }
         if count == 0 { editor.keep_size() }
         let old_size = face.pane.term.size()
@@ -542,6 +562,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         }
         if font_changed || editor.prefs.size != face.size || editor.prefs.spacing != face.spacing {
             face.stop_slide()
+            face.end_roll(mut editor)
             face.size = editor.prefs.size
             face.spacing = editor.prefs.spacing
             face.fit(window, now, mut actions)
@@ -585,6 +606,9 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
             } else { face.move_on(s, now) }
         } else { false }
         let glides = face.moving.is_some()
+        face.roll_on(mut editor, now)
+        let rolls = std.mem.take(mut face.roll.moved)
+        if std.mem.take(mut face.roll.turned) { redraw = true }
         if redraw || changed {
             draw_editor(mut editor, mut face, now, mut actions)
             face.typing.tell(mut window, typing_place(face.pane.metrics, face.cell, face.sheets.view_of(), field_place(face.pane.metrics, face.shelf)))
@@ -600,11 +624,12 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let lines = edged != face.edged
         face.edged = edged
         tip_tick(mut face.tip, now)
-        if redraw || changed || tip_was != tip_shown(face.tip) || glides || slides || fades || lines || face.pane.dirty || face.pane.has_pending_media_sync() {
+        if redraw || changed || tip_was != tip_shown(face.tip) || glides || slides || rolls || fades || lines || face.pane.dirty || face.pane.has_pending_media_sync() {
             render(mut face, editor, mut scene, mut window, false)
         }
         actions.clear()
     }
+    face.end_roll(mut editor)
     encre.stop_fetch(move coming)
     drop_search(move asking)
     drop_drawing(move drawing)

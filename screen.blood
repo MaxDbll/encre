@@ -207,7 +207,7 @@ fn Editor.under(mut e: Editor, row: u64, x: u64) -> Pos {
 /// Row of the text area where the cursor is, when it is on screen.
 fn Editor.screen_row(mut e: Editor) -> Option<u64> {
     let cur = e.cur
-    let rows = e.text_rows()
+    let rows = e.drawn_rows()
     if cur.line < e.top || cur.line >= e.top + rows + 1 { return .None }
     let row: u64 = 0
     if e.wraps() {
@@ -249,6 +249,9 @@ priv fn Editor.has_welcome(e: Editor) -> bool { e.rows >= 20 && e.cols - e.besid
 priv fn Editor.centred(e: Editor, w: u64) -> u64 { e.beside() + (e.cols - e.beside() - w) / 2 }
 
 fn Editor.text_rows(e: Editor) -> u64 { std.num.max(e.rows, e.head() + e.foot() + 1) - e.head() - e.foot() }
+
+/// The rows of text in the drawing: one more while the window moves them.
+priv fn Editor.drawn_rows(e: Editor) -> u64 { e.text_rows() + if e.rolling { 1 } else { 0 } }
 
 /// Whether there is nothing here: no name and no text, even if some was typed and taken away.
 fn Editor.is_blank(e: Editor) -> bool { e.path.is_empty() && e.doc.lines.len() == 1 && e.doc.lines[0].is_empty() }
@@ -406,8 +409,12 @@ pub fn Editor.part(mut e: Editor) -> Option<(f32, f32)> {
     .Some((top / all.to_f32(), (end - top) / all.to_f32()))
 }
 
-/// Scrolls as little as possible to show the cursor.
+/// The part of the text that the first row that shows is, from 0 to 1.
+pub fn Editor.row_part(mut e: Editor) -> f32 { 1.0 / (e.height(e.top) * e.doc.lines.len()).to_f32() }
+
+/// Scrolls as little as possible to show the cursor, but while the window moves the text.
 fn Editor.follow(mut e: Editor) {
+    if e.rolling { return }
     let rows = e.text_rows()
     let cur = e.cur
     if e.wraps() {
@@ -464,7 +471,7 @@ pub fn Editor.take_table_edges(mut e: Editor) -> Vec<TableEdge> { std.mem.take(m
 /// Draws the wrapped lines and answers the row under the last one.
 priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Pos, Pos)>) {
     let head = e.head()
-    let bottom = head + e.text_rows()
+    let bottom = head + e.drawn_rows()
     let gut = e.gutter()
     let row = head
     let skip = e.skip
@@ -800,7 +807,7 @@ fn Editor.foot_from(e: Editor) -> u64 {
 }
 
 priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
-    let row = e.rows - 1
+    let row = e.rows - if e.rolling { 0 } else { 1 }
     let from = e.foot_from()
     let room = e.cols - from
     // Grey on the background, to stay discreet, as the top row. To ask or tell something, a band
@@ -902,7 +909,7 @@ pub fn Editor.draw_head(e: Editor, mut g: terminal.Grid) {
 /// Paints the whole screen into `g`. The terminal only receives what changed.
 pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
     e.cols = g.cols
-    e.rows = g.rows
+    e.rows = std.num.max(g.rows.saturating_sub(e.spare), 1)
     e.follow()
     if e.prompt is .Find | .With {
         let needle = if e.prompt is .Find { e.input.clone() } else { e.sought.clone() }
@@ -911,15 +918,15 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
     terminal.clear(mut g)
     e.table_edges.clear()
     let sel = e.range()
-    let rows = e.text_rows()
+    let rows = e.drawn_rows()
     let head = e.head()
     e.draw_head(mut g)
     let gut = e.gutter()
     if e.wraps() {
         e.draw_wrapped(mut g, sel)
-        let row = e.screen_row() ?? 0
-        let x = e.spot(e.cur.col).1.saturating_sub(e.row_left)
-        terminal.set_cursor(mut g, std.num.min(gut + x, e.cols - 1), head + row, true)
+        let row = e.screen_row()
+        let x = if row.is_some() { e.spot(e.cur.col).1.saturating_sub(e.row_left) } else { 0u64 }
+        terminal.set_cursor(mut g, std.num.min(gut + x, e.cols - 1), head + (row ?? 0), row.is_some() || !e.rolling)
     } else {
         let top = e.top
         let state = e.state_at(top)
@@ -930,7 +937,9 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
             e.draw_line(mut g, head + r, line, sel)
         }
         let x = x_of(e.doc.lines[e.cur.line], e.cur.col)
-        terminal.set_cursor(mut g, std.num.min(gut + x - e.left, e.cols - 1), head + e.cur.line - top, true)
+        // While the text moves, it may be out of sight.
+        let row = e.screen_row()
+        terminal.set_cursor(mut g, std.num.min(gut + x - e.left, e.cols - 1), head + (row ?? 0), row.is_some())
     }
     e.draw_welcome(mut g)
     if !e.floating { e.draw_sheets(mut g) } else if e.menu.is_some() || e.panel != .None || e.side_has_keys() { terminal.set_cursor(mut g, 0, 0, false) }

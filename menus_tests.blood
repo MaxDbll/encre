@@ -758,7 +758,7 @@ test "in the window, the text grows and shrinks, and the size is kept once it se
         e.key('+', CTRL)
         assert e.prefs.size == 14 && e.note.is_empty()
         e.open_bar(3)
-        for l in rows_of(mut e, 100, 24) { assert !l.contains("Taille") && !l.contains("Curseur fluide") }
+        for l in rows_of(mut e, 100, 24) { assert !l.contains("Taille") && !l.contains("Mouvements fluides") }
         e.key(terminal.KEY_ESCAPE, 0)
         e.in_window = true
         e.key('+', CTRL)

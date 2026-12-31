@@ -36,7 +36,7 @@ priv fn plus_rect(m: ui.terminal.CellMetrics, shelf: encre.Shelf) -> Option<ui.R
 
 /// The line of its edge. It stays under the ≡ and the button when a tiny panel ends before them.
 priv fn edge_line(face: Face, shelf: encre.Shelf) -> ui.Rect {
-    let place = shelf_rect(face.pane.metrics, shelf, face.screen.grid.rows, face.height)
+    let place = shelf_rect(face.pane.metrics, shelf, face.rows, face.height)
     let top = if face.words.any(|w| w.0 + columns(w.1) > shelf.wide) { band_of(face.pane.metrics) } else { place.y }
     ui.Rect.new(place.w - 1.0, top, 1.0, std.num.max(place.y + place.h - top, 0.0))
 }
@@ -84,8 +84,8 @@ fn Mouse.drop_edge(mut mouse: Mouse, mut editor: encre.Editor) needs { std.sys.F
 priv fn paint_shelf(face: Face, shelf: Option<encre.Shelf>, box: ui.Box, mut view: ui.View<u8>) {
     if face.shown > 0.0 && shelf is .Some(panel) {
         // It moves as a whole, with its emoji.
-        let wide = shelf_rect(face.pane.metrics, panel, face.screen.grid.rows, face.height).w
-        draw_part(face, mut view, "shelf", ui.Rect.new(0.0, 0.0, face.width, face.height), wide * (face.shown - 1.0)) { mut view =>
+        let wide = shelf_rect(face.pane.metrics, panel, face.rows, face.height).w
+        draw_part(face, mut view, "shelf", ui.Rect.new(0.0, 0.0, face.width, face.height), Place { x: wide * (face.shown - 1.0) }) { mut view =>
             view.col("panel", box) { mut view => draw_shelf(face, panel, mut view) }
         }
     }
@@ -96,7 +96,7 @@ priv fn draw_shelf(face: Face, shelf: encre.Shelf, mut view: ui.View<u8>) {
     let coat = coat_of(face.pane.theme, light)
     let m = face.pane.metrics
     let (w, h) = (m.cell_w, m.cell_h)
-    let place = shelf_rect(m, shelf, face.screen.grid.rows, face.height)
+    let place = shelf_rect(m, shelf, face.rows, face.height)
     let _ = view.paint_rect(ui.PaintRect { at: place, fill: ui.Color.mix_srgb(of(face.pane.theme.bg), coat.text, 0.035) })
     if face.edged { let _ = view.paint_rect(ui.PaintRect { at: edge_line(face, shelf), fill: coat.edge }) }
     let dots: Vec<Dot> = []

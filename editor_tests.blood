@@ -511,3 +511,40 @@ test "the infos leave the menus and a place to drag the window by" {
         }
     }
 }
+
+/// Row `row` of a drawing, without the blanks around it.
+priv fn drawn_row(g: terminal.Grid, row: u64) -> str {
+    let out: str = ""
+    for c in 0..g.cols { out.push(terminal.cell_text(g, c, row)) }
+    out.trim().clone()
+}
+
+test "a text on its way shows one more row, the bottom bar under it, and the cursor where it is" {
+    provide { std.sys.MemFs } {
+        for name in ["a.md", "a.txt"] {
+            let text = ""
+            for i in 0..40u64 { text.push("ligne $i\n") }
+            let e = Editor.new(text, name, 60, 12)
+            e.in_window = true
+            e.prefs.infos = .Bottom
+            e.spare = 1
+            let g = terminal.new_grid(60, 13)
+            e.draw(mut g)
+            let gut = e.gutter()
+            let bar = drawn_row(g, 11)
+            assert e.rows == 12 && !bar.is_empty() && drawn_row(g, 12).is_empty()
+            e.rolling = true
+            assert e.roll(true) && e.roll(true)
+            e.draw(mut g)
+            assert drawn_row(g, 1).contains("ligne 2") && drawn_row(g, 11).contains("ligne 12")
+            assert drawn_row(g, 12) == bar
+            // It is above the window, and waits there.
+            assert !g.cursor_visible && e.cur == Pos { line: 0, col: 0 }
+            e.rolling = false
+            e.land()
+            e.draw(mut g)
+            assert e.cur.line == 2 && g.cursor_visible && g.cursor_row == 1 && g.cursor_col == gut
+            assert drawn_row(g, 12).is_empty()
+        }
+    }
+}

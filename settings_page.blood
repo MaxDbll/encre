@@ -30,7 +30,7 @@ priv fn setting_name(act: Act) -> (str, str, str) {
         .LineNumbers => ("Numéros de ligne", "Line numbers", ""),
         .Looks => ("Couleurs", "Colours", "colors thème theme"),
         .Bars => ("Barre de menus", "Menu bar", ""),
-        .Glide => ("Curseur fluide", "Smooth cursor", ""),
+        .Glide => ("Mouvements fluides", "Smooth motion", "curseur cursor défilement scrolling"),
         .FullPath => ("Chemin complet", "Full path", "titre title"),
         .Infos => ("Emplacement", "Position", "infos info place"),
         .Show { what } => match what {

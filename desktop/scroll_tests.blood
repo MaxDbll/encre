@@ -1,0 +1,267 @@
+namespace encre_desktop
+
+priv const MS: u64 = 1_000_000
+/// When these tests start: 0 is no time.
+priv const START: u64 = 5_000_000_000
+
+/// A long text of `lines` lines, some of them on several rows, in a window as it is drawn.
+priv fn roll_face(lines: u64) -> (Face, encre.Editor) {
+    let text: str = ""
+    for i in 0..lines { text.push(if i % 3 == 1 { "**mot** et `code` pour une ligne assez longue, qui va sous elle-même quand la fenêtre est étroite $i\n" } else { "ligne $i\n" }) }
+    let editor = encre.Editor.new(text, "a.md", 60, 20)
+    editor.in_window = true
+    editor.floating = true
+    editor.prefs.infos = .Bottom
+    let face = pointer_face()
+    face.screen = new_screen(vt.GridSize.new(20 + SPARE, 60))
+    roll_draw(mut face, mut editor)
+    (face, editor)
+}
+
+priv fn roll_draw(mut face: Face, mut editor: encre.Editor) {
+    editor.spare = SPARE
+    editor.draw(mut face.screen.grid)
+    face.rows = editor.rows
+    face.places = editor.places()
+}
+
+/// The rows above the first one that shows, with the part of it that is hidden.
+priv fn height_at(face: Face, mut editor: encre.Editor) -> f32 {
+    let v = editor.view() ?? encre.View {}
+    let rows: u64 = v.skip
+    for i in 0..v.top { rows += editor.height(i) }
+    rows.to_f32() + face.roll.part
+}
+
+priv fn turn(mut face: Face, mut editor: encre.Editor, down: bool, now: u64) {
+    face.roll_on(mut editor, now)
+    face.roll.step(down, now)
+    face.roll_by(mut editor, 0.0)
+}
+
+priv fn scroll_event(b: i32, mods: u32) -> ui.engine.HostEvent { ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods, a: 0, b, t_ns: 0 } }
+
+test "a step of the wheel goes three rows in about 120 ms, slower and slower" {
+    let (face, editor) = roll_face(60)
+    turn(mut face, mut editor, true, START)
+    let was: f32 = 0.0
+    let speed: f32 = 3.0
+    for i in 1..12u64 {
+        face.roll_on(mut editor, START + i * 10 * MS)
+        let at = height_at(face, mut editor)
+        assert at > was && at - was < speed
+        speed = at - was
+        was = at
+    }
+    assert face.roll.on && was > 2.95
+    face.roll_on(mut editor, START + 121 * MS)
+    assert !face.roll.on && !editor.rolling && height_at(face, mut editor) == 3.0
+}
+
+test "the way does not depend on how often it is drawn" {
+    let (often, a) = roll_face(60)
+    let (once, b) = roll_face(60)
+    turn(mut often, mut a, true, START)
+    turn(mut once, mut b, true, START)
+    for i in 1..=50u64 { often.roll_on(mut a, START + i * MS) }
+    once.roll_on(mut b, START + 50 * MS)
+    assert (height_at(often, mut a) - height_at(once, mut b)).abs() < 0.001
+}
+
+test "steps in a row add up, and the text never slows down between them" {
+    let (face, editor) = roll_face(60)
+    let was: f32 = 0.0
+    let last: f32 = 0.0
+    for i in 0..60u64 {
+        let now = START + i * 5 * MS
+        if i % 8 == 0 && i < 40 { turn(mut face, mut editor, true, now) } else { face.roll_on(mut editor, now) }
+        let at = height_at(face, mut editor)
+        if i > 0 && at < 14.9 { assert at > was }
+        // Just after a step, it goes faster than just before.
+        if i % 8 == 1 && i > 1 && i < 40 { assert at - was > last }
+        if i % 8 != 0 { last = at - was }
+        was = at
+    }
+    assert !face.roll.on && was == 15.0
+}
+
+test "a step the other way turns back at once from where the text is" {
+    let (face, editor) = roll_face(60)
+    for i in 0..4u64 { turn(mut face, mut editor, true, START + i) }
+    face.roll_on(mut editor, START + 30 * MS)
+    let there = height_at(face, mut editor)
+    assert there > 5.0 && there < 11.0
+    turn(mut face, mut editor, false, START + 30 * MS)
+    assert (height_at(face, mut editor) - there).abs() < 0.001
+    face.roll_on(mut editor, START + 35 * MS)
+    assert height_at(face, mut editor) < there
+    face.roll_on(mut editor, START + 400 * MS)
+    let end = height_at(face, mut editor)
+    assert !face.roll.on && end == end.round() && (there - end - 3.0).abs() <= 0.501
+}
+
+test "a step ends where a jump does, the cursor too" {
+    provide { std.sys.MemFs } {
+        for marks in [true, false] {
+            let (face, editor) = roll_face(60)
+            let (_, other) = roll_face(60)
+            editor.prefs.marks = marks
+            other.prefs.marks = marks
+            other.spare = 0
+            let g = terminal.new_grid(60, 20)
+            other.draw(mut g)
+            for i in 0..30u64 {
+                let down = i < 20
+                let now = START + i * 1000 * MS
+                turn(mut face, mut editor, down, now)
+                roll_draw(mut face, mut editor)
+                face.roll_on(mut editor, now + 60 * MS)
+                roll_draw(mut face, mut editor)
+                face.roll_on(mut editor, now + 500 * MS)
+                roll_draw(mut face, mut editor)
+                other.mouse(if down { terminal.MOUSE_SCROLL_DOWN } else { terminal.MOUSE_SCROLL_UP }, 30, 8, 0, now)
+                other.draw(mut g)
+                assert editor.view() == other.view() && editor.cur == other.cur
+                assert face.screen.grid.cursor_row == g.cursor_row && face.screen.grid.cursor_col == g.cursor_col
+            }
+        }
+    }
+}
+
+test "the first and the last row stop the text" {
+    let (face, editor) = roll_face(12)
+    turn(mut face, mut editor, false, START)
+    face.roll_on(mut editor, START + 10 * MS)
+    assert !face.roll.on && height_at(face, mut editor) == 0.0
+    for i in 0..20u64 { turn(mut face, mut editor, true, START + (20 + i) * MS) }
+    face.roll_on(mut editor, START + 60 * MS)
+    assert !editor.can_roll() && face.roll.part == 0.0 && !face.roll.on
+    // The fingers go past it, then back.
+    face.roll.touch(.Began, .None, START + 70 * MS)
+    face.roll_by(mut editor, 5.5)
+    let end = height_at(face, mut editor)
+    assert face.roll.part == 0.0
+    face.roll_by(mut editor, -0.25)
+    assert height_at(face, mut editor) == end - 0.25
+}
+
+test "a touchpad moves the text dot for dot, which then settles on the nearest row" {
+    let (face, editor) = roll_face(60)
+    let mouse = Mouse { x: 200.0, y: 200.0 }
+    let cell = face.pane.metrics.cell_h
+    let mods = ui.engine.WHEEL_PRECISE
+    let far: f32 = 0.0
+    for (i, points) in [(0u64, 3i32), (1u64, 11i32), (2u64, 40i32), (3u64, -9i32)] {
+        far += points.to_f32()
+        assert face.wheel(mut editor, mut mouse, scroll_event(-points * 16, mods), START + i * 8 * MS)
+        assert (height_at(face, mut editor) * cell - far).abs() < 0.01
+    }
+    let last = START + 24 * MS
+    // Nothing is added while they may still be there.
+    face.roll_on(mut editor, last + 100 * MS)
+    assert (height_at(face, mut editor) * cell - far).abs() < 0.01 && face.roll.on
+    face.roll_on(mut editor, last + QUIET_NS)
+    let was = height_at(face, mut editor)
+    let goal = was.round()
+    for i in 1..20u64 {
+        face.roll_on(mut editor, last + QUIET_NS + i * 10 * MS)
+        let at = height_at(face, mut editor)
+        assert (at - goal).abs() <= (was - goal).abs()
+        was = at
+    }
+    assert !face.roll.on && was == goal
+}
+
+test "macOS tells when the fingers are down and when its momentum ends" {
+    let r = Roll { on: true, part: 0.3 }
+    r.last = START
+    r.touch(.Changed, .None, START)
+    assert r.fingers == .Down && r.due(START + 5000 * MS) == 0.0 && r.wait(START) is .None
+    r.touch(.Ended, .None, START)
+    assert r.fingers == .Loose
+    r.touch(.None, .Changed, START + 10 * MS)
+    r.last = START + 10 * MS
+    assert r.fingers == .Loose && r.due(START + 100 * MS) == 0.0
+    r.touch(.None, .Ended, START + 100 * MS)
+    assert r.fingers == .Gone && r.left == -0.3
+}
+
+test "a step and a touchpad are told apart by what comes" {
+    // The steps of X11 and GNOME, KDE, then Windows with one line and with a page.
+    for (system, size) in [(std.os.Os.Linux, 384i32), (std.os.Os.Linux, 576i32), (std.os.Os.Windows, 384i32), (std.os.Os.Windows, 128i32), (std.os.Os.Windows, 9600i32)] {
+        let r = Roll {}
+        for i in 0..5u64 { assert !r.is_fine(scroll_event(if i % 2 == 0 { size } else { -size }, 0), system, START + i * 20 * MS) }
+        assert !r.is_fine(scroll_event(2 * size, 0), system, START + 110 * MS)
+        // Then fingers, even as fast as a step.
+        assert r.is_fine(scroll_event(21, 0), system, START + 1000 * MS)
+        assert r.is_fine(scroll_event(size, 0), system, START + 1008 * MS)
+        assert r.is_fine(scroll_event(size + 7, 0), system, START + 1016 * MS)
+        assert !r.is_fine(scroll_event(size, 0), system, START + 2000 * MS)
+    }
+    let r = Roll {}
+    for (i, size) in [(0u64, 9i32), (1u64, 60i32), (2u64, 384i32), (3u64, 700i32)] { assert r.is_fine(scroll_event(size, 0), .Linux, START + i * 8 * MS) }
+    assert !r.is_fine(scroll_event(640, 0), .MacOs, START) && r.is_fine(scroll_event(640, ui.engine.WHEEL_PRECISE), .MacOs, START)
+    // On Windows, a whole step in small parts goes as far as one at once.
+    assert fine_rows(-384, 20.0, .Windows) == STEP && fine_rows(-320, 20.0, .Linux) == 1.0
+}
+
+test "a movement ends where it leads" {
+    provide { std.sys.MemFs } {
+        let (face, editor) = roll_face(60)
+        for i in 0..3u64 { turn(mut face, mut editor, true, START + i) }
+        face.roll_on(mut editor, START + 20 * MS)
+        assert face.roll.on
+        face.end_roll(mut editor)
+        assert !face.roll.on && !editor.rolling && height_at(face, mut editor) == 9.0
+        editor.key('x', 0)
+        assert editor.view().is_some()
+        roll_draw(mut face, mut editor)
+        assert height_at(face, mut editor) == 9.0
+        // Held between two rows by the fingers, it goes to the nearest one.
+        face.roll.touch(.Began, .None, START + 100 * MS)
+        face.roll_by(mut editor, 1.7)
+        face.end_roll(mut editor)
+        assert !face.roll.on && height_at(face, mut editor) == 11.0
+    }
+    for kind in [ui.engine.EV_DOWN, ui.engine.EV_KEY, ui.engine.EV_TEXT, ui.engine.EV_COMMIT, ui.engine.EV_RESIZE] { assert ends_roll(ui.engine.HostEvent { kind, ..scroll_event(0, 0) }) }
+    for kind in [ui.engine.EV_MOVE, ui.engine.EV_UP, ui.engine.EV_SCROLL] { assert !ends_roll(ui.engine.HostEvent { kind, ..scroll_event(0, 0) }) }
+}
+
+test "momentum that goes on after a key is for nothing" {
+    let (face, editor) = roll_face(60)
+    let mouse = Mouse { x: 200.0, y: 200.0 }
+    let fling = ui.engine.WHEEL_PRECISE | (ui.engine.WHEEL_PHASE_CHANGED << ui.engine.WHEEL_MOMENTUM_SHIFT)
+    face.roll.deaf = true
+    assert face.wheel(mut editor, mut mouse, scroll_event(-320, fling), START) && !face.roll.on
+    // New fingers count again.
+    assert face.wheel(mut editor, mut mouse, scroll_event(-320, ui.engine.WHEEL_PRECISE | (ui.engine.WHEEL_PHASE_BEGAN << ui.engine.WHEEL_PHASE_SHIFT)), START)
+    assert face.roll.on
+}
+
+test "the wheel is as before with Ctrl, a held button, a menu, or without the setting" {
+    provide { std.sys.MemFs } {
+        for i in 0..4u64 {
+            let (face, editor) = roll_face(60)
+            let mouse = Mouse { x: 200.0, y: 200.0, held: i == 1 }
+            if i == 2 { editor.key(terminal.KEY_F1 + 1, 0) }
+            if i == 3 { editor.prefs.glide = false }
+            // On the host, Ctrl is 1.
+            assert !face.wheel(mut editor, mut mouse, scroll_event(-384, if i == 0 { if std.os.macos() { 8 } else { 1 } } else { 0 }), START)
+            assert !face.roll.on && !editor.rolling
+        }
+    }
+}
+
+test "the text is lifted by whole dots" {
+    let (face, _) = roll_face(60)
+    for scale in [1.0f32, 1.25f32, 2.0f32] {
+        face.pane.metrics.scale_factor = scale
+        face.pane.metrics.cell_h = snap(scale, 25.17)
+        assert (face.pane.metrics.cell_h * scale - (face.pane.metrics.cell_h * scale).round()).abs() < 0.001
+        for i in 0..10u64 {
+            face.roll.part = i.to_f32() / 10.0
+            let dots = face.lift() * scale
+            assert (dots - dots.round()).abs() < 0.001 && dots <= face.pane.metrics.cell_h * scale + 0.001
+        }
+    }
+}

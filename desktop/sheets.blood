@@ -13,8 +13,8 @@ priv const FADE_FRAME: u64 = 16
 priv const BAR_WIDTH: f32 = 6.0
 priv const BAR_LEAST: f32 = 28.0
 
-/// The bar at the right of the text: the part it tells, and when that last changed.
-struct Rail { part: Option<(f32, f32)> = .None, since: u64 = 0, light: f32 = 0.0 }
+/// The bar at the right of the text: the part it tells, when that last changed, and what one row counts for.
+struct Rail { part: Option<(f32, f32)> = .None, since: u64 = 0, light: f32 = 0.0, row: f32 = 0.0 }
 
 /// Tells it the part of the text on the screen. It shows only once the text moves.
 fn Rail.tell(mut r: Rail, part: Option<(f32, f32)>, now: u64) {
@@ -196,7 +196,8 @@ priv fn draw_words(face: Face, coat: Coat, mut view: ui.View<u8>) {
 priv fn rail_place(face: Face) -> Option<ui.Rect> {
     let .Some(part) = face.rail.part else { return .None }
     let from = band_of(face.pane.metrics) + 2.0
-    let (at, long) = along(part, std.num.max(face.height - from - 4.0, 1.0))
+    // It goes with the text between two rows.
+    let (at, long) = along((part.0 + face.roll.part * face.rail.row, part.1), std.num.max(face.height - from - 4.0, 1.0))
     .Some(ui.Rect.new(face.width - BAR_WIDTH - 3.0, from + at, BAR_WIDTH, long))
 }
 

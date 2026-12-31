@@ -63,7 +63,7 @@ priv fn is_drawn(mut e: Editor) -> bool {
 test "the page has its four groups in the window, and only what exists in a terminal" {
     provide { std.sys.MemFs } {
         let e = page_in(true, 110, 40)
-        assert names(e) == "[Texte], Police, Taille du texte, Largeur du texte, Interligne, Marques # *, Numéros de ligne, [Apparence], Couleurs, Barre de menus, Panneau du dossier, Curseur fluide, Chemin complet, [Infos affichées], Emplacement, Ligne, Total de lignes, Colonne, Langage, Mots, [Général], Langue de l'interface, Mises à jour, Aide au départ"
+        assert names(e) == "[Texte], Police, Taille du texte, Largeur du texte, Interligne, Marques # *, Numéros de ligne, [Apparence], Couleurs, Barre de menus, Panneau du dossier, Mouvements fluides, Chemin complet, [Infos affichées], Emplacement, Ligne, Total de lignes, Colonne, Langage, Mots, [Général], Langue de l'interface, Mises à jour, Aide au départ"
         // The first row is picked, never a title.
         assert picked(e) == "Police" && value(e) == "Celle du système"
         let t = page_in(false, 110, 40)
@@ -101,7 +101,7 @@ test "Up and Down go round the rows and over the titles" {
 test "every box ticks by Enter, Space, Left, Right and the mouse, at once, and is kept" {
     provide { std.sys.MemFs } {
         let e = page_in(true, 110, 40)
-        for name in ["Marques # *", "Numéros de ligne", "Curseur fluide", "Chemin complet", "Ligne", "Total de lignes", "Colonne", "Langage", "Mots", "Aide au départ"] {
+        for name in ["Marques # *", "Numéros de ligne", "Mouvements fluides", "Chemin complet", "Ligne", "Total de lignes", "Colonne", "Langage", "Mots", "Aide au départ"] {
             go_to(mut e, name)
             let on = value(e)
             let off = if on == "☑" { "☐" } else { "☑" }
@@ -196,7 +196,7 @@ test "a list over the page takes keys and the mouse, and lets nothing into the t
         press(mut e, (page.left + 4, row))
         assert e.sheets().len() == 2
         press(mut e, (page.left + 4, row + 3))
-        assert picked(e) == "Curseur fluide" && !e.prefs.glide && e.sheets().len() == 1
+        assert picked(e) == "Mouvements fluides" && !e.prefs.glide && e.sheets().len() == 1
         // One outside closes it all, with a list or without. F2 does too.
         for way in 0..4u64 {
             e.open_settings()
@@ -230,11 +230,11 @@ test "typing narrows the page by the French and the English names" {
     provide { std.sys.MemFs } {
         let e = page_in(true, 110, 40)
         write_keys(mut e, "curseur")
-        assert names(e) == "[Apparence], Curseur fluide" && picked(e) == "Curseur fluide"
+        assert names(e) == "[Apparence], Mouvements fluides" && picked(e) == "Mouvements fluides"
         // The first Escape gives the rest back, on the same row.
         e.key(terminal.KEY_ESCAPE, 0)
-        assert picked(e) == "Curseur fluide" && names(e).contains("[Texte]")
-        for (typed, found) in [("smooth", "[Apparence], Curseur fluide"), ("numeros", "[Texte], Numéros de ligne"), ("ligne num", "[Texte], Numéros de ligne"), ("COLOURS", "[Apparence], Couleurs"), ("updates", "[Général], Mises à jour"), ("text wi", "[Texte], Largeur du texte"), ("lang", "[Infos affichées], Langage, [Général], Langue de l'interface")] {
+        assert picked(e) == "Mouvements fluides" && names(e).contains("[Texte]")
+        for (typed, found) in [("smooth", "[Apparence], Mouvements fluides"), ("numeros", "[Texte], Numéros de ligne"), ("ligne num", "[Texte], Numéros de ligne"), ("COLOURS", "[Apparence], Couleurs"), ("updates", "[Général], Mises à jour"), ("text wi", "[Texte], Largeur du texte"), ("lang", "[Infos affichées], Langage, [Général], Langue de l'interface")] {
             write_keys(mut e, typed)
             assert names(e) == found && !(e.menu is .Some(m) && m.act_on() is .Group)
             e.key(terminal.KEY_ESCAPE, 0)
@@ -242,7 +242,7 @@ test "typing narrows the page by the French and the English names" {
         // Several changes with the search kept, a space that is part of it, and a list.
         write_keys(mut e, "smooth")
         e.key(terminal.KEY_ENTER, 0)
-        assert !e.prefs.glide && value(e) == "☐" && names(e) == "[Apparence], Curseur fluide"
+        assert !e.prefs.glide && value(e) == "☐" && names(e) == "[Apparence], Mouvements fluides"
         e.key(terminal.KEY_RIGHT, 0)
         assert e.prefs.glide
         e.key(' ', 0)
@@ -460,7 +460,7 @@ test "the palette finds the page and every setting that left the View menu" {
                 write_keys(mut e, typed)
                 assert picked(e) == name
             }
-            for (typed, name) in [("fluide", "Réglages : Curseur fluide"), ("police", "Réglages : Police"), ("80", "Largeur du texte : 80 caractères"), ("serre", "Interligne : Serré")] {
+            for (typed, name) in [("fluide", "Réglages : Mouvements fluides"), ("police", "Réglages : Police"), ("80", "Largeur du texte : 80 caractères"), ("serre", "Interligne : Serré")] {
                 e.list_commands()
                 write_keys(mut e, typed)
                 assert picked(e) == (if window { name } else { "" })

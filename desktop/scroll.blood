@@ -1,0 +1,219 @@
+/// The text's way up and down in the window, dot by dot. The editor goes from row to row, and the
+/// window shows the part of a row that is left: at rest, there is none.
+namespace encre_desktop
+
+/// The rows of a step of the wheel.
+priv const STEP: f32 = 3.0
+/// The time in which about a third of the way is left, after a step and as the text settles. A step
+/// takes about 120 ms.
+priv const PACE_NS: f32 = 25_000_000.0
+priv const SOFT_NS: f32 = 50_000_000.0
+/// A way shorter than this has ended, in rows: about a dot.
+priv const NEAR: f32 = 0.025
+/// Without a move for this long, the fingers have left the touchpad.
+priv const QUIET_NS: u64 = 120_000_000
+
+/// The fingers on a touchpad: gone, down for as long as the system says, or down until it is quiet.
+@derive(Copy, Eq)
+enum Fingers { Gone, Down, Loose }
+
+struct Roll {
+    /// Whether the text moves, or is held between two rows.
+    on: bool = false,
+    /// How much of the first row is hidden, from 0 to 1.
+    part: f32 = 0.0,
+    /// The rows still to go at `since`, down when more than 0.
+    left: f32 = 0.0,
+    since: u64 = 0,
+    soft: bool = false,
+    fingers: Fingers = .Gone,
+    /// Whether the text has moved, and by a row or more, which the editor has to draw.
+    moved: bool = false,
+    turned: bool = false,
+    /// Whether what the system still sends of a movement that a key ended is for nothing.
+    deaf: bool = false,
+    /// The last event of a wheel or a touchpad, that of a touchpad, and the size of a step of the wheel.
+    last: u64 = 0,
+    touched: u64 = 0,
+    notch: i32 = 0,
+}
+
+/// A step of the wheel. The other way, the text turns back from where it is.
+fn Roll.step(mut r: Roll, down: bool, now: u64) {
+    let way = if down { STEP } else { -STEP }
+    r.left = way + if r.left * way > 0.0 { r.left } else { r.part.round() - r.part }
+    r.since = now
+    r.soft = false
+    r.fingers = .Gone
+}
+
+/// Sends the text to the nearest row.
+fn Roll.settle(mut r: Roll, now: u64) {
+    r.left = r.part.round() - r.part
+    r.since = now
+    r.soft = true
+    r.fingers = .Gone
+}
+
+/// What the fingers do, as the system tells it. Without a word from it, they are down until it is quiet.
+fn Roll.touch(mut r: Roll, phase: ui.ScrollPhase, momentum: ui.ScrollPhase, now: u64) {
+    r.left = 0.0
+    r.since = now
+    if momentum is .Ended | .Cancelled || phase is .Cancelled { r.settle(now) }
+    else if momentum is .None && phase is .MayBegin | .Began | .Changed | .Stationary { r.fingers = .Down }
+    else { r.fingers = .Loose }
+}
+
+/// The rows to go from the last time to `now`: fast at first, then slower.
+fn Roll.due(mut r: Roll, now: u64) -> f32 {
+    if r.fingers == .Loose && now.saturating_sub(r.last) >= QUIET_NS { r.settle(now) }
+    if r.left == 0.0 { return 0.0 }
+    let was = r.left
+    r.left = was * std.f32.exp(-(now.saturating_sub(r.since).to_f32()) / if r.soft { SOFT_NS } else { PACE_NS })
+    if r.left.abs() < NEAR { r.left = 0.0 }
+    r.since = now
+    was - r.left
+}
+
+/// In how many milliseconds it moves again by itself.
+fn Roll.wait(r: Roll, now: u64) -> Option<u64> {
+    if !r.on { return .None }
+    if r.left != 0.0 || r.fingers == .Gone { return .Some(GLIDE_FRAME) }
+    if r.fingers == .Down { return .None }
+    .Some((r.last + QUIET_NS).saturating_sub(now) / 1_000_000 + 1)
+}
+
+/// Whether an event comes from a touchpad. Only macOS tells it. On Linux and Windows a step of the wheel
+/// is large from the first one, always the same or a few at once, while fingers start slowly and
+/// never send the same twice. X11 makes steps of what a touchpad does.
+fn Roll.is_fine(mut r: Roll, event: ui.engine.HostEvent, system: std.os.Os, now: u64) -> bool {
+    if ui.engine.wheel_precise(event.mods) { return true }
+    if system == .MacOs { return false }
+    let size = event.b.abs()
+    let quiet = now.saturating_sub(r.last) >= QUIET_NS || r.last == 0
+    let touching = r.touched != 0 && now.saturating_sub(r.touched) < QUIET_NS
+    r.last = now
+    // 16 points, or a step of one line on Windows.
+    let large = size >= 256 || (system == .Windows && size == 128)
+    if !touching && ((r.notch > 0 && size % r.notch == 0) || (quiet && large)) {
+        if r.notch == 0 || size % r.notch != 0 { r.notch = size }
+        return false
+    }
+    r.touched = now
+    true
+}
+
+/// The rows a touchpad asks for, down when more than 0. Windows counts in lines, 8 points each here.
+fn fine_rows(b: i32, cell: f32, system: std.os.Os) -> f32 { -(b.to_f32()) / 16.0 / if system == .Windows { 8.0 } else { cell } }
+
+/// Moves the text by `rows`. The first and the last row stop it.
+fn Face.roll_by(mut face: Face, mut editor: encre.Editor, rows: f32) {
+    if !face.roll.on {
+        face.roll.on = true
+        face.roll.turned = true
+        editor.rolling = true
+    }
+    let part = face.roll.part + rows
+    let free = true
+    while free && (part >= 1.0 || part < 0.0) {
+        let down = part >= 1.0
+        free = editor.roll(down)
+        if free {
+            part += if down { -1.0 } else { 1.0 }
+            face.roll.turned = true
+        }
+    }
+    if !free || (part > 0.0 && !editor.can_roll()) {
+        part = 0.0
+        face.roll.left = 0.0
+    }
+    if part != face.roll.part { face.roll.moved = true }
+    face.roll.part = part
+}
+
+/// Lets the text rest on the nearest row, where the cursor joins it.
+priv fn Face.land(mut face: Face, mut editor: encre.Editor) {
+    if face.roll.part >= 0.5 { let _ = editor.roll(true) }
+    face.roll.on = false
+    face.roll.part = 0.0
+    face.roll.left = 0.0
+    face.roll.fingers = .Gone
+    face.roll.turned = true
+    editor.rolling = false
+    editor.land()
+}
+
+/// Brings the text to where it is at `now`.
+fn Face.roll_on(mut face: Face, mut editor: encre.Editor, now: u64) {
+    if !face.roll.on { return }
+    let rows = face.roll.due(now)
+    face.roll_by(mut editor, rows)
+    if face.roll.left == 0.0 && face.roll.fingers == .Gone { face.land(mut editor) }
+}
+
+/// Ends the movement at once, where it leads.
+fn Face.end_roll(mut face: Face, mut editor: encre.Editor) {
+    if !face.roll.on { return }
+    if face.roll.fingers != .Gone { face.roll.settle(face.roll.since) }
+    let rows = face.roll.left
+    face.roll_by(mut editor, rows)
+    face.land(mut editor)
+}
+
+/// Whether an event ends the movement before it is dealt with.
+fn ends_roll(event: ui.engine.HostEvent) -> bool {
+    let k = event.kind
+    k == ui.engine.EV_DOWN || k == ui.engine.EV_KEY || k == ui.engine.EV_TEXT || k == ui.engine.EV_COMMIT ||
+        k == ui.engine.EV_PREEDIT || k == ui.engine.EV_RESIZE || k == ui.engine.EV_QUIT
+}
+
+/// What the wheel or a touchpad does to the text: false when the event is not for it, or when it goes by
+/// jumps, as while the button is down.
+fn Face.wheel(mut face: Face, mut editor: encre.Editor, mut mouse: Mouse, event: ui.engine.HostEvent, now: u64) -> bool {
+    if event.kind != ui.engine.EV_SCROLL { return false }
+    let m = face.pane.metrics
+    let momentum = ui.engine.wheel_momentum_phase(event.mods)
+    if momentum is .None { face.roll.deaf = false }
+    let (col, row) = m.hit_cell(mouse.x, mouse.y, vt.GridSize.new(editor.rows, editor.cols))
+    let smooth = editor.prefs.glide && face.slide.is_none() && !mouse.held && mouse.edge.is_none() && editor.rows > 1 &&
+        !ui.terminal.mods_from_host(event.mods).ctrl && editor.wheel_text(col, row)
+    if !smooth { face.end_roll(mut editor); return false }
+    if face.roll.deaf { return true }
+    let system = std.os.target()
+    if event.b == 0 && !face.roll.on { return true }
+    if face.roll.is_fine(event, system, now) {
+        // A step may still be on its way.
+        face.roll_on(mut editor, now)
+        face.roll.last = now
+        face.roll.touch(ui.engine.wheel_phase(event.mods), momentum, now)
+        let settles = face.roll.fingers == .Gone
+        face.roll_by(mut editor, fine_rows(event.b, m.cell_h, system))
+        if settles { face.roll.settle(now) }
+        return true
+    }
+    let .Some((kind, _, _, _)) = mouse_event(mut mouse, event, m, vt.GridSize.new(editor.rows, editor.cols)) else { return true }
+    let steps = (mouse.wheel / 3).abs().to_u64()
+    mouse.wheel %= 3
+    face.roll_on(mut editor, now)
+    for _step in 0..steps { face.roll.step(kind == terminal.MOUSE_SCROLL_DOWN, now) }
+    face.roll_by(mut editor, 0.0)
+    true
+}
+
+/// How far up the text is from the place of its rows, on whole dots of the screen.
+fn Face.lift(face: Face) -> f32 { snap(std.num.max(face.pane.metrics.scale_factor, 1.0), face.roll.part * face.pane.metrics.cell_h) }
+
+/// Draws the text on its way, between the top row and the bottom one, which stay. The drawing has one more
+/// row of text, and the bottom row under it.
+priv fn draw_rolled(face: Face, mut view: ui.View<u8>) {
+    let m = face.pane.metrics
+    let top = row_y(m, 1)
+    let foot = face.places.foot.is_some()
+    let end = row_y(m, face.rows - if foot { 1 } else { 0 })
+    let lift = face.lift()
+    draw_part(face, mut view, "text", ui.Rect.new(0.0, top + lift, face.width, end - top), Place { y: -lift }) { mut view => draw_body(face, mut view) }
+    if foot {
+        draw_part(face, mut view, "foot", ui.Rect.new(0.0, end + m.cell_h, face.width, m.cell_h), Place { y: -m.cell_h }) { mut view => draw_body(face, mut view) }
+    }
+    draw_band(face, mut view)
+}

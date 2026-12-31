@@ -95,18 +95,19 @@ priv fn col_x(m: ui.terminal.CellMetrics, col: u64) -> f32 { m.pad_x + col.to_f3
 
 priv fn row_y(m: ui.terminal.CellMetrics, row: u64) -> f32 { m.pad_y + row.to_f32() * m.cell_h }
 
-/// Draws what is `at` this place of a drawing as large as the window, `shift` points further.
-priv fn draw_part(face: Face, mut view: ui.View<u8>, key: str, at: ui.Rect, shift: f32, body: |mut ui.View<u8>| -> ()) {
+/// Draws what is `at` this place of a drawing as large as the window, with its spare row, `by` points further.
+priv fn draw_part(face: Face, mut view: ui.View<u8>, key: str, at: ui.Rect, by: Place, body: |mut ui.View<u8>| -> ()) {
     let dots = std.num.max(face.pane.metrics.scale_factor, 1.0)
     let (x, y) = (snap(dots, at.x), snap(dots, at.y))
     let (end, bottom) = (snap(dots, at.x + at.w), snap(dots, at.y + at.h))
-    if end <= x || bottom <= y || end + shift <= 0.0 { return }
+    let tall = face.height + face.pane.metrics.cell_h
+    if end <= x || bottom <= y || end + by.x <= 0.0 || bottom + by.y <= 0.0 { return }
     let cut = view.style(ui.Style { clip_children: true })
     // What ends with the box around it may start before that box.
-    view.col(key, ui.Box { w: .Fixed { pt: end + shift }, h: .Fixed { pt: bottom }, align: .End, justify: .End }) { mut view =>
+    view.col(key, ui.Box { w: .Fixed { pt: end + by.x }, h: .Fixed { pt: bottom + by.y }, align: .End, justify: .End }) { mut view =>
         view.col("cut", ui.Box.fixed(end - x, bottom - y).with_style(cut)) { mut view =>
-            view.col("whole", ui.Box { w: .Fixed { pt: face.width - x }, h: .Fixed { pt: face.height - y }, align: .End, justify: .End }) { mut view =>
-                view.stack("drawing", ui.Box.fixed(face.width, face.height)) { mut view => body(mut view) }
+            view.col("whole", ui.Box { w: .Fixed { pt: face.width - x }, h: .Fixed { pt: tall - y }, align: .End, justify: .End }) { mut view =>
+                view.stack("drawing", ui.Box.fixed(face.width, tall)) { mut view => body(mut view) }
             }
         }
     }
@@ -117,7 +118,7 @@ priv fn draw_part(face: Face, mut view: ui.View<u8>, key: str, at: ui.Rect, shif
 priv fn draw_parts(face: Face, mut view: ui.View<u8>) {
     let m = face.pane.metrics
     let to = face.places
-    let foot = if to.foot.is_some() { row_y(m, face.screen.grid.rows - 1) } else { face.height }
+    let foot = if to.foot.is_some() { row_y(m, face.rows - 1) } else { face.height }
     // The lines of the welcome are under the text, and those that go the same way go together.
     let from: f32 = 0.0
     let shift = face.shift(face.away.text)
@@ -125,11 +126,11 @@ priv fn draw_parts(face: Face, mut view: ui.View<u8>) {
         let next = face.shift(face.away.of_line(i))
         if next == shift { continue }
         let y = row_y(m, to.welcome[i].row)
-        draw_part(face, mut view, "text$i", ui.Rect.new(0.0, from, face.width, y - from), shift) { mut view => draw_body(face, mut view) }
+        draw_part(face, mut view, "text$i", ui.Rect.new(0.0, from, face.width, y - from), Place { x: shift }) { mut view => draw_body(face, mut view) }
         from = y
         shift = next
     }
-    draw_part(face, mut view, "text", ui.Rect.new(0.0, from, face.width, foot - from), shift) { mut view => draw_body(face, mut view) }
+    draw_part(face, mut view, "text", ui.Rect.new(0.0, from, face.width, foot - from), Place { x: shift }) { mut view => draw_body(face, mut view) }
     if face.drop is .Some(place) { view.col("drop", ui.Box.fill()) { mut view => draw_drop(face, place, mut view, face.shift(face.away.of_line(0))) } }
     if to.foot is .Some((first, right)) { draw_foot(face, first, right, foot, mut view) }
     let tall = band_of(m)
@@ -139,8 +140,8 @@ priv fn draw_parts(face: Face, mut view: ui.View<u8>) {
     let (start, end) = to.title
     let (left, right) = (col_x(m, start), col_x(m, end))
     // The blanks around it have room for what a letter has out of its cell.
-    if start < end { draw_part(face, mut view, "title", ui.Rect.new(left - m.cell_w / 2.0, 0.0, right - left + m.cell_w, tall), face.shift(face.away.title)) { mut view => draw_band(face, mut view) } }
-    draw_part(face, mut view, "infos", ui.Rect.new(col_x(m, to.infos), 0.0, face.width - col_x(m, to.infos), tall), 0.0) { mut view => draw_band(face, mut view) }
+    if start < end { draw_part(face, mut view, "title", ui.Rect.new(left - m.cell_w / 2.0, 0.0, right - left + m.cell_w, tall), Place { x: face.shift(face.away.title) }) { mut view => draw_band(face, mut view) } }
+    draw_part(face, mut view, "infos", ui.Rect.new(col_x(m, to.infos), 0.0, face.width - col_x(m, to.infos), tall), Place {}) { mut view => draw_band(face, mut view) }
 }
 
 /// The bottom row, `y` points down: what it tells goes with the panel, what is at its right stays.
@@ -151,10 +152,10 @@ priv fn draw_foot(face: Face, first: u64, kept: u64, y: f32, mut view: ui.View<u
     let (start, right) = (col_x(m, first), col_x(m, kept))
     // Its band goes on up to the end, wherever it starts.
     view.col("foot band", ui.Box.fill()) { mut view =>
-        let ground = shade(terminal.cell_style(g, first, g.rows - 1).bg, face.pane.theme, face.pane.theme.bg)
+        let ground = shade(terminal.cell_style(g, first, face.rows - 1).bg, face.pane.theme, face.pane.theme.bg)
         let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(start + shift, y, col_x(m, g.cols) - start - shift, m.cell_h), fill: of(ground) })
     }
     let room = right - start - std.num.max(shift, 0.0)
-    draw_part(face, mut view, "foot", ui.Rect.new(start, y, room, face.height - y), shift) { mut view => draw_body(face, mut view) }
-    draw_part(face, mut view, "foot right", ui.Rect.new(right, y, face.width - right, face.height - y), 0.0) { mut view => draw_body(face, mut view) }
+    draw_part(face, mut view, "foot", ui.Rect.new(start, y, room, face.height - y), Place { x: shift }) { mut view => draw_body(face, mut view) }
+    draw_part(face, mut view, "foot right", ui.Rect.new(right, y, face.width - right, face.height - y), Place {}) { mut view => draw_body(face, mut view) }
 }
