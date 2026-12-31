@@ -227,7 +227,9 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 
 | Keys | Action |
 |---|---|
-| Ctrl+Space | insert a table, to-do box, code block, quote, heading, link… |
+| Ctrl+Space | insert a table, to-do box, code block, quote, alert, heading, link, footnote… |
+| Ctrl+Space, then `alert` | choose Note, Tip, Important, Warning or Caution: around the line or the selected lines, or for the whole quote the cursor is in. In an alert, it changes its type |
+| Ctrl+Space, then `footnote` | put `[^1]`, or the next free number, at the cursor and go write the note at the end of the text. One Ctrl+Z takes both back |
 | Ctrl+Space, then `link` | type or paste the address, then press Enter to use the selection or the address as the link text |
 | Enter, Tab, Shift+Tab in a link or picture | Enter and Tab select the address, then move after the link. Shift+Tab from the address selects the text |
 | Alt+Shift+F (Cmd+Shift+F in the window on macOS), or Edit → Format | format the whole text: tables lined up, one empty line around titles, no stray blanks. What the text means stays, and one Ctrl+Z gives it back |
