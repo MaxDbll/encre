@@ -549,6 +549,40 @@ test "a text on its way shows one more row, the bottom bar under it, and the cur
     }
 }
 
+/// The rows above the screen.
+fn rows_over(mut e: Editor) -> u64 {
+    let n = e.skip
+    for i in 0..e.top { n += e.height(i) }
+    n
+}
+
+test "the wheel by jumps passes a picture, down and up" {
+    provide { std.sys.MemFs } {
+        for (marks, tall) in [(true, 160u64), (false, 160), (true, 900)] {
+            let text = "ligne\nligne\n![i](i.png)"
+            for i in 0..40u64 { text.push("\nligne $i") }
+            let e = Editor.new(text, "a.md", 60, 20)
+            e.prefs.marks = marks
+            e.cell_w = 10
+            e.cell_h = 20
+            e.pics.push(Pic { src: "i.png", wide: 0, state: .Ready, why: "", w: 100, h: tall, cols: 0, rows: 0, placed: false })
+            let g = terminal.new_grid(60, 20)
+            e.draw(mut g)
+            // Each jump moves the view by three rows, also once drawn.
+            for down in [true, false] {
+                for _k in 0..8u64 {
+                    let was = rows_over(mut e)
+                    e.mouse(if down { terminal.MOUSE_SCROLL_DOWN } else { terminal.MOUSE_SCROLL_UP }, 5, 5, 0, 1)
+                    e.draw(mut g)
+                    let now = rows_over(mut e)
+                    assert now == if down { was + 3 } else { was - 3 } && g.cursor_visible
+                }
+            }
+            assert e.top == 0 && e.skip == 0
+        }
+    }
+}
+
 test "a text on its way crosses a picture, and the cursor waits on the line after it" {
     provide { std.sys.MemFs } {
         for (last, marks) in [(false, true), (false, false), (true, true)] {

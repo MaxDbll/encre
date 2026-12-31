@@ -1172,7 +1172,7 @@ pub fn Editor.wheel_text(mut e: Editor, col: u64, row: u64) -> bool {
 /// Moves the view three rows.
 priv fn Editor.scroll(mut e: Editor, down: bool) {
     for _k in 0..3u64 { let _ = e.roll(down) }
-    e.bring_cursor(false)
+    e.bring_cursor()
 }
 
 /// Whether the window can move the text further down: a picture at the end does not hide its own line.
@@ -1201,17 +1201,17 @@ pub fn Editor.roll(mut e: Editor, down: bool) -> bool {
 /// Ends the movement of the window.
 pub fn Editor.land(mut e: Editor) {
     e.rolling = false
-    e.bring_cursor(true)
+    e.bring_cursor()
     e.leave_table()
 }
 
 /// Once the view has moved, the cursor follows only to stay on screen. When the view starts inside a
-/// picture, `past` puts it on the line after: on the picture's own line, it would bring the view back.
-priv fn Editor.bring_cursor(mut e: Editor, past: bool) {
+/// picture, it goes to the line after: on the picture's own line, it would bring the view back.
+priv fn Editor.bring_cursor(mut e: Editor) {
     let want = e.want
     let select = e.anchor.is_some()
     let first = e.under(0, want)
-    if past && e.on_pic && first.line + 1 < e.doc.lines.len() {
+    if e.on_pic && first.line + 1 < e.doc.lines.len() {
         let below = e.height(first.line) - e.skip
         if below < e.text_rows() { first = e.under(below, want) }
     }
