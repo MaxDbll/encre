@@ -263,3 +263,18 @@ priv fn draw_drop(face: Face, place: (u64, u64), mut view: ui.View<u8>) {
         }
     }
 }
+
+/// Closes the tables in the space above and below their glyphs.
+priv fn draw_table_edges(face: Face, mut view: ui.View<u8>) {
+    let m = face.pane.metrics
+    let dots = std.num.max(m.scale_factor, 1.0)
+    let thick = 1.0 / dots
+    if m.cell_h - (m.ascent + m.descent) < 2.0 * thick { return }
+    let faint = of(face.pane.theme.ansi[8])
+    for edge in face.table_edges {
+        let x = snap(dots, m.pad_x + (edge.from.to_f32() + 0.5) * m.cell_w)
+        let end = snap(dots, m.pad_x + (edge.to.to_f32() + 0.5) * m.cell_w)
+        let y = snap(dots, m.pad_y + edge.row.to_f32() * m.cell_h)
+        let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y - if edge.top { 0.0 } else { thick }, end - x, thick), fill: faint })
+    }
+}

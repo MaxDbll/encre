@@ -1,0 +1,246 @@
+/// The display of Markdown tables and the bytes under each piece.
+namespace encre
+
+struct TableDrawing { rows: Vec<Vec<Piece>>, width: u64 }
+struct TableCell { pieces: Vec<Piece> = [], width: u64 = 0, from: u64, to: u64 }
+
+/// The sides on a separator row. Every cell must have dashes.
+fn rule_sides(line: str, cells: [(u64, u64)]) -> Vec<Side> {
+    let sides: Vec<Side> = []
+    for (a, b) in cells {
+        let s = line[a..b].trim()
+        let from = if s.starts_with(":") { 1u64 } else { 0u64 }
+        let to = s.len() - if s.ends_with(":") { 1u64 } else { 0u64 }
+        if to <= from { return [] }
+        for i in from..to { if s.byte(i) != '-' { return [] } }
+        sides.push(side_of(s))
+    }
+    sides
+}
+
+priv fn table_piece(at: u64, end: u64, w: u64, style: terminal.Style, swap: Swap) -> Piece {
+    Piece { at, end, w, style, swap }
+}
+
+priv fn cell_display(line: str, from: u64, to: u64, title: bool, mut paints: Vec<Paint>) -> TableCell {
+    let from = from
+    let to = to
+    while from < to && (line.byte(from) == ' ' || line.byte(from) == '\t') { from += 1 }
+    while to > from && (line.byte(to - 1) == ' ' || line.byte(to - 1) == '\t') { to -= 1 }
+    let cell = TableCell { from, to }
+    let s = line[0..to]
+    paints.clear()
+    inline_marks(s, from, mut paints)
+    let k: u64 = 0
+    let at = from
+    while at < to {
+        while k < paints.len() && paints[k].end <= at { k += 1 }
+        let on = k < paints.len() && paints[k].start <= at
+        if on && paints[k].swap == .Hide { at = paints[k].end; continue }
+        let swap = Swap.Keep
+        let end = s.cluster_at(at).end
+        let w = width_at(s, at, cell.width)
+        let style: terminal.Style = if on { paints[k].style } else { terminal.default_style() }
+        if s.byte(at) == '\\' && at + 1 < to && s.byte(at + 1) == '|' { at += 1; continue }
+        if s.byte(at) == '<' {
+            let tail = s[at..to]
+            let n = if tail.starts_with("<br>") { 4u64 }
+                else if tail.starts_with("<br/>") { 5u64 }
+                else if tail.starts_with("<br />") { 6u64 } else { 0u64 }
+            if n > 0 { swap = .Break; end = at + n; w = 1; style.fg = grey().fg }
+        }
+        if title { style.attr = terminal.attr_with(style.attr, terminal.ATTR_BOLD) }
+        cell.pieces.push(table_piece(at, end, w, style, swap))
+        cell.width += w
+        at = end
+    }
+    cell
+}
+
+priv fn capped_width(widths: [u64], cap: u64) -> u64 {
+    let total: u64 = 0
+    for w in widths { total += std.num.min(w, cap) }
+    total
+}
+
+/// Lowers the widest columns together, sharing the remaining room among ties.
+priv fn fit_widths(mut widths: Vec<u64>, room: u64) {
+    let low: u64 = 0
+    let high = room + 1
+    while low + 1 < high {
+        let mid = low + (high - low) / 2
+        if capped_width(widths, mid) <= room { low = mid } else { high = mid }
+    }
+    let extra = room - capped_width(widths, low)
+    for i in 0..widths.len() {
+        if widths[i] <= low { continue }
+        widths[i] = low
+        if extra > 0 { widths[i] += 1; extra -= 1 }
+    }
+}
+
+priv fn table_blanks(mut out: Vec<Piece>, n: u64, at: u64) {
+    if n > 0 { out.push(table_piece(at, at, n, terminal.default_style(), .Pad)) }
+}
+
+priv fn draw_cell(mut out: Vec<Piece>, cell: TableCell, width: u64, side: Side) {
+    let used: u64 = 0
+    let n = cell.pieces.len()
+    let cut = cell.width > width
+    if cut {
+        n = 0
+        while n < cell.pieces.len() && used + cell.pieces[n].w < width {
+            used += cell.pieces[n].w
+            n += 1
+        }
+        used += 1
+    } else { used = cell.width }
+    let spare = width - used
+    let before = table_pad(side, spare)
+    table_blanks(mut out, before + 1, cell.from)
+    for i in 0..n { out.push(cell.pieces[i]) }
+    if cut {
+        let p: Piece = cell.pieces[n]
+        let style = p.style
+        style.fg = grey().fg
+        out.push(table_piece(p.at, cell.to, 1, style, .Ellipsis))
+    }
+    table_blanks(mut out, spare - before + 1, cell.to)
+}
+
+/// Lays out a checked header, separator and body.
+fn layout_table(lines: [str], cols: u64, room: u64) -> Option<TableDrawing> {
+    let walls = cols * 3 + 1
+    if walls > room { return .None }
+    let sides = rule_sides(lines[1], cells_of(lines[1], true))
+    let parsed: Vec<Vec<TableCell>> = []
+    let widths = Vec.filled<u64>(cols, 0)
+    let paints: Vec<Paint> = []
+    for i in 0..lines.len() {
+        let row: Vec<TableCell> = []
+        if i != 1 {
+            let s: view str = lines[i]
+            for (a, b) in cells_of(s, true) {
+                let cell = cell_display(s, a, b, i == 0, mut paints)
+                let k = row.len()
+                widths[k] = std.num.max(widths[k], cell.width)
+                row.push(move cell)
+            }
+        }
+        parsed.push(move row)
+    }
+    let available = room - walls
+    if capped_width(widths, 1) > available { return .None }
+    fit_widths(mut widths, available)
+    let rows: Vec<Vec<Piece>> = []
+    let width = walls + capped_width(widths, room)
+    let faint = grey()
+    for i in 0..lines.len() {
+        let out: Vec<Piece> = []
+        let s: view str = lines[i]
+        let bytes = cells_of(s, true)
+        let at = blank_len(s)
+        out.push(table_piece(at, at, 1, faint, if i == 1 { .TableLeft } else { .Wall }))
+        for k in 0..cols {
+            let wall = if k < bytes.len() { bytes[k].1 } else { s.len() }
+            if i == 1 {
+                let a = if k < bytes.len() { bytes[k].0 } else { s.len() }
+                let span = wall - a
+                let w = widths[k] + 2
+                for j in 0..w {
+                    let p = a + if span == 0 { 0u64 } else { j * span / w }
+                    out.push(table_piece(p, p, 1, faint, .Dash))
+                }
+            } else if k < parsed[i].len() {
+                draw_cell(mut out, parsed[i][k], widths[k], if k < sides.len() { sides[k] } else { .Left })
+            } else {
+                table_blanks(mut out, widths[k] + 2, wall)
+            }
+            out.push(table_piece(wall, wall, 1, faint, if i != 1 { .Wall } else if k + 1 == cols { .TableRight } else { .Cross }))
+        }
+        rows.push(move out)
+    }
+    .Some(TableDrawing { rows, width })
+}
+
+@derive(Copy)
+struct TableBlock { first: u64, last: u64, cols: u64 }
+
+priv fn table_cells(line: str) -> Vec<(u64, u64)> {
+    let at = blank_len(line)
+    if at == line.len() || at >= 4 || line[0..at].contains("\t") || !line.contains("|") { return [] }
+    let b = line.byte(at)
+    if b == '!' && picture_in(line).is_some() { return [] }
+    if b == '>' || ((b == 96 || b == '~') && run_len(line, at, b) >= 3) { return [] }
+    let lead = lead_of(line)
+    if lead.mark > lead.from { return [] }
+    if b == '#' {
+        let n = run_len(line, at, b)
+        if n <= 6 && at + n < line.len() && line.byte(at + n) == ' ' { return [] }
+    }
+    cells_of(line, true)
+}
+
+/// Finds tables in the run of possible rows around the line, without laying them out.
+fn Editor.table_block(mut e: Editor, line: u64) -> Option<TableBlock> {
+    if e.table_changes != e.doc.changes {
+        e.forget_tables()
+        e.table_changes = e.doc.changes
+    }
+    if e.table_blocks.lookup(line) is .Some(found) { return found }
+    if table_cells(e.doc.lines[line]).is_empty() { return .None }
+    let first = line
+    let last = line
+    while first > 0 && !table_cells(e.doc.lines[first - 1]).is_empty() { first -= 1 }
+    while last + 1 < e.doc.lines.len() && !table_cells(e.doc.lines[last + 1]).is_empty() { last += 1 }
+    let fenced = e.state_at(first, true).in_fence()
+    let at = first
+    while at <= last {
+        let cols = table_cells(e.doc.lines[at]).len()
+        if fenced || at == last || rule_sides(e.doc.lines[at], table_cells(e.doc.lines[at])).len() > 0
+            || rule_sides(e.doc.lines[at + 1], table_cells(e.doc.lines[at + 1])).len() != cols {
+            e.table_blocks.insert(at, .None)
+            at += 1
+            continue
+        }
+        let end = at + 1
+        let most = cols
+        while end < last {
+            let cells = table_cells(e.doc.lines[end + 1])
+            // A second header and rule may start immediately after this table.
+            if end + 2 <= last && rule_sides(e.doc.lines[end + 2], table_cells(e.doc.lines[end + 2])).len() == cells.len() { break }
+            most = std.num.max(most, cells.len())
+            end += 1
+        }
+        let block = TableBlock { first: at, last: end, cols: most }
+        for i in at..=end { e.table_blocks.insert(i, .Some(block)) }
+        at = end + 1
+    }
+    e.table_blocks.lookup(line) ?? .None
+}
+
+fn Editor.forget_tables(mut e: Editor) {
+    e.table_blocks = Map.new<u64, Option<TableBlock>>()
+    e.table_drawings = Map.new<u64, Option<TableDrawing>>()
+}
+
+/// Lays out a table once at this width, including when its walls cannot fit.
+fn Editor.table_drawing(mut e: Editor, t: TableBlock, room: u64) {
+    if room != e.table_room {
+        e.table_drawings = Map.new<u64, Option<TableDrawing>>()
+        e.table_room = room
+    }
+    if !e.table_drawings.contains(t.first) {
+        let lines = e.doc.lines.view_of()
+        let drawing = layout_table(lines[t.first..t.last + 1], t.cols, room)
+        e.table_drawings.insert(t.first, move drawing)
+    }
+}
+
+fn Editor.table_active(e: Editor, t: TableBlock) -> bool {
+    if e.cur.line >= t.first && e.cur.line <= t.last { return true }
+    if e.range() is .Some((a, b)) {
+        return a.line <= t.last && (b.line > t.first || (b.line == t.first && b.col > 0))
+    }
+    false
+}

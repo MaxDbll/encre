@@ -195,19 +195,20 @@ priv fn Editor.fence(mut e: Editor) {
 // --- Tables ---
 
 /// The bytes of each cell of a table row, blanks included; nothing when it is not one.
-priv fn cells_of(line: str) -> Vec<(u64, u64)> {
+fn cells_of(line: str, loose: bool = false) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
     let s: [u8] = line
     let n = s.len()
     let at = blank_len(line)
-    if at >= n || s[at] != '|' { return out }
-    let from = at + 1
+    if at >= n || (!loose && s[at] != '|') { return out }
+    let from = if s[at] == '|' { at + 1 } else { at }
     let i = from
     while i < n {
         if s[i] == '\\' { i += 2; continue }
         if s[i] == '|' { out.push((from, i)); from = i + 1 }
         i += 1
     }
+    if from == at && out.is_empty() { return out }
     // A last cell may lack its wall.
     if from < n && !line[from..n].trim().is_empty() { out.push((from, n)) }
     out
@@ -269,7 +270,7 @@ priv fn Table.side(t: Table, col: u64) -> Side {
     let body = t.body()
     if body == 0 { return .Left }
     let mark: view str = t.rows[body - 1][col]
-    if !mark.ends_with(":") || mark.len() < 2 { .Left } else if mark.starts_with(":") { .Middle } else { .Right }
+    side_of(mark)
 }
 
 /// The table with its columns lined up, then where the cell of `t` is on its line, and its length.
@@ -299,7 +300,7 @@ fn Editor.table_text(e: Editor, t: Table) -> (str, u64, u64) {
                 out.push(if text.ends_with(":") && text.len() > 1 { ":" } else { "-" })
             } else {
                 let spare = wide[k] - wide_of(text)
-                let before = match sides[k] { .Left => 0u64, .Middle => spare / 2, .Right => spare }
+                let before = table_pad(sides[k], spare)
                 for _d in 0..before + 1 { out.push(" ") }
                 if i == t.row && k == t.col { at = out.len() - start; len = text.len() }
                 out.push(text)
@@ -508,7 +509,15 @@ priv fn Editor.edit_table(mut e: Editor, op: TableOp) {
 // --- Insert menu ---
 
 @derive(Copy, Eq)
-priv enum Side { Left, Middle, Right }
+enum Side { Left, Middle, Right }
+
+fn side_of(mark: str) -> Side {
+    if !mark.ends_with(":") || mark.len() < 2 { .Left } else if mark.starts_with(":") { .Middle } else { .Right }
+}
+
+fn table_pad(side: Side, spare: u64) -> u64 {
+    match side { .Left => 0u64, .Middle => spare / 2, .Right => spare }
+}
 
 /// What the table menu does to the row or the column of the cursor.
 @derive(Copy, Eq)

@@ -14,7 +14,7 @@ const LEX_AHEAD: u64 = 20000
 // --- Layout ---
 
 /// Columns a cluster takes at display column `x`.
-priv fn width_at(s: str, at: u64, x: u64) -> u64 {
+fn width_at(s: str, at: u64, x: u64) -> u64 {
     if s.byte(at) == '\t' { TAB - x % TAB } else { std.num.max(s.cluster_at(at).width, 1) }
 }
 
@@ -52,8 +52,40 @@ fn Editor.formatted(e: Editor, line: u64) -> bool {
     match e.range() { .Some((a, b)) => line < a.line || line > b.line, .None => true }
 }
 
-/// Cuts `line` into pieces and rows. `raw` shows every byte, whatever `formatted` says.
-fn Editor.lay(mut e: Editor, line: u64, raw: bool) {
+priv fn Editor.row_room(e: Editor) -> u64 {
+    let gut = e.gutter()
+    let end = e.text_end()
+    if end > gut + 2 { end - gut - 1 } else { 2u64 }
+}
+
+/// Cuts the line into pieces and rows. With display, a table can replace the source.
+fn Editor.lay(mut e: Editor, line: u64, raw: bool, display: bool = false) {
+    let raw = raw
+    let room = e.row_room()
+    e.row_left = 0
+    e.one_table_row = false
+    e.table_frame = .None
+    if e.table_block(line) is .Some(table) {
+        e.table_drawing(table, room)
+        if e.table_drawings.get_view(table.first) is .Some(entry) {
+            if entry is .Some(drawing) {
+                e.one_table_row = true
+                if display && !e.table_active(table) {
+                    e.cells.clear()
+                    for piece in drawing.rows[line - table.first] { e.cells.push(piece) }
+                    e.starts.clear()
+                    e.starts.push(0)
+                    e.hang = 0
+                    e.fenced = false
+                    e.pic = .None
+                    e.table_frame = .Some((table, drawing.width))
+                    return
+                }
+                if e.cur.line >= table.first && e.cur.line <= table.last { e.row_left = e.table_left }
+            }
+        }
+        raw = true
+    }
     let c = e.state_at(line)
     let inside = c.in_fence()
     e.paint(mut c, line)
@@ -61,11 +93,7 @@ fn Editor.lay(mut e: Editor, line: u64, raw: bool) {
     e.cells.clear()
     e.starts.clear()
     e.starts.push(0)
-    e.pic = if c.in_fence() { .None } else { e.pic_under(line) }
-    let gut = e.gutter()
-    // The last column is kept for the cursor.
-    let end = e.text_end()
-    let room = if end > gut + 2 { end - gut - 1 } else { 2u64 }
+    e.pic = if c.in_fence() || e.one_table_row { .None } else { e.pic_under(line) }
     let s: view str = e.doc.lines[line]
     let n = s.len()
     let text = if c.in_fence() { blank_len(s) } else { lead_of(s).text }
@@ -87,7 +115,7 @@ fn Editor.lay(mut e: Editor, line: u64, raw: bool) {
         let end = if swap == .Keep { s.cluster_at(at).end } else { e.paints[k].end }
         let w: u64 = if swap == .Keep { width_at(s, at, x) } else if swap == .Hide { 0 } else { 1 }
         let begin = e.starts[e.starts.len() - 1]
-        if x + w > room && e.cells.len() > begin {
+        if !e.one_table_row && x + w > room && e.cells.len() > begin {
             let from = if cut > begin { cut } else { e.cells.len() }
             e.starts.push(from)
             x = e.hang
@@ -106,7 +134,7 @@ fn Editor.lay(mut e: Editor, line: u64, raw: bool) {
 fn Editor.height(mut e: Editor, line: u64) -> u64 {
     if !e.wraps() { return 1 }
     let raw = !e.formatted(line)
-    e.lay(line, raw)
+    e.lay(line, raw, true)
     e.starts.len() + e.pic_rows()
 }
 
@@ -151,7 +179,7 @@ fn Editor.under(mut e: Editor, row: u64, x: u64) -> Pos {
         let tall = e.height(line)
         if left < tall || line == last {
             e.on_pic = left >= e.starts.len() && left < tall
-            return Pos { line, col: e.col_in_row(std.num.min(left, e.starts.len() - 1), x) }
+            return Pos { line, col: e.col_in_row(std.num.min(left, e.starts.len() - 1), x + e.row_left) }
         }
         left -= tall
         line += 1
@@ -313,10 +341,10 @@ priv fn Editor.paint(mut e: Editor, mut c: Colours, line: u64) {
 }
 
 /// The state at the start of `line`, colouring the lines before it when they are near enough.
-fn Editor.state_at(mut e: Editor, line: u64) -> Colours {
+fn Editor.state_at(mut e: Editor, line: u64, exact: bool = false) -> Colours {
     if e.states.is_empty() { e.states.push(Colours.for_ext(e.ext)) }
     let known = e.states.len() - 1
-    if line > known + LEX_AHEAD { return Colours.for_ext(e.ext) }
+    if !exact && line > known + LEX_AHEAD { return Colours.for_ext(e.ext) }
     for i in known..line {
         let c: Colours = e.states[i]
         e.paint(mut c, i)
@@ -360,6 +388,10 @@ priv fn Editor.follow(mut e: Editor) {
     let cur = e.cur
     if e.wraps() {
         e.left = 0
+        e.table_left = 0
+        if e.table_block(cur.line).is_some() {
+            e.table_left = x_of(e.doc.lines[cur.line], cur.col).saturating_sub(e.row_room())
+        }
         // The window or the line may have changed: never skip more than the line has.
         let tall = e.height(std.num.min(e.top, e.doc.lines.len() - 1))
         if e.skip >= tall { e.skip = tall - 1 }
@@ -399,6 +431,12 @@ priv fn Editor.draw_number(e: Editor, mut g: terminal.Grid, row: u64, line: u64)
     let _ = terminal.put_str(mut g, e.gutter() - 2 - label.len(), row, label, num)
 }
 
+/// A table's top or bottom, at the edge of a screen row.
+@derive(Copy)
+pub struct TableEdge { pub row: u64, pub from: u64, pub to: u64, pub top: bool }
+
+pub fn Editor.take_table_edges(mut e: Editor) -> Vec<TableEdge> { std.mem.take(mut e.table_edges) }
+
 /// Draws the wrapped lines and answers the row under the last one.
 priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Pos, Pos)>) {
     let head = e.head()
@@ -407,9 +445,15 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
     let row = head
     let skip = e.skip
     let line = e.top
+    let frames = e.in_window && e.menu is .None && e.panel == .None
     while row < bottom && line < e.doc.lines.len() {
         let raw = !e.formatted(line)
-        e.lay(line, raw)
+        e.lay(line, raw, true)
+        if frames && e.table_frame is .Some((table, width)) {
+            let to = gut + width - 1
+            if line == table.first && skip == 0 { e.table_edges.push(TableEdge { row, from: gut, to, top: true }) }
+            if line == table.last { e.table_edges.push(TableEdge { row: row + 1, from: gut, to, top: false }) }
+        }
         // Fenced code sits on a band of its own.
         let fenced = e.fenced
         let band = terminal.default_style()
@@ -425,28 +469,37 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
             if r == 0 { e.draw_number(mut g, row, line) }
             if fenced && e.text_end() > gut { fill(mut g, gut, row, e.text_end() - gut, band) }
             let end = if r + 1 < tall { e.starts[r + 1] } else { e.cells.len() }
-            let x = if r == 0 { gut } else { gut + e.hang }
+            let x = if r == 0 { 0u64 } else { e.hang }
+            let left = e.row_left
+            let right = e.text_end() - std.num.min(gut, e.text_end())
             for i in e.starts[r]..end {
                 let c: Piece = e.cells[i]
                 let style: terminal.Style = c.style
                 if fenced { style.bg = band.bg }
                 let p = Pos { line, col: c.at }
                 if sel is .Some((a, b)) && !p.before(a) && p.before(b) { style = selected(style, e.tints) }
-                if c.swap == .Rule {
-                    for k in x..e.text_end() { let _ = terminal.put_str(mut g, k, row, c.swap.glyph(), style) }
-                } else if c.swap != .Keep {
-                    let _ = terminal.put_str(mut g, x, row, c.swap.glyph(), style)
-                } else {
-                    put_cluster(mut g, x, row, e.doc.lines[line][c.at..c.end], c.w, style)
-                }
+                let from = x
                 x += c.w
+                if from < left || from - left >= right { continue }
+                if e.one_table_row && x - left > right { break }
+                let col = gut + from - left
+                if c.swap == .Rule {
+                    for k in col..e.text_end() { let _ = terminal.put_str(mut g, k, row, c.swap.glyph(), style) }
+                } else if c.swap == .Pad {
+                    fill(mut g, col, row, c.w, style)
+                } else if c.swap != .Keep {
+                    let _ = terminal.put_str(mut g, col, row, c.swap.glyph(), style)
+                } else {
+                    put_cluster(mut g, col, row, e.doc.lines[line][c.at..c.end], c.w, style)
+                }
             }
-            if r + 1 == tall && !e.cells.is_empty() {
+            x = gut + x.saturating_sub(left)
+            if r + 1 == tall && !e.cells.is_empty() && x < e.text_end() {
                 // A label ends with a blank, as it starts.
                 let last: terminal.Style = e.cells[e.cells.len() - 1].style
                 if last.bg != terminal.Color.Default { let _ = terminal.put_str(mut g, x, row, " ", last) }
             }
-            if sel is .Some((a, b)) && r + 1 == tall && line >= a.line && line < b.line {
+            if sel is .Some((a, b)) && r + 1 == tall && line >= a.line && line < b.line && x < e.text_end() {
                 let _ = terminal.put_str(mut g, x, row, " ", selected(terminal.default_style(), e.tints))
             }
             row += 1
@@ -767,6 +820,7 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
         e.count_hits(needle)
     }
     terminal.clear(mut g)
+    e.table_edges.clear()
     let sel = e.range()
     let rows = e.text_rows()
     let head = e.head()
@@ -775,7 +829,7 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
     if e.wraps() {
         e.draw_wrapped(mut g, sel)
         let row = e.screen_row() ?? 0
-        let x = e.spot(e.cur.col).1
+        let x = e.spot(e.cur.col).1.saturating_sub(e.row_left)
         terminal.set_cursor(mut g, std.num.min(gut + x, e.cols - 1), head + row, true)
     } else {
         let top = e.top

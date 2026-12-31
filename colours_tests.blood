@@ -33,7 +33,7 @@ test "markdown blocks" {
     assert painted("md", ["12. douze"]) == "<12.>"
     assert painted("md", ["> cité"]) == "<>>"
     assert painted("md", ["---"]) == "<--->"
-    assert painted("md", ["| a | b |"]) == "<|> <|> <|>"
+    assert painted("md", ["| a | b |"]) == ""
 }
 
 test "markdown inside a paragraph" {

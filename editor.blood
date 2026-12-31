@@ -35,6 +35,15 @@ pub struct Editor {
     priv hang: u64 = 0,
     /// Whether it is part of a fenced block of code.
     priv fenced: bool = false,
+    priv table_blocks: Map<u64, Option<TableBlock>> = Map.new<u64, Option<TableBlock>>(),
+    priv table_drawings: Map<u64, Option<TableDrawing>> = Map.new<u64, Option<TableDrawing>>(),
+    priv table_room: u64 = 0,
+    priv table_changes: u64 = 0,
+    priv table_left: u64 = 0,
+    priv row_left: u64 = 0,
+    priv one_table_row: bool = false,
+    priv table_frame: Option<(TableBlock, u64)> = .None,
+    priv table_edges: Vec<TableEdge> = [],
     /// Pictures of the text, and the one under the line last laid out.
     pub pics: Vec<Pic> = [],
     pub pic: Option<u64> = .None,
@@ -241,7 +250,7 @@ priv fn Editor.go_row(mut e: Editor, down: bool, select: bool) {
     if !down && line == 0 { e.go(Pos { line, col: 0 }, select); return }
     to = if down { line + 1 } else { line - 1 }
     if !e.wraps() { e.go_line(to, select); return }
-    e.lay(to, true)
+    e.lay(to, true, true)
     let col = e.col_in_row(if down { 0 } else { e.starts.len() - 1 }, want)
     e.go(Pos { line: to, col }, select)
     e.want = want
@@ -258,6 +267,8 @@ priv fn Editor.go_page(mut e: Editor, down: bool, select: bool) {
 }
 
 fn Editor.forget_colours(mut e: Editor, line: u64) {
+    e.forget_tables()
+    e.table_changes = e.doc.changes
     if e.states.len() > line + 1 { e.states.truncate(line + 1) }
 }
 

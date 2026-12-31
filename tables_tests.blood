@@ -1,0 +1,140 @@
+namespace encre
+
+priv fn table_row_text(line: str, pieces: [Piece]) -> str {
+    let out: str = ""
+    for p in pieces {
+        if p.swap == .Keep { out.push(line[p.at..p.end]) }
+        else { for _k in 0..p.w { out.push(p.swap.glyph()) } }
+    }
+    out
+}
+
+test "table layout aligns styled cells at their display widths" {
+    let tick_mark = std.text.from_scalar(96)
+    let lines = ["| **左** | [middle](/hidden) | ${tick_mark}code${tick_mark} |", "| :-- | :-: | --: |", "| a\\|b | 🧑‍💻 | x<br>y |", "| z |"]
+    let .Some(t) = layout_table(lines, 3, 80) else { assert false; return }
+    assert t.width == 23
+    assert table_row_text(lines[0], t.rows[0]) == "│ 左  │ middle │ code │"
+    assert table_row_text(lines[1], t.rows[1]) == "├─────┼────────┼──────┤"
+    assert table_row_text(lines[2], t.rows[2]) == "│ a|b │   🧑‍💻   │  x↵y │"
+    assert table_row_text(lines[3], t.rows[3]) == "│ z   │        │      │"
+    assert t.rows[0][2].style.attr == terminal.ATTR_BOLD
+    assert t.rows[0][6].style.fg == terminal.ansi(terminal.ANSI_RED)
+    let tick = lines[0].find("code") ?? 0
+    for p in t.rows[0] {
+        if p.at == tick && p.swap == .Keep { assert p.style.fg == terminal.ansi(terminal.ANSI_CYAN) }
+    }
+}
+
+test "table layout shrinks the widest cells and leaves space for walls" {
+    let lines = ["| abcdefgh | a |", "| -- | -- |", "| 日本語 | b |"]
+    let .Some(t) = layout_table(lines, 2, 12) else { assert false; return }
+    assert table_row_text(lines[0], t.rows[0]) == "│ abc… │ a │"
+    assert table_row_text(lines[2], t.rows[2]) == "│ 日…  │ b │"
+    assert layout_table(lines, 2, 8).is_none()
+}
+
+test "the whole table follows the cursor and selection in either marks mode" {
+    let source = "a paragraph that wraps on a narrow screen\n| **name** | value |\n| --- | ---: |\n| pen | 12 |\nend"
+    for marks in [true, false] {
+        let e = Editor.new(source, "a.md", 24, 16)
+        e.prefs.marks = marks
+        let drawn = rows_of(mut e, 24, 16)
+        assert drawn[4].contains("│ name │ value │")
+        assert drawn[5].contains("├")
+        assert drawn[6].contains("│ pen  │    12 │")
+        assert drawn[7].contains("end")
+        e.cur = Pos { line: 2, col: 3 }
+        let raw = rows_of(mut e, 24, 16)
+        assert raw[4].contains("| **name** | value")
+        assert raw[5].contains("| --- | ---:")
+        assert raw[6].contains("| pen | 12 |")
+        assert raw[7] == drawn[7]
+        e.anchor = .Some(Pos { line: 0, col: 1 })
+        e.cur = Pos { line: 4, col: 1 }
+        assert rows_of(mut e, 24, 16)[4] == raw[4]
+        e.anchor = .None
+        assert rows_of(mut e, 24, 16)[4] == drawn[4]
+        assert body(e) == source && !e.doc.is_dirty() && e.doc.changes == 0
+    }
+}
+
+test "only Markdown prose with a matching rule is drawn as a table" {
+    let fence = "~~~"
+    let source = "above\n| one | two |\n\n$fence\n| one | two |\n| --- | --- |\n$fence\n\n    | one | two |\n    | --- | --- |\n\n| one | two |\n| --- | : |\n\none | two\n-- | --:\nthree | four"
+    let e = Editor.new(source, "a.md", 40, 24)
+    e.prefs.marks = false
+    let rows = rows_of(mut e, 40, 24)
+    for r in [2u64, 5, 6, 9, 10, 12, 13] {
+        assert rows[r].contains("|") && !rows[r].contains("│") && !rows[r].contains("├")
+    }
+    assert rows[15].contains("│ one   │  two │")
+    assert rows[16].contains("├───────┼──────┤")
+    assert !rows_of(mut e, 12, 24)[14].contains("│")
+}
+
+test "raw Markdown of a drawn table stays on one row and follows a long cell" {
+    let e = Editor.new("above\n| a very long header that cannot fit |\n| -- |\n| another long cell |\nbelow", "a.md", 19, 12)
+    let drawn = rows_of(mut e, 19, 12)
+    assert drawn[2].contains("…")
+    e.cur = e.doc.line_end(1)
+    let raw = rows_of(mut e, 19, 12)
+    assert raw[2].ends_with("fit |")
+    assert raw[5] == drawn[5]
+}
+
+test "mouse and vertical keys enter drawn cells at their source bytes" {
+    provide { std.sys.MemFs } {
+        let source = "01234567890123456789\n| **abc** | xy |\n| --- | --- |\n| [yes](link) | 🧑‍💻 |\n01234567890123456789"
+        let e = Editor.new(source, "a.md", 40, 12)
+        let _ = rows_of(mut e, 40, 12)
+        let gut = e.gutter()
+        e.mouse(terminal.MOUSE_PRESS, gut + 3, 2, 0, 0)
+        assert e.cur == Pos { line: 1, col: 5 }
+        let _ = rows_of(mut e, 40, 12)
+        e.mouse(terminal.MOUSE_DRAG, gut + 4, 4, 0, 0)
+        assert e.anchor == .Some(Pos { line: 1, col: 5 })
+        assert e.cur == Pos { line: 3, col: 4 }
+        e.go(Pos { line: 0, col: 3 }, false)
+        e.key(terminal.KEY_DOWN, 0)
+        assert e.cur == Pos { line: 1, col: 5 }
+        e.go(Pos { line: 4, col: 3 }, false)
+        e.key(terminal.KEY_UP, SHIFT)
+        assert e.cur == Pos { line: 3, col: 4 }
+        assert e.anchor == .Some(Pos { line: 4, col: 3 })
+        e.go(Pos { line: 0, col: 3 }, false)
+        e.mouse(terminal.MOUSE_PRESS, gut + 9, 4, 0, 500_000_000)
+        assert e.cur == Pos { line: 3, col: 16 }
+        assert body(e) == source
+    }
+}
+
+test "search opens a table even when its hit was hidden in a drawn cell" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("above\n| [yes](secret) | x |\n| --- | --- |\nbelow", "a.md", 40, 12)
+        assert !rows_of(mut e, 40, 12)[2].contains("secret")
+        e.key('f', CTRL)
+        write_keys(mut e, "secret")
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.range() == .Some((Pos { line: 1, col: 8 }, Pos { line: 1, col: 14 }))
+        assert rows_of(mut e, 40, 12)[2].contains("[yes](secret)")
+    }
+}
+
+test "window table edges follow the visible first and last rows" {
+    let e = Editor.new("above\n| a | b |\n| -- | -- |\n| c | d |\nbelow", "a.md", 40, 10)
+    e.in_window = true
+    let _ = rows_of(mut e, 40, 10)
+    let edges = e.take_table_edges()
+    assert edges.len() == 2 && edges[0].row == 2 && edges[0].top
+    assert edges[1].row == 5 && !edges[1].top
+    assert edges[0].from == e.gutter() && edges[0].to == e.gutter() + 8
+    e.top = 2
+    e.cur = Pos { line: 4, col: 0 }
+    let _ = rows_of(mut e, 40, 10)
+    let scrolled = e.take_table_edges()
+    assert scrolled.len() == 1 && scrolled[0].row == 3 && !scrolled[0].top
+    e.cur = Pos { line: 3, col: 0 }
+    let _ = rows_of(mut e, 40, 10)
+    assert e.take_table_edges().is_empty()
+}

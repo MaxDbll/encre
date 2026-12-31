@@ -3,7 +3,7 @@ namespace encre
 
 /// What a formatted line draws in place of the bytes themselves.
 @derive(Copy, Eq)
-pub enum Swap { Keep, Hide, Bullet, Todo, Done, Bar, Wall, Cross, Dash, Rule, Pad }
+pub enum Swap { Keep, Hide, Bullet, Todo, Done, Bar, Wall, Cross, Dash, TableLeft, TableRight, Break, Ellipsis, Rule, Pad }
 
 pub fn Swap.glyph(w: Swap) -> str {
     match w {
@@ -14,6 +14,10 @@ pub fn Swap.glyph(w: Swap) -> str {
         .Done => "☑",
         .Bar => "▎",
         .Wall => "│",
+        .TableLeft => "├",
+        .TableRight => "┤",
+        .Break => "↵",
+        .Ellipsis => "…",
         .Cross => "┼",
         .Dash | .Rule => "─",
     }
@@ -198,10 +202,6 @@ priv fn Colours.markdown_line(mut c: Colours, line: str, mut out: Vec<Paint>) ->
             return true
         }
     }
-    if first == '|' {
-        table_row(line, at, mut out)
-        return true
-    }
     let l = lead_of(line)
     for i in at..l.from {
         if s[i] == '>' { out.push(Paint { start: i, end: i + 1, style: ink(terminal.ANSI_RED), swap: .Bar }) }
@@ -229,29 +229,8 @@ fn is_table_rule(line: str) -> bool {
     line.contains("-")
 }
 
-/// Paints a table row: its walls, then what is inside each cell.
-priv fn table_row(line: str, at: u64, mut out: Vec<Paint>) {
-    let s: [u8] = line
-    let n = s.len()
-    let faint = grey()
-    if is_table_rule(line) {
-        for i in at..n {
-            out.push(Paint { start: i, end: i + 1, style: faint, swap: if s[i] == '|' { .Cross } else { .Dash } })
-        }
-        return
-    }
-    let from = at
-    while from < n {
-        let wall = from
-        while wall < n && s[wall] != '|' { wall += if s[wall] == '\\' && wall + 1 < n { 2 } else { 1 } }
-        inline_marks(line[0..wall], from, mut out)
-        if wall < n { out.push(Paint { start: wall, end: wall + 1, style: faint, swap: .Wall }) }
-        from = wall + 1
-    }
-}
-
 /// Paints what is inside a paragraph from byte `from`: code, emphasis, links.
-priv fn inline_marks(line: str, from: u64, mut out: Vec<Paint>) {
+fn inline_marks(line: str, from: u64, mut out: Vec<Paint>) {
     let s: [u8] = line
     let n = s.len()
     let i = from

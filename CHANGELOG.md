@@ -5,6 +5,7 @@ What each version brings. The programs are on the [releases page](https://github
 ## Next
 
 - **A text pointer** in the window, over the text and while dragging to select it.
+- **Markdown tables** line up in both marks modes and show their source while you edit or select them.
 
 ## 0.6.4 (2026-12-31)
 

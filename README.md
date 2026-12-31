@@ -35,7 +35,7 @@ encre opens before you notice, shows your Markdown formatted while you write it,
 
 - **Instant.** 2.3 ms from launch to text on screen, against 3.3 ms for `nano` and 3.4 ms for `vi`; [its window](#speed) opens before those of GNOME Text Editor, Zed, Obsidian and VS Code.
 - **Nothing to learn.** Ctrl+S, Ctrl+Z, Shift to select, a mouse that works, and a menu bar when you want one.
-- **Markdown as you mean it.** Headings, bold, code and pictures show formatted, with the marks in grey. Ctrl+E hides the marks and draws the tables and to-do boxes; only the line you are on then shows its own.
+- **Markdown as you mean it.** Headings, bold, code and pictures show formatted, with the marks in grey. Ctrl+E hides the marks and draws to-do boxes. Tables line up in both modes and show their Markdown when the cursor or selection enters them.
 - **Your files stay yours.** Plain text, no account. Pictures from the web load only when you click, and all encre asks by itself is [the number of its last version](#updates), once a day, if you let it.
 - **A crash loses little.** encre keeps a copy of what you have not saved, and [brings it back](#unsaved-text) the next time.
 - **Code too.** Syntax colours for more than twenty languages.
@@ -337,6 +337,7 @@ To release a version, change its number in `package.blood`, `desktop/package.blo
 | `settings.blood` | what the menus choose, and its file |
 | `update.blood` | new versions |
 | `markdown.blood` | help with writing Markdown, and the insert menu |
+| `tables.blood` | drawn Markdown tables and their source positions |
 | `format.blood` | formatting a whole Markdown text |
 | `links.blood` | following links, and the list of headings |
 | `pictures.blood` | pictures under the text |

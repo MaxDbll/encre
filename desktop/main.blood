@@ -31,6 +31,7 @@ struct Face {
     look: encre.Look = .Dark,
     /// The menus and panels over the text, and the words of the menu bar.
     sheets: Vec<encre.Sheet> = [],
+    table_edges: Vec<encre.TableEdge> = [],
     words: Vec<(u64, str, bool)> = [],
     rail: Rail = Rail {},
     /// Where the drop of the welcome page is, when it shows.
@@ -191,6 +192,7 @@ priv fn draw(face: Face, mut view: ui.View<u8>) {
         }
         // The pictures are above the text: only what is laid on top goes over them.
         let above = ui.Box.fill().with_style(view.style(ui.Style { overlay: true, blocks_input: false }))
+        if !face.table_edges.is_empty() { view.col("table edges", above) { mut view => draw_table_edges(face, mut view) } }
         if face.rail.light > 0.0 { view.col("rail", above) { mut view => draw_rail(face, mut view) } }
         if !face.words.is_empty() || !face.sheets.is_empty() {
             let coat = coat_of(face.pane.theme, face.look == .Light)
@@ -219,6 +221,7 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     editor.cell_h = std.num.max(1, (metrics.cell_h * metrics.scale_factor + 0.5).to_u64())
     editor.look_for_picture()
     editor.draw(mut face.screen.grid)
+    face.table_edges = editor.take_table_edges()
     terminal.clear_rect(mut face.screen.grid, ui.tokens.Area { x: 0, y: 0, w: size.cols.to_u16(), h: 1 }, terminal.default_style())
     face.line.fit(size.cols.to_u16(), 1)
     terminal.clear(mut face.line.grid)

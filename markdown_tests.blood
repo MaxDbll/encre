@@ -645,7 +645,7 @@ test "tab goes through a table and lines it up" {
         assert e.doc.lines[3].starts_with("| x ")
         // An empty row is not the line under the titles.
         e = md("ici\n|  | |")
-        assert rows_of(mut e, 40, 8)[2] == "2  │  │ │"
+        assert rows_of(mut e, 40, 8)[2] == "2  |  | |"
         e = md("| a | b |\n|:--|--:|\n| c | d")
         e.key(terminal.KEY_TAB, 0)
         assert body(e) == "| a   |   b |\n|:----|----:|\n| c   |   d |"
