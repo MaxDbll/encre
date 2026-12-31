@@ -1057,6 +1057,52 @@ test "the rows of the text stay right through edits, and ask for no picture" {
     }
 }
 
+test "the rows are counted again when what was still to count is taken away" {
+    provide { std.sys.MemFs } {
+        let text = "# T\n\n| a | b |\n| - | - |\n"
+        for _i in 0..120u64 { text.push("| x | y |\n") }
+        text.push("\nend\nmore\n")
+        let e = Editor.new(text, "t.md", 80, 24)
+        let _ = rows_of(mut e, 80, 24)
+        count_all(mut e)
+        e.go(Pos { line: 10, col: 2 }, false)
+        e.insert("z", false)
+        e.anchor = .Some(Pos { line: 5, col: 0 })
+        let last = e.doc.lines.len() - 1
+        e.cur = Pos { line: last, col: 0 }
+        e.insert("", false)
+        let _ = e.part()
+        assert counts_right(mut e)
+    }
+}
+
+test "the rows of the text stay right through any edits in a row" {
+    provide { std.sys.MemFs } {
+        for start in 1..13u64 {
+            let seed = start * 7919
+            let text = ""
+            for i in 0..150u64 { text.push(if i % 50 < 35 { "| x | y |\n" } else if i % 50 == 40 { "a long line of words that goes on and on past the edge of the window for sure, and more\n" } else { "word\n" }) }
+            let e = Editor.new(text, "t.md", 60, 24)
+            let _ = rows_of(mut e, 60, 24)
+            count_all(mut e)
+            for step in 0..60u64 {
+                seed = (seed * 1103515245 + 12345) % 2147483648
+                let n = e.doc.lines.len()
+                let a = (seed / 7) % n
+                let b = std.num.min(a + (seed / 1000) % (if step % 9 == 0 { 120 } else { 6 }), n - 1)
+                e.anchor = if a == b { .None } else { .Some(Pos { line: a, col: 0 }) }
+                e.cur = Pos { line: b, col: 0 }
+                let k = (seed / 64) % 8
+                if k == 0 { e.anchor = .None; e.key('z', terminal.MOD_CTRL) } else if k == 1 { e.anchor = .None; e.key('y', terminal.MOD_CTRL) }
+                else { e.insert(if k == 2 { "```\n" } else if k == 3 { "" } else if k == 4 { "| q | r |\n| s | t |\n" } else if k == 5 { "> " } else { "one\ntwo words\n" }, false) }
+                if (seed / 512) % 3 == 0 { let _ = e.part() }
+                if (seed / 2048) % 3 == 0 { let _ = e.count_rows(20) }
+                if step % 10 == 9 { let _ = e.part(); assert counts_right(mut e) }
+            }
+        }
+    }
+}
+
 test "in the window, the drop keeps its shape whatever the room between the lines" {
     provide { std.sys.MemFs } {
         let e = Editor.new("", "", 100, 40)

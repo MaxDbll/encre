@@ -573,8 +573,8 @@ fn Editor.tally_edit(mut e: Editor, first: u64, last: u64, had: u64) {
     }
     if e.tally.from < e.tally.to {
         // Some were still to count: go on from there, or from here when this comes before.
-        let end = if e.tally.to > was_last { e.tally.to + all - had } else { e.tally.to }
-        to = std.num.max(to, end)
+        // Those that ended within what was replaced end with it.
+        if e.tally.to > was_last { to = std.num.max(to, e.tally.to + all - had) }
         if from >= e.tally.from + e.tally.fresh.len() { from = e.tally.from } else {
             from = std.num.min(from, e.tally.from)
             e.tally.fresh = []
