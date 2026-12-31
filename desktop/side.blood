@@ -34,9 +34,6 @@ priv fn plus_rect(m: ui.terminal.CellMetrics, shelf: encre.Shelf) -> Option<ui.R
     .Some(ui.Rect.new(m.pad_x + (col - 1).to_f32() * m.cell_w, m.pad_y + shelf.top.to_f32() * m.cell_h, 3.0 * m.cell_w, m.cell_h))
 }
 
-/// Puts a file in the bin of the system. False when it stays where it is.
-priv fn move_to_bin(path: str) -> bool { false }
-
 /// The line of its edge. It stays under the ≡ and the button when a tiny panel ends before them.
 priv fn edge_line(face: Face, shelf: encre.Shelf) -> ui.Rect {
     let place = shelf_rect(face.pane.metrics, shelf, face.screen.grid.rows, face.height)
