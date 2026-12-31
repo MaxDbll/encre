@@ -21,3 +21,28 @@ test "the panel turns from where it is" {
     assert again.at(half + 1_000_000 + SLIDE_NS) == 1.0
     assert slide_turn(.Some(s), false, 0) is .None
 }
+
+test "the text reaches its final gutter in both directions" {
+    provide { std.sys.MemFs } {
+        for (cols, expected) in [(180u64, 15u64), (100u64, 30u64)] {
+            let editor = encre.Editor.new("Un texte", "a.md", cols, 30)
+            editor.in_window = true
+            editor.prefs.folder_width = 30
+            let face = pointer_face()
+            let closed = editor.gutter()
+            editor.key(terminal.KEY_F1 + 3, 0)
+            assert editor.gutter() - closed == expected
+            face.flip(editor, closed, 0)
+            let .Some(opening) = face.slide else { assert false; return }
+            let travel = expected.to_f32() * face.pane.metrics.cell_w
+            assert opening.text_offset(opening.at(0), face.slide_text) == -travel
+            assert opening.text_offset(opening.at(SLIDE_NS), face.slide_text) == 0.0
+            let open = editor.gutter()
+            editor.key(terminal.KEY_F1 + 3, 0)
+            face.flip(editor, open, SLIDE_NS)
+            let .Some(closing) = face.slide else { assert false; return }
+            assert closing.text_offset(closing.at(SLIDE_NS), face.slide_text) == travel
+            assert closing.text_offset(closing.at(2 * SLIDE_NS), face.slide_text) == 0.0
+        }
+    }
+}

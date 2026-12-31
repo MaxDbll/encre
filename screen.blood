@@ -311,7 +311,7 @@ priv fn Editor.middle_of(e: Editor, title: str) -> u64 {
 }
 
 /// Columns before the text: the panel of the folder, then the numbers of the lines, or a thin margin.
-fn Editor.gutter(e: Editor) -> u64 { e.beside() + e.margin() + e.numbers_wide() }
+pub fn Editor.gutter(e: Editor) -> u64 { e.beside() + e.margin() + e.numbers_wide() }
 
 /// The columns left free before a text that is narrower than the window, to put it in the middle.
 priv fn Editor.margin(e: Editor) -> u64 {
@@ -852,21 +852,6 @@ pub fn Editor.draw_head(e: Editor, mut g: terminal.Grid) {
     }
     if e.prefs.infos == .Top { e.draw_infos(mut g, 0, grey()) }
     e.draw_top(mut g)
-}
-
-/// The panel travels over a full-width drawing. Keep the final view for input.
-pub fn Editor.draw_slide(mut e: Editor, mut g: terminal.Grid) -> Option<(u64, u64)> {
-    e.follow()
-    let (top, skip, left, table_left) = (e.top, e.skip, e.left, e.table_left)
-    e.side.wide_body = true
-    e.draw(mut g)
-    let drop = e.drop_place()
-    e.side.wide_body = false
-    e.top = top
-    e.skip = skip
-    e.left = left
-    e.table_left = table_left
-    drop
 }
 
 /// Paints the whole screen into `g`. The terminal only receives what changed.

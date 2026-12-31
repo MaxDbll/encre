@@ -21,6 +21,12 @@ fn Slide.ended(s: Slide, now: u64) -> bool {
     now.saturating_sub(s.since) >= SLIDE_NS
 }
 
+/// Where to draw the text relative to the place where it lands.
+fn Slide.text_offset(s: Slide, shown: f32, travel: f32) -> f32 {
+    let target = if s.open { 1.0 } else { 0.0 }
+    (shown - target) * travel
+}
+
 fn slide_turn(was: Option<Slide>, open: bool, now: u64) -> Option<Slide> {
     let to = if open { 1.0 } else { 0.0 }
     let from = if was is .Some(s) { s.at(now) } else { 1.0 - to }
@@ -31,16 +37,16 @@ fn Face.stop_slide(mut face: Face) {
     face.slide = .None
     face.leaving = .None
     face.shown = 1.0
-    face.slide_cols = 0
+    face.slide_text = 0.0
 }
 
-fn Face.flip(mut face: Face, editor: encre.Editor, was_beside: u64, now: u64) {
+fn Face.flip(mut face: Face, editor: encre.Editor, was_gutter: u64, now: u64) {
     let open = editor.side_cols() >= 4
     if !open && face.shelf.is_none() { face.stop_slide(); return }
     face.slide = slide_turn(face.slide, open, now)
     let .Some(s) = face.slide else { face.stop_slide(); return }
     face.shown = s.at(now)
-    face.slide_cols = if open { editor.beside() } else { was_beside }
+    face.slide_text = (editor.gutter().to_f32() - was_gutter.to_f32()).abs() * face.pane.metrics.cell_w
     if open {
         face.shelf = editor.shelf()
         face.leaving = .None

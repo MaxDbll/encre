@@ -32,7 +32,6 @@ struct SidePanel {
     shown: bool = false,
     change: Option<SideChange> = .None,
     /// The full-width text used while the window moves it.
-    wide_body: bool = false,
     /// Whether the keys are for it rather than for the text.
     keys: bool = false,
     /// The folder shown, empty until there is one, and whether it could not be read.
@@ -181,7 +180,7 @@ pub fn Editor.side_cols(e: Editor) -> u64 {
 }
 
 /// The columns it takes from the text: none when it lies over it.
-pub fn Editor.beside(e: Editor) -> u64 { if !e.side.wide_body && e.cols >= SIDE_BESIDE { e.side_cols() } else { 0 } }
+pub fn Editor.beside(e: Editor) -> u64 { if e.cols >= SIDE_BESIDE { e.side_cols() } else { 0 } }
 
 /// The final layout takes the mouse as soon as the panel turns.
 pub fn Editor.take_side_change(mut e: Editor) -> Option<SideChange> {

@@ -619,7 +619,7 @@ test "over the text, the panel stops above the bottom bar and the title is after
     }
 }
 
-test "the moving drawing leaves the final text view in place for a press" {
+test "a flip gives the final text view to a press" {
     provide { std.sys.MemFs } {
         let e = notes(100)
         e.flip_side(true)
@@ -629,8 +629,8 @@ test "the moving drawing leaves the final text view in place for a press" {
         assert !e.side_has_keys()
         let landed = e.view()
         let g = terminal.new_grid(100, 24)
-        let _ = e.draw_slide(mut g)
-        assert part_of(g, 3, 0, e.beside()).ends_with("un texte")
+        e.draw(mut g)
+        assert part_of(g, 3, e.gutter(), g.cols).starts_with("un texte")
         assert e.view() == landed
         e.mouse(terminal.MOUSE_PRESS, e.gutter() + 3, 3, 0, 1)
         assert e.cur == Pos { line: 2, col: 3 }
