@@ -13,7 +13,7 @@ const PAGE_WHEEL: u64 = 3
 priv fn groups() -> Vec<(str, str, Vec<Act>)> {
     [
         ("Texte", "Text", [.Fonts, .Sizes, .Widths, .Spacings, .Marks, .LineNumbers]),
-        ("Apparence", "Appearance", [.Looks, .Bars, .Glide, .FullPath]),
+        ("Apparence", "Appearance", [.Looks, .Bars, FOLDER_PANEL, .Glide, .FullPath]),
         ("Infos affichées", "Info shown", [.Infos, .Show { what: .Line }, .Show { what: .Total }, .Show { what: .Column }, .Show { what: .Lang }, .Show { what: .Words }]),
         ("Général", "General", [.Tongues, .Updates, .Hint]),
     ]
@@ -43,6 +43,7 @@ priv fn setting_name(act: Act) -> (str, str, str) {
         .Tongues => ("Langue de l'interface", "Interface language", ""),
         .Updates => ("Mises à jour", "Updates", "version"),
         .Hint => ("Aide au départ", "Hint at start", ""),
+        .Key { .. } => ("Panneau du dossier", "Folder panel", "fichiers files sidebar"),
         _ => ("", "", ""),
     }
 }
@@ -50,7 +51,7 @@ priv fn setting_name(act: Act) -> (str, str, str) {
 /// Whether a setting exists here. In a terminal, the font, the size, the colours and the cursor are the terminal's.
 priv fn Editor.has_setting(e: Editor, act: Act) -> bool {
     match act {
-        .Fonts | .Sizes | .Widths | .Spacings | .Looks | .Glide => e.in_window,
+        .Fonts | .Sizes | .Widths | .Spacings | .Looks | .Glide | .Key { .. } => e.in_window,
         .Show { what } => e.prefs.infos != .Hidden && (what != .Total || e.prefs.line),
         _ => true,
     }
@@ -64,6 +65,7 @@ priv fn Editor.is_on(e: Editor, act: Act) -> Option<bool> {
         .Glide => .Some(e.prefs.glide),
         .FullPath => .Some(e.title_full),
         .Hint => .Some(e.prefs.hint),
+        .Key { .. } => .Some(e.side.shown),
         .Show { what } => .Some(match what {
             .Line => e.prefs.line,
             .Total => e.prefs.total,
@@ -290,8 +292,9 @@ fn Editor.place_page(e: Editor, m: Menu, count: u64, mut b: Frame) {
     let rows = e.text_rows()
     let room = if e.floating && rows > 6 { rows - 1 } else { rows }
     let gap: u64 = if e.floating { 2 } else { 0 }
-    b.wide = std.num.min(std.num.clamp(e.cols.saturating_sub(PAGE_BESIDE), PAGE_LEAST, PAGE_WIDTH), e.cols)
-    if e.cols - b.wide >= PAGE_BESIDE_LEAST {
+    let free = e.cols - e.beside()
+    b.wide = std.num.min(std.num.clamp(free.saturating_sub(PAGE_BESIDE), PAGE_LEAST, PAGE_WIDTH), e.cols)
+    if free >= b.wide + PAGE_BESIDE_LEAST {
         b.left = e.cols - b.wide - gap
         b.shown = std.num.min(count, room.saturating_sub(b.ask))
         // From all its rows, not to move while one types.

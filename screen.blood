@@ -230,7 +230,10 @@ fn Editor.shows_hint(e: Editor) -> bool { e.hint && e.prefs.hint && e.rows >= 6 
 fn Editor.shows_news(e: Editor) -> bool { !e.news.line.is_empty() && e.rows >= 6 && e.prompt is .None && e.note.is_empty() }
 
 /// Whether the window has room for the welcome.
-priv fn Editor.has_welcome(e: Editor) -> bool { e.rows >= 20 && e.cols >= 50 }
+priv fn Editor.has_welcome(e: Editor) -> bool { e.rows >= 20 && e.cols - e.beside() >= 50 }
+
+/// The column where `w` columns start, to be in the middle of what the panel leaves.
+priv fn Editor.centred(e: Editor, w: u64) -> u64 { e.beside() + (e.cols - e.beside() - w) / 2 }
 
 fn Editor.text_rows(e: Editor) -> u64 { std.num.max(e.rows, e.head() + e.foot() + 1) - e.head() - e.foot() }
 
@@ -290,18 +293,18 @@ priv fn Editor.middle_of(e: Editor, title: str) -> u64 {
     if middle >= start && middle + w <= end { middle } else if end > start + w { start + (end - start - w) / 2 } else { start }
 }
 
-/// Columns before the text: the numbers of the lines, or a thin margin.
-fn Editor.gutter(e: Editor) -> u64 { e.margin() + e.numbers_wide() }
+/// Columns before the text: the panel of the folder, then the numbers of the lines, or a thin margin.
+fn Editor.gutter(e: Editor) -> u64 { e.beside() + e.margin() + e.numbers_wide() }
 
 /// The columns left free before a text that is narrower than the window, to put it in the middle.
 priv fn Editor.margin(e: Editor) -> u64 {
     if !e.is_narrow() { return 0 }
-    let free = (e.cols - e.prefs.width) / 2
+    let free = (e.cols - e.beside() - e.prefs.width) / 2
     free - std.num.min(e.numbers_wide(), free)
 }
 
 /// Whether the window is wider than the text may be: for Markdown, in encre's own window.
-priv fn Editor.is_narrow(e: Editor) -> bool { e.in_window && e.wraps() && e.prefs.width > 0 && e.cols > e.numbers_wide() + e.prefs.width + 1 }
+priv fn Editor.is_narrow(e: Editor) -> bool { e.in_window && e.wraps() && e.prefs.width > 0 && e.cols > e.beside() + e.numbers_wide() + e.prefs.width + 1 }
 
 /// The column after the last one the text may take. That one is kept for the cursor.
 fn Editor.text_end(e: Editor) -> u64 { if e.is_narrow() { e.gutter() + e.prefs.width + 1 } else { e.cols } }
@@ -314,7 +317,7 @@ pub fn Editor.text_cell(e: Editor, g: terminal.Grid, col: u64, row: u64) -> bool
         let end = g.cursor_col
         return col >= end.saturating_sub(wide_of(e.input)) && col <= end
     }
-    if row >= e.rows - e.foot() || col < e.gutter() || col >= e.text_end() { return false }
+    if row >= e.rows - e.foot() || col < e.gutter() || col >= e.text_end() || e.on_side(col, row) { return false }
     let glyph = terminal.unpack_glyph(terminal.cell(g, col, row).a)
     if !terminal.is_pooled_glyph(glyph) { return glyph != PLACEHOLDER }
     !terminal.cell_text(g, col, row).starts_with("\u{10EEEE}")
@@ -363,8 +366,8 @@ pub struct View { pub era: u64 = 0, pub top: u64 = 0, pub skip: u64 = 0, pub lef
 
 /// The view last drawn, `None` when something else than the text has the cursor.
 pub fn Editor.view(e: Editor) -> Option<View> {
-    if !(e.menu is .None) || !(e.prompt is .None) || e.panel != .None || e.mouse_hold.is_some() { return .None }
-    .Some(View { era: e.era, top: e.top, skip: e.skip, left: e.left, cols: e.cols, rows: e.rows })
+    if !(e.menu is .None) || !(e.prompt is .None) || e.panel != .None || e.mouse_hold.is_some() || e.side_has_keys() { return .None }
+    .Some(View { era: e.era, top: e.top, skip: e.skip, left: e.left, cols: e.cols - e.beside(), rows: e.rows })
 }
 
 /// Which part of the text shows, as where it starts and how much it is, from 0 to 1. `None` when all
@@ -699,7 +702,7 @@ fn Editor.drop_rows(e: Editor) -> u64 {
 /// Where the window draws the drop: its first column, and the row after its last one.
 pub fn Editor.drop_place(e: Editor) -> Option<(u64, u64)> {
     if !e.floating || !e.is_blank() || e.menu.is_some() || !e.has_welcome() { return .None }
-    .Some(((e.cols - 16) / 2, (e.rows - 7 - e.drop_rows()) / 2 + e.drop_rows()))
+    .Some((e.centred(16), (e.rows - 7 - e.drop_rows()) / 2 + e.drop_rows()))
 }
 
 priv fn Editor.draw_welcome(e: Editor, mut g: terminal.Grid) {
@@ -708,12 +711,12 @@ priv fn Editor.draw_welcome(e: Editor, mut g: terminal.Grid) {
     let faint = grey()
     let tall = e.drop_rows()
     let row = (e.rows - 7 - tall) / 2
-    if !e.floating { for i in 0..DROP.len() { let _ = terminal.put_str(mut g, (e.cols - 16) / 2, row + i, DROP[i], red) } }
-    let _ = terminal.put_str(mut g, (e.cols - 7) / 2, row + tall + 1, " ENCRE ", label())
+    if !e.floating { for i in 0..DROP.len() { let _ = terminal.put_str(mut g, e.centred(16), row + i, DROP[i], red) } }
+    let _ = terminal.put_str(mut g, e.centred(7), row + tall + 1, " ENCRE ", label())
     let lines = [e.t("écris, c'est du Markdown", "write, it's Markdown"), e.keys(e.t("^O ouvrir   ^R récents   ^Espace insérer", "^O open   ^R recent   ^Space insert")), e.t("F2 menus   F1 raccourcis", "F2 menus   F1 shortcuts")]
     for i in 0..lines.len() {
         let w = wide_of(lines[i])
-        let _ = terminal.put_str(mut g, (e.cols - w) / 2, row + tall + 3 + i, lines[i], faint)
+        let _ = terminal.put_str(mut g, e.centred(w), row + tall + 3 + i, lines[i], faint)
     }
 }
 
@@ -782,7 +785,7 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     if e.prefs.infos == .Bottom { e.draw_infos(mut g, row, bar) }
 }
 
-/// What takes the mouse on the top row, in columns: the end of the menus or of their ≡, the start and the end of
+/// What takes the mouse on the top row, in columns: the end of the menus or of the buttons that stand for them, the start and the end of
 /// the title, the start of the infos. The rest is free, up to `top_end`.
 pub fn Editor.top_row(e: Editor) -> (u64, u64, u64, u64) {
     let end = e.top_end()
@@ -790,7 +793,7 @@ pub fn Editor.top_row(e: Editor) -> (u64, u64, u64, u64) {
     let title = e.title()
     let start = std.num.min(e.title_at(title), end)
     let infos = if e.prefs.infos == .Top { e.infos_col() } else { end }
-    let menus = if e.shows_sign() { e.sign_end() } else { e.word_at(e.bar_words().len()) }
+    let menus = if e.shows_sign() { e.signs_end() } else { e.word_at(e.bar_words().len()) }
     (std.num.min(menus, end), start, std.num.min(start + wide_of(title), end), infos)
 }
 
@@ -848,6 +851,6 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
         terminal.set_cursor(mut g, std.num.min(gut + x - e.left, e.cols - 1), head + e.cur.line - top, true)
     }
     if e.is_blank() && e.menu is .None { e.draw_welcome(mut g) }
-    if !e.floating { e.draw_sheets(mut g) } else if e.menu.is_some() || e.panel != .None { terminal.set_cursor(mut g, 0, 0, false) }
+    if !e.floating { e.draw_sheets(mut g) } else if e.menu.is_some() || e.panel != .None || e.side_has_keys() { terminal.set_cursor(mut g, 0, 0, false) }
     if e.foot() == 1 { e.draw_bar(mut g) }
 }

@@ -34,6 +34,8 @@ struct Face {
     table_edges: Vec<encre.TableEdge> = [],
     words: Vec<(u64, str, bool)> = [],
     rail: Rail = Rail {},
+    /// The panel of the folder, when it shows.
+    shelf: Option<encre.Shelf> = .None,
     /// Where the drop of the welcome page is, when it shows.
     drop: Option<(u64, u64)> = .None,
     /// Where the cursor is drawn on its way, `None` at rest.
@@ -197,6 +199,7 @@ priv fn draw(face: Face, mut view: ui.View<u8>) {
         let above = ui.Box.fill().with_style(view.style(ui.Style { overlay: true, blocks_input: false }))
         if !face.table_edges.is_empty() { view.col("table edges", above) { mut view => draw_table_edges(face, mut view) } }
         if face.rail.light > 0.0 { view.col("rail", above) { mut view => draw_rail(face, mut view) } }
+        if face.shelf is .Some(shelf) { view.col("shelf", above) { mut view => draw_shelf(face, shelf, mut view) } }
         if !face.words.is_empty() || !face.sheets.is_empty() {
             let coat = coat_of(face.pane.theme, face.look == .Light)
             view.col("words", above) { mut view => draw_words(face, coat, mut view) }
@@ -256,6 +259,7 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     show(mut face.pane, mut face.screen, now, mut actions)
     face.sheets = editor.sheets()
     face.words = editor.top_words()
+    face.shelf = editor.shelf()
     face.find_sheet_letters()
     face.drop = editor.drop_place()
     face.rail.tell(editor.part(), now)
@@ -351,6 +355,7 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
         editor.find_place()
         let _ = keeper.recover(mut editor)
     }
+    editor.start_side()
     draw_editor(mut editor, mut face, now, mut actions)
 
     let status: u8 = 0
@@ -438,7 +443,10 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                 }
                 face.focused = event.kind == ui.engine.EV_FOCUS
                 // Back from the settings of the system, maybe.
-                if face.focused { daylight.next = 0 }
+                if face.focused {
+                    daylight.next = 0
+                    if editor.reread_side() { redraw = true }
+                }
                 face.pane.handle_input(.Focus(face.focused), now, mut actions)
             } else {
                 let selects = selection_press(editor, face, event)
@@ -544,12 +552,12 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let shot = args.len() > 0 && args[0] == "--screenshot"
         if (shot && (args.len() < 2 || args.len() > 3)) || (!shot && args.len() > 1) {
-            std.sys.Stdio.eprintln("Usage: encre-desktop [--screenshot OUT.png] [FILE]")
+            std.sys.Stdio.eprintln("Usage: encre-desktop [--screenshot OUT.png] [FILE or FOLDER]")
             return 1
         }
         let at = if shot { 2u64 } else { 0u64 }
         let path = if at < args.len() { encre.slashed(args[at]) } else { "" }
-        let editor = encre.Editor.open(path) catch {
+        let editor = encre.Editor.open_in_window(path) catch {
             std.Malformed { .. } => { std.sys.Stdio.eprintln("encre-desktop: $path is not UTF-8 text"); return 1 },
             std.sys.IoError { path: p, kind } => { std.sys.Stdio.eprintln("encre-desktop: cannot open $p ($kind)"); return 1 },
         }

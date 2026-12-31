@@ -81,3 +81,26 @@ test "the pointer over the welcome text area and drop" {
     assert pointer_cell(e, face, 20, 1) == .Text
     assert pointer_cell(e, face, 20, 0) == .Default
 }
+
+test "the pointer over the panel of the folder, beside the text or over it" {
+    provide { std.sys.MemFs } {
+        for cols in [100u64, 60] {
+            let face = pointer_face()
+            face.width = 2000.0
+            let e = encre.Editor.new("Hello", "a.md", cols, 30)
+            e.in_window = true
+            e.floating = true
+            face.screen.fit(cols.to_u16(), 30)
+            e.draw(mut face.screen.grid)
+            assert pointer_cell(e, face, 10, 5) == .Text
+            e.key(terminal.KEY_F1 + 3, 0)
+            e.draw(mut face.screen.grid)
+            let .Some(shelf) = e.shelf() else { assert false; return }
+            assert pointer_cell(e, face, shelf.wide - 1, 5) == .Default && pointer_cell(e, face, shelf.wide + 8, 5) == .Text
+            // It goes down to the bottom bar, or to the end of the window without one.
+            let m = face.pane.metrics
+            let short = shelf_rect(m, shelf, 30, 900.0)
+            assert short.y == band_of(m) && short.y + short.h == (if shelf.top + shelf.tall < 30 { m.pad_y + 29.0 * m.cell_h } else { 900.0 })
+        }
+    }
+}

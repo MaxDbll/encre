@@ -139,6 +139,8 @@ pub struct Editor {
     priv indent: str,
     pub cols: u64,
     pub rows: u64,
+    /// The panel of the folder.
+    side: SidePanel = SidePanel {},
     /// The colours of what lies over the text.
     pub tints: Tints = Tints {},
     pub done: bool = false,
@@ -787,7 +789,8 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     let f1 = code == terminal.KEY_F1
     // GNOME's terminals keep F10 for their own menu.
     let bar = code == terminal.KEY_F1 + 1 || code == terminal.KEY_F1 + 9
-    if code >= terminal.KEY_F1 && code <= 0xF8FF && !f1 && !f3 && !bar { return }
+    let folder = e.in_window && code == F4 && mods == 0
+    if code >= terminal.KEY_F1 && code <= 0xF8FF && !f1 && !f3 && !bar && !folder { return }
     e.note = ""
     e.hint = false
     e.news.line = ""
@@ -812,12 +815,19 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         if e.menu.is_some() { e.menu = .None } else if e.head() > 0 { e.open_bar(0) }
         return
     }
+    if folder {
+        e.next = .None
+        e.menu = .None
+        e.flip_side(true)
+        return
+    }
     if ctrl && code == terminal.KEY_TAB {
         e.menu = .None
         e.open_last()
         return
     }
     if e.menu.is_some() && e.menu_key(code, mods) { return }
+    if e.side.keys && e.side_key(code, mods) { return }
     if f1 { e.panel = .Keys; return }
     // Only a save goes on with what was waiting for it.
     if !(ctrl && (code == 's' || code == 'S')) { e.next = .None }
@@ -983,7 +993,8 @@ pub fn Editor.right_click(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs 
     if e.panel != .None || !(e.prompt is .None) { return }
     e.menu = .None
     let head = e.head()
-    if row < head || row >= head + e.text_rows() { return }
+    if row < head || row >= head + e.text_rows() || e.on_side(col, row) { return }
+    e.side.keys = false
     let p = e.at_cell(col, row)
     if !is_markdown(e.ext) { return }
     if picture_in(e.doc.lines[p.line]).is_some() {
@@ -1033,6 +1044,7 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
         }
         return
     }
+    if e.side_mouse(kind, col, row) { return }
     if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
         if e.mouse_hold is .Some(held) { e.mouse_hold = .Some(MouseHold { cell: .None, ..held }) }
         e.scroll(kind == terminal.MOUSE_SCROLL_DOWN)

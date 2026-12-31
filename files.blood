@@ -128,7 +128,7 @@ pub fn Editor.save(mut e: Editor) needs { std.sys.Fs } {
     try { left = e.write()? } catch { x => e.note = e.t("Échec de l'enregistrement : $x", "Could not save: $x") }
     // The note about it must be read: what was waiting has to be asked again.
     if left { e.next = .None }
-    if !e.doc.is_dirty() { e.go_next() }
+    if !e.doc.is_dirty() { let _ = e.reread_side(); e.go_next() }
 }
 
 // --- From one file to another ---
@@ -165,6 +165,7 @@ fn Editor.go_next(mut e: Editor) needs { std.sys.Fs } {
             }
             e.become(move other)
             e.find_place()
+            e.side_follows()
             if !heading.is_empty() { e.go_heading(heading) }
         },
     }
@@ -193,6 +194,7 @@ priv fn Editor.become(mut e: Editor, move n: Editor) {
     n.in_window = e.in_window
     n.on_mac = e.on_mac
     n.floating = e.floating
+    n.side = std.mem.replace(mut e.side, SidePanel {})
     n.news = std.mem.take(mut e.news)
     n.recents_file = e.recents_file.clone()
     n.remembered = e.remembered.clone()
@@ -208,7 +210,7 @@ fn Editor.short(e: Editor, path: str) -> str {
 }
 
 /// The folders of `folder`, then its files. None, and a word about it, when it cannot be read.
-priv fn Editor.read_folder(mut e: Editor, folder: str) -> Option<(Vec<str>, Vec<str>)> needs { std.sys.Fs } {
+fn Editor.read_folder(mut e: Editor, folder: str) -> Option<(Vec<str>, Vec<str>)> needs { std.sys.Fs } {
     let found = std.sys.Fs.list(folder) catch {
         _ => { e.note = e.t("Impossible de lire le dossier ${e.short(folder)}", "Cannot read the folder ${e.short(folder)}"); return .None },
     }
@@ -229,9 +231,9 @@ priv fn Editor.read_folder(mut e: Editor, folder: str) -> Option<(Vec<str>, Vec<
     .Some((folders, files))
 }
 
-/// The folder of the text, or the one encre was started from.
+/// The folder of the text. Without a file, the one that the panel shows, or the one encre was started from.
 fn Editor.here(e: Editor) -> str needs { std.sys.Fs } {
-    if e.path.is_empty() { absolute(".") } else { above(e.full) catch { _ => absolute(".") } }
+    if e.path.is_empty() { if e.side.shown && !e.side.folder.is_empty() { e.side.folder.clone() } else { absolute(".") } } else { above(e.full) catch { _ => absolute(".") } }
 }
 
 /// Adds the folder above `folder`, then its `folders`, which `into` enters.
@@ -329,7 +331,7 @@ fn Editor.save_key(mut e: Editor, move m: Menu, code: u32, mods: u8) needs { std
         // The end of a folder's name goes into it.
         if slash {
             let folder = e.from_folder(m.typed)
-            if is_folder(folder) && e.list_save(folder, "") { return }
+            if is_folder(folder) && (if m.kind == .ToFolder { e.list_folders(folder) } else { e.list_save(folder, "") }) { return }
         }
     }
     e.menu = .Some(m)
@@ -337,6 +339,7 @@ fn Editor.save_key(mut e: Editor, move m: Menu, code: u32, mods: u8) needs { std
 
 /// Goes into the picked folder, or saves.
 fn Editor.choose_save(mut e: Editor, move m: Menu) needs { std.sys.Fs } {
+    if m.kind == .ToFolder { e.choose_folder(move m); return }
     let items = m.items()
     let it = items[std.num.min(m.pick, items.len() - 1)].clone()
     if it.act is .Folder {

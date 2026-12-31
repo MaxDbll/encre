@@ -63,7 +63,7 @@ priv fn is_drawn(mut e: Editor) -> bool {
 test "the page has its four groups in the window, and only what exists in a terminal" {
     provide { std.sys.MemFs } {
         let e = page_in(true, 110, 40)
-        assert names(e) == "[Texte], Police, Taille du texte, Largeur du texte, Interligne, Marques # *, Numéros de ligne, [Apparence], Couleurs, Barre de menus, Curseur fluide, Chemin complet, [Infos affichées], Emplacement, Ligne, Total de lignes, Colonne, Langage, Mots, [Général], Langue de l'interface, Mises à jour, Aide au départ"
+        assert names(e) == "[Texte], Police, Taille du texte, Largeur du texte, Interligne, Marques # *, Numéros de ligne, [Apparence], Couleurs, Barre de menus, Panneau du dossier, Curseur fluide, Chemin complet, [Infos affichées], Emplacement, Ligne, Total de lignes, Colonne, Langage, Mots, [Général], Langue de l'interface, Mises à jour, Aide au départ"
         // The first row is picked, never a title.
         assert picked(e) == "Police" && value(e) == "Celle du système"
         let t = page_in(false, 110, 40)
@@ -195,7 +195,7 @@ test "a list over the page takes keys and the mouse, and lets nothing into the t
         assert picked(e) == "Couleurs" && value(e) == "Nord" && e.sheets().len() == 1
         press(mut e, (page.left + 4, row))
         assert e.sheets().len() == 2
-        press(mut e, (page.left + 4, row + 2))
+        press(mut e, (page.left + 4, row + 3))
         assert picked(e) == "Curseur fluide" && !e.prefs.glide && e.sheets().len() == 1
         // One outside closes it all, with a list or without. F2 does too.
         for way in 0..4u64 {
@@ -409,7 +409,7 @@ test "the View menu keeps what changes often, and leads to the page" {
     provide { std.sys.MemFs } {
         let e = page_in(true, 110, 40)
         e.open_bar(3)
-        assert names(e) == "☑ Marques # *, ☑ Numéros de ligne, ☐ Chemin complet,   Taille du texte,   Couleurs,   Langage…,   Réglages…"
+        assert names(e) == "☑ Marques # *, ☑ Numéros de ligne, ☐ Chemin complet, ☐ Panneau du dossier,   Taille du texte,   Couleurs,   Langage…,   Réglages…"
         go_to(mut e, "Réglages…")
         assert value(e) == "^,"
         e.key(terminal.KEY_ENTER, 0)

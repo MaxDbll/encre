@@ -76,7 +76,7 @@ test "the menus tell the keys of the Mac in its window, and those keys do the sa
             for own in ["⌘N", "⌃Tab", "⇧⌘S", "⌘Q", "⌘Z", "⌃H", "⇧⌘F", "⌘B", "⌘E", "⇧⌘L", "⌘,", "⇧⌘P", "F1"] { assert shown.contains(own) }
             for hint in shown { assert !hint.contains("^") && !hint.contains("Maj") && !hint.contains("Shift") && !hint.contains("Alt") }
             for it in all_rows(mut e) {
-                if it.act is .Key { code, mods } && code != terminal.KEY_F1 {
+                if it.act is .Key { code, mods } && code < terminal.KEY_F1 {
                     let key = if code == terminal.KEY_TAB { "tab" } else { std.text.from_scalar(code) }
                     assert pressed(it.hint) == (key, mods)
                 }
@@ -97,7 +97,7 @@ test "the menus of the other systems and of a terminal keep their text" {
     provide { std.sys.MemFs } {
         for (english, shift) in [(false, "Maj"), (true, "Shift")] {
             let e = window_on(false, english, "/h/a.md")
-            let view = "^E|14 ▸|▸|^$shift L|^,|F1|^$shift P"
+            let view = "^E|F4|14 ▸|▸|^$shift L|^,|F1|^$shift P"
             // In a terminal of a Mac, Format has no key to tell.
             let format = if std.os.macos() { "" } else { "|Alt $shift F" }
             let insert = "|- [ ]|| ||```|>|-|1.|#|##|###|[ ]( )|▸|![ ]( )|---|^B|^I|~~|`|"

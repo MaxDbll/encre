@@ -99,10 +99,10 @@ test "the ≡ takes the mouse, and the row beside it drags the window" {
     editor.buttons = covered(cells(), 880.0, 107)
     let grid = terminal.new_grid(107, 28)
     editor.draw(mut grid)
-    // Up to the end of its three columns, then the title.
+    // Up to the end of the button of the panel, three columns each, then the title.
     let pad = cells().pad_x
     let rects = clickable(editor.top_row(), editor.is_open(), cells(), 880.0)
-    assert rects[0] == 0.0 && rects[2] == pad + 32.0 && rects[4] > 300.0
+    assert rects[0] == 0.0 && rects[2] == pad + 56.0 && rects[4] > 300.0
     // The bar that stays takes all its words.
     editor.prefs.bar = .Always
     editor.draw(mut grid)

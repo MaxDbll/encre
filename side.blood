@@ -1,0 +1,352 @@
+/// The panel of the folder: its files at the left of the text, in the window only. While it is hidden,
+/// nothing of the folder is read.
+namespace encre
+
+/// How wide it is at most. It never takes more than a third of the window.
+const SIDE_WIDTH: u64 = 28
+/// In a window narrower than this, it lies over the text.
+const SIDE_BESIDE: u64 = 70
+/// The rows one step of the wheel scrolls.
+const SIDE_WHEEL: u64 = 3
+
+const F4: u32 = terminal.KEY_F1 + 3
+
+/// Its row in the menus does what its key does, but leaves the keys to the text.
+const FOLDER_PANEL: Act = .Key { code: F4, mods: 0 }
+
+/// Its button on the top row, after the ≡.
+pub const FLIP: str = " ◧ "
+
+/// A file or a folder, `deep` folders under the one shown.
+@derive(Eq)
+struct Entry { name: str, path: str, deep: u64, folder: bool, open: bool = false }
+
+/// What belongs to the panel. It goes from one text of the window to the next.
+struct SidePanel {
+    shown: bool = false,
+    /// Whether the keys are for it rather than for the text.
+    keys: bool = false,
+    /// The folder shown, empty until there is one, and whether it could not be read.
+    folder: str = "",
+    lost: bool = false,
+    /// The unfolded folders under it.
+    open: Vec<str> = [],
+    /// Its rows, the picked one and the first on the screen.
+    rows: Vec<Entry> = [],
+    pick: u64 = 0,
+    first: u64 = 0,
+}
+
+// --- The list ---
+
+/// Whether `path` is somewhere in `folder`.
+fn is_under(folder: str, path: str) -> bool { path.starts_with(if folder.ends_with("/") { folder.clone() } else { "$folder/" }) }
+
+/// Adds what `folder` holds, and what the unfolded ones in it hold. False when it cannot be read.
+priv fn Editor.add_rows(mut e: Editor, folder: str, deep: u64, mut out: Vec<Entry>) -> bool needs { std.sys.Fs } {
+    let .Some((folders, files)) = e.read_folder(folder) else { return false }
+    for name in folders {
+        if name.starts_with(".") { continue }
+        let path = joined(folder, name)
+        let at = out.len()
+        let open = e.side.open.contains(path)
+        out.push(Entry { name: name.clone(), path: path.clone(), deep, folder: true })
+        if open { let read = e.add_rows(path, deep + 1, mut out); out[at].open = read }
+    }
+    for name in files { if !name.starts_with(".") { out.push(Entry { name: name.clone(), path: joined(folder, name), deep, folder: false }) } }
+    true
+}
+
+/// Reads the folder again, when the panel shows. Whether something changed.
+pub fn Editor.reread_side(mut e: Editor) -> bool needs { std.sys.Fs } {
+    if !e.side.shown { return false }
+    if e.side.folder.is_empty() { e.side.folder = e.here() }
+    let told = e.note.clone()
+    let was = e.side.lost
+    let rows: Vec<Entry> = []
+    e.side.lost = !e.add_rows(e.side.folder.clone(), 0, mut rows)
+    // What was told before, as a save, matters more: the panel itself says that it cannot read.
+    if !told.is_empty() { e.note = told.clone() }
+    if rows == e.side.rows && e.side.lost == was && e.note == told { return false }
+    let on = if e.side.pick < e.side.rows.len() { e.side.rows[e.side.pick].path.clone() } else { "" }
+    e.side.rows = rows
+    e.side.pick = std.num.min(e.side.pick, e.side.rows.len().saturating_sub(1))
+    for i in 0..e.side.rows.len() { if e.side.rows[i].path == on { e.side.pick = i } }
+    true
+}
+
+/// Unfolds the folder of row `i`, or folds it. Only what shows is read.
+priv fn Editor.fold(mut e: Editor, i: u64, open: bool) needs { std.sys.Fs } {
+    let it = e.side.rows[i].clone()
+    let left: Vec<str> = []
+    for path in e.side.open { if path != it.path { left.push(path.clone()) } }
+    let inside: Vec<Entry> = []
+    if open {
+        if !e.add_rows(it.path, it.deep + 1, mut inside) { return }
+        left.push(it.path.clone())
+    }
+    e.side.open = left
+    let rows: Vec<Entry> = []
+    let after = i + 1
+    while after < e.side.rows.len() && e.side.rows[after].deep > it.deep { after += 1 }
+    for k in 0..i { rows.push(e.side.rows[k].clone()) }
+    it.open = open
+    rows.push(it)
+    rows.append_move(inside)
+    for k in after..e.side.rows.len() { rows.push(e.side.rows[k].clone()) }
+    e.side.rows = rows
+}
+
+/// Whether row `i` is the file of the text.
+priv fn Editor.is_open_row(e: Editor, i: u64) -> bool { !e.side.rows[i].folder && !e.path.is_empty() && e.side.rows[i].path == e.full }
+
+/// Picks the open file, when it has a row, and shows it.
+priv fn Editor.find_open(mut e: Editor) {
+    for i in 0..e.side.rows.len() { if e.is_open_row(i) { e.side.pick = i } }
+    e.show_pick()
+}
+
+/// Scrolls as little as possible to show the picked row.
+priv fn Editor.show_pick(mut e: Editor) {
+    let room = e.side_room()
+    let first = e.side_first()
+    e.side.first = if e.side.pick < first { e.side.pick } else if e.side.pick >= first + room { e.side.pick + 1 - room } else { first }
+}
+
+// --- Showing it ---
+
+/// Shows the panel when the window opens: on the folder it was given, or because that is the choice.
+/// In a narrow window it would hide the file that was asked for.
+pub fn Editor.start_side(mut e: Editor) needs { std.sys.Fs } {
+    if e.side.folder.is_empty() && !(e.prefs.folder && (e.cols >= SIDE_BESIDE || e.path.is_empty())) { return }
+    e.side.shown = true
+    let _ = e.reread_side()
+    e.find_open()
+}
+
+/// Opens `path` in the window. A folder gives an empty text, with the panel on it for this time.
+pub fn Editor.open_in_window(path: str) -> Editor needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if path.is_empty() || !is_folder(path) { return Editor.open(path)? }
+    let e = Editor.open("")?
+    e.side.folder = absolute(path)
+    e
+}
+
+/// Shows the panel or hides it, and keeps that choice. `keys` gives it the keys as it shows.
+fn Editor.flip_side(mut e: Editor, keys: bool) needs { std.sys.Fs } {
+    e.side.shown = !e.side.shown
+    e.side.keys = keys && e.side.shown
+    e.prefs.folder = e.side.shown
+    e.write_config()
+    let _ = e.reread_side()
+    e.find_open()
+}
+
+/// Shows `folder` in the panel, for this time.
+priv fn Editor.show_folder(mut e: Editor, folder: str) needs { std.sys.Fs } {
+    e.side = SidePanel { shown: true, folder: folder.clone() }
+    let _ = e.reread_side()
+    e.find_open()
+}
+
+/// The window has taken a file: the panel keeps its folder when the file is under it, else it shows
+/// the file's. Over the text, it has done its work.
+fn Editor.side_follows(mut e: Editor) needs { std.sys.Fs } {
+    e.side.keys = false
+    let moved = !e.side.folder.is_empty() && !is_under(e.side.folder, e.full)
+    if moved { e.side = SidePanel { shown: e.side.shown, folder: above(e.full) catch { _ => top_of(e.full) } } }
+    if e.cols < SIDE_BESIDE { e.side.shown = false }
+    if moved { let _ = e.reread_side() }
+    e.find_open()
+}
+
+// --- Its place ---
+
+/// The columns it covers, 0 when it is hidden.
+fn Editor.side_cols(e: Editor) -> u64 { if e.side.shown && e.head() > 0 { std.num.min(SIDE_WIDTH, e.cols / 3) } else { 0 } }
+
+/// The columns it takes from the text: none when it lies over it.
+fn Editor.beside(e: Editor) -> u64 { if e.cols >= SIDE_BESIDE { e.side_cols() } else { 0 } }
+
+/// Whether a cell is on it.
+fn Editor.on_side(e: Editor, col: u64, row: u64) -> bool { col < e.side_cols() && row >= e.head() && row < e.head() + e.text_rows() }
+
+/// Whether the keys are for it.
+fn Editor.side_has_keys(e: Editor) -> bool { e.side.keys && e.side_cols() > 0 }
+
+/// The rows for the files, under the name of the folder.
+fn Editor.side_room(e: Editor) -> u64 { std.num.max(e.text_rows(), 2) - 1 }
+
+/// The first row that shows: the window may have grown since it was scrolled.
+fn Editor.side_first(e: Editor) -> u64 { std.num.min(e.side.first, e.side.rows.len().saturating_sub(e.side_room())) }
+
+// --- Keys and mouse ---
+
+/// Opens the file of row `i`, after the usual question, or unfolds its folder.
+priv fn Editor.take_side(mut e: Editor, i: u64) needs { std.sys.Fs } {
+    if i >= e.side.rows.len() { return }
+    e.side.pick = i
+    let it = e.side.rows[i].clone()
+    if it.folder { e.fold(i, !it.open); return }
+    if e.is_open_row(i) { e.side_follows(); return }
+    // Opening a lost file would start an empty text under its name.
+    if !is_there(it.path) {
+        e.note = e.t("${e.short(it.path)} n'existe plus", "${e.short(it.path)} is no longer there")
+        let _ = e.reread_side()
+        return
+    }
+    e.leave(.Open { path: it.path, heading: "" })
+}
+
+/// A key while the panel has them. False gives them back to the text and lets the key do its usual work.
+fn Editor.side_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.Fs } {
+    if !e.side_has_keys() || mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0 || (code >= terminal.KEY_F1 && code <= 0xF8FF) {
+        e.side.keys = false
+        return false
+    }
+    if code == terminal.KEY_ESCAPE { e.side.keys = false; return true }
+    let n = e.side.rows.len()
+    if n == 0 { return true }
+    let i = e.side.pick
+    let it = e.side.rows[i].clone()
+    let page = e.side_room()
+    if code == terminal.KEY_ENTER { e.take_side(i); return true }
+    if code == terminal.KEY_UP { e.side.pick = i.saturating_sub(1) }
+    else if code == terminal.KEY_DOWN { e.side.pick = std.num.min(i + 1, n - 1) }
+    else if code == terminal.KEY_PAGE_UP { e.side.pick = i.saturating_sub(page) }
+    else if code == terminal.KEY_PAGE_DOWN { e.side.pick = std.num.min(i + page, n - 1) }
+    else if code == terminal.KEY_HOME { e.side.pick = 0 }
+    else if code == terminal.KEY_END { e.side.pick = n - 1 }
+    else if code == terminal.KEY_RIGHT && it.folder {
+        // Once unfolded, it leads to what is inside.
+        if !it.open { e.fold(i, true) } else if i + 1 < n && e.side.rows[i + 1].deep > it.deep { e.side.pick = i + 1 }
+    } else if code == terminal.KEY_LEFT {
+        if it.open { e.fold(i, false) } else if it.deep > 0 { while e.side.pick > 0 && e.side.rows[e.side.pick].deep >= it.deep { e.side.pick -= 1 } }
+    }
+    e.show_pick()
+    true
+}
+
+/// A press or the wheel. False when it is for the text, which a press gives the keys back to.
+fn Editor.side_mouse(mut e: Editor, kind: u8, col: u64, row: u64) -> bool needs { std.sys.Fs } {
+    let press = kind == terminal.MOUSE_PRESS
+    if !e.on_side(col, row) {
+        if press { e.side.keys = false }
+        return false
+    }
+    let first = e.side_first()
+    if press && e.prompt is .None && row > e.head() { e.take_side(first + row - e.head() - 1) }
+    else if kind == terminal.MOUSE_SCROLL_UP { e.side.first = first.saturating_sub(SIDE_WHEEL) }
+    else if kind == terminal.MOUSE_SCROLL_DOWN { e.side.first = first + SIDE_WHEEL; e.side.first = e.side_first() }
+    // A drag that comes from the text goes on selecting.
+    kind != terminal.MOUSE_DRAG
+}
+
+// --- Its button ---
+
+/// The columns the button takes before the words of a bar that stays in sight.
+fn Editor.flip_room(e: Editor) -> u64 { if e.in_window && e.prefs.bar != .Burger { wide_of(FLIP) } else { 0 } }
+
+/// Where the button is: after the ≡, or where the ≡ would be. `None` when there is no room.
+priv fn Editor.flip_at(e: Editor) -> Option<u64> {
+    let burger = e.prefs.bar == .Burger
+    if !e.in_window || e.head() == 0 || (burger && !e.has_sign()) { return .None }
+    let at = if burger { e.sign_end() } else { e.lights + 1 }
+    if at + wide_of(FLIP) < e.top_end() { .Some(at) } else { .None }
+}
+
+/// The column after the ≡ and the button.
+fn Editor.signs_end(e: Editor) -> u64 {
+    if e.flip_at() is .Some(at) { at + wide_of(FLIP) } else if e.has_sign() { e.sign_end() } else { e.lights }
+}
+
+/// Where the button shows: the open menus take its place when they take that of the ≡.
+fn Editor.flip_shows(e: Editor) -> Option<u64> { if e.prefs.bar == .Burger && e.shows_bar() { .None } else { e.flip_at() } }
+
+/// A press on the top row. False when it is not on the button.
+fn Editor.flip_press(mut e: Editor, col: u64) -> bool needs { std.sys.Fs } {
+    let .Some(at) = e.flip_shows() else { return false }
+    // Up to the corner, when it is the first.
+    if col >= at + wide_of(FLIP) || col < (if e.prefs.bar == .Burger { at } else { e.lights }) { return false }
+    e.flip_side(false)
+    true
+}
+
+// --- Choosing a folder ---
+
+/// Asks which folder to show, from the one of the panel, else from the text's.
+fn Editor.ask_folder(mut e: Editor) needs { std.sys.Fs } {
+    let from = if e.side.shown { e.side.folder.clone() } else { e.here() }
+    for folder in [from, e.home.clone(), top_of(e.here())] { if is_folder(folder) && e.list_folders(folder) { break } }
+}
+
+/// Shows the folders of `folder`, as the list to save does. False when it cannot be read.
+fn Editor.list_folders(mut e: Editor, folder: str) -> bool needs { std.sys.Fs } {
+    let .Some((folders, _)) = e.read_folder(folder) else { return false }
+    let list: Vec<Item> = [Item { name: e.t("Ouvrir : ", "Open: "), hint: "", words: "", act: .SaveHere, path: e.t("Ouvrir ce dossier", "Open this folder") }]
+    add_folders(mut list, folder, folders, .Folder)
+    e.folder = folder.clone()
+    e.menu = .Some(Menu { kind: .ToFolder, list, typed: "", pick: 0 })
+    true
+}
+
+/// Goes into the picked folder, or shows the one of the list or the one that was typed.
+fn Editor.choose_folder(mut e: Editor, move m: Menu) needs { std.sys.Fs } {
+    let items = m.items()
+    let pick = std.num.min(m.pick, items.len() - 1)
+    let typed = m.typed.trim().clone()
+    let path = if typed.is_empty() { e.folder.clone() } else { e.from_folder(typed) }
+    if items[pick].act is .SaveHere && is_folder(path) { e.show_folder(path); return }
+    // The start of a name goes into the first folder that has it.
+    if items[pick].act is .SaveHere && items.len() > 1 && std.text.lower(items[1].name).starts_with(std.text.lower(typed)) { pick = 1 }
+    if items[pick].act is .Folder {
+        if !e.list_folders(items[pick].path) { e.menu = .Some(m) }
+        return
+    }
+    e.note = e.t("Ce dossier n'existe pas : ${e.short(path)}", "No such folder: ${e.short(path)}")
+    e.menu = .Some(m)
+}
+
+// --- Drawing ---
+
+/// The panel as the window draws it: the name of the folder, then the rows that show.
+pub struct Shelf {
+    pub wide: u64, pub top: u64, pub tall: u64,
+    pub lines: Vec<Line>,
+    /// The line picked by the keys, when they are for the panel.
+    pub pick: Option<u64> = .None,
+}
+
+pub fn Editor.shelf(e: Editor) -> Option<Shelf> {
+    let wide = e.side_cols()
+    if wide < 4 { return .None }
+    let name = if e.side.folder == e.home { "~" } else { e.short(e.side.folder) }
+    // Its end tells more than its start.
+    let from: u64 = 0
+    while wide_of(name) - x_of(name, from) + 3 > wide && from < name.len() { from = next_cluster(name, from) }
+    let title = if from == 0 { name } else { "…${name[from..name.len()]}" }
+    let shelf = Shelf { wide, top: e.head(), tall: e.text_rows(), lines: [Line { bits: [Bit { col: 1, text: title, ink: .Faint }] }] }
+    let first = e.side_first()
+    let last = std.num.min(first + e.side_room(), e.side.rows.len())
+    for i in first..last { shelf.lines.push(e.side_line(i, wide)) }
+    if e.side.rows.is_empty() {
+        let why = if e.side.lost { e.t("Dossier illisible", "Cannot be read") } else { e.t("Dossier vide", "Empty folder") }
+        shelf.lines.push(Line { bits: [Bit { col: 1, text: cut_to(why, wide - 2), ink: .Faint }] })
+    }
+    if e.side_has_keys() && e.side.pick >= first && e.side.pick < last { shelf.pick = .Some(e.side.pick - first + 1) }
+    .Some(shelf)
+}
+
+/// What row `i` shows: the sign of a folder, the name, and the dot of unsaved changes.
+priv fn Editor.side_line(e: Editor, i: u64, wide: u64) -> Line {
+    let it: view Entry = e.side.rows[i]
+    let col = std.num.min(1 + 2 * it.deep, wide / 2)
+    if it.folder {
+        return Line { bits: [Bit { col, text: if it.open { "▾" } else { "▸" }, ink: .Faint }, Bit { col: col + 2, text: cut_to("${it.name}/", wide.saturating_sub(col + 4)), ink: .Plain }] }
+    }
+    let on = e.is_open_row(i)
+    let dot = on && e.is_unsaved()
+    let bits: Vec<Bit> = [Bit { col, text: cut_to(it.name, wide.saturating_sub(col + if dot { 4 } else { 2 })), ink: .Plain }]
+    if dot { bits.push(Bit { col: wide - 3, text: "•", ink: .Plain }) }
+    Line { bits, on }
+}

@@ -1,0 +1,52 @@
+/// The panel of the folder, drawn at the left of the text or over it, and its button in the band.
+namespace encre_desktop
+
+/// The room beside a row that stands out.
+priv const INSET: f32 = 6.0
+
+/// Where the panel goes: from the edge of the window, and from the band down to the bottom bar.
+priv fn shelf_rect(metrics: ui.terminal.CellMetrics, shelf: encre.Shelf, rows: u64, height: f32) -> ui.Rect {
+    let top = band_of(metrics)
+    let below = shelf.top + shelf.tall
+    let end = if below < rows { metrics.pad_y + below.to_f32() * metrics.cell_h } else { height }
+    ui.Rect.new(0.0, top, metrics.pad_x + shelf.wide.to_f32() * metrics.cell_w, std.num.max(end - top, 0.0))
+}
+
+priv fn draw_shelf(face: Face, shelf: encre.Shelf, mut view: ui.View<u8>) {
+    let light = face.look == .Light
+    let coat = coat_of(face.pane.theme, light)
+    let m = face.pane.metrics
+    let (w, h) = (m.cell_w, m.cell_h)
+    let place = shelf_rect(m, shelf, face.screen.grid.rows, face.height)
+    let _ = view.paint_rect(ui.PaintRect { at: place, fill: ui.Color.mix_srgb(of(face.pane.theme.bg), coat.text, 0.035) })
+    let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(place.w - 1.0, place.y, 1.0, place.h), fill: coat.edge })
+    let dots: Vec<Dot> = []
+    for r in 0..shelf.lines.len() {
+        let y = m.pad_y + (shelf.top + r).to_f32() * h
+        let on = shelf.lines[r].on
+        let picked = shelf.pick == .Some(r)
+        if on || picked {
+            let _ = view.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(INSET, y, place.w - 2.0 * INSET - 1.0, h), radius: 6.0,
+                fill: if on { coat.red } else { coat.edge }, border_w: if picked { 1.5 } else { 0.0 }, border_color: coat.text,
+            })
+        }
+        for bit in shelf.lines[r].bits {
+            let color = if on { coat.on } else if bit.ink == .Faint { coat.faint } else { coat.text }
+            write(face, mut view, bit.text, m.pad_x + bit.col.to_f32() * w, y, h, color, on || r == 0, mut dots)
+        }
+    }
+    draw_dots(dots, true, mut view)
+}
+
+/// The button: a frame with its left part filled, as large as the ≡.
+priv fn draw_flip(face: Face, coat: Coat, mut view: ui.View<u8>, x: f32, y: f32, wide: f32, tall: f32) {
+    let size = face.size.to_f32()
+    let long = size.round()
+    let high = std.num.max((size * 0.78).round(), 6.0)
+    let thick = std.num.max((size / 9.0).round(), 1.0)
+    let left = (x + (wide - long) / 2.0).round()
+    let top = (y + (tall - high) / 2.0).round()
+    let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(left, top, long, high), radius: thick * 1.5, fill: ui.Color.clear(), border_w: thick, border_color: coat.text })
+    let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(left + thick / 2.0, top + thick / 2.0, (long * 0.4).round(), high - thick), fill: coat.text })
+}

@@ -13,6 +13,8 @@ pub enum MenuKind {
     Pictures,
     /// Folders, to save the text in one under the name that is typed.
     SaveTo,
+    /// Folders, to show one in the panel.
+    ToFolder,
     Recents,
     /// The headings of the text, to go to one.
     Outline,
@@ -59,7 +61,7 @@ const TABLE_ROWS: u64 = 14
 
 /// The items that match what was typed: names that start with it first.
 pub fn Menu.items(m: Menu) -> Vec<Item> {
-    if m.kind == .SaveTo { return m.save_items() }
+    if m.kind is .SaveTo | .ToFolder { return m.save_items() }
     if m.kind == .Commands { return m.commands() }
     if m.kind == .Page { return m.page_rows() }
     let first: Vec<Item> = []
@@ -199,6 +201,7 @@ fn Editor.apply(mut e: Editor, it: Item) -> bool needs { std.sys.Fs } {
     match it.act {
         .Marks => e.prefs.marks = !e.prefs.marks,
         .LineNumbers => e.prefs.numbers = !e.prefs.numbers,
+        .Key { code, .. } if code == F4 => { e.flip_side(false); return true },
         .Glide => e.prefs.glide = !e.prefs.glide,
         .Hint => e.prefs.hint = !e.prefs.hint,
         .Place { to } => e.prefs.infos = to,
@@ -239,7 +242,7 @@ fn Editor.apply(mut e: Editor, it: Item) -> bool needs { std.sys.Fs } {
 priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
     if leads(it.act) { e.open_choices(it.act); return }
     match it.act {
-        .Key { code, mods } => e.key(code, mods),
+        .Key { code, mods } if code != F4 => e.key(code, mods),
         // As its key, which tells what it did: no box shows it here.
         .Marks if is_markdown(e.ext) => e.key('e', terminal.MOD_CTRL),
         .Report => {
@@ -256,7 +259,7 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
         },
         .Commands => e.list_commands(),
         .Settings => e.open_settings(),
-        .Folder => { let _ = e.list_files(it.path, false) },
+        .Folder => if it.path.is_empty() { e.ask_folder() } else { let _ = e.list_files(it.path, false) },
         .PictureFolder => { let _ = e.list_files(it.path, true) },
         .Pictures => e.ask_picture_file(),
         .Picture => e.insert_picture(it.path),
@@ -292,7 +295,7 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
         if m.kind == .SaveTo { e.next = .None }
         return true
     }
-    if m.kind == .SaveTo {
+    if m.kind is .SaveTo | .ToFolder {
         e.save_key(move m, code, mods)
         return true
     }
@@ -383,7 +386,7 @@ fn Editor.bar_words(e: Editor) -> Vec<str> {
 /// The column where word `at` of the bar starts.
 fn Editor.word_at(e: Editor, at: u64) -> u64 {
     let words = e.bar_words()
-    let x = e.lights + 1
+    let x = e.lights + 1 + e.flip_room()
     for i in 0..at { x += wide_of(words[i]) + 2 }
     x
 }
@@ -409,12 +412,12 @@ pub const SIGN: str = " ≡ "
 fn Editor.sign_end(e: Editor) -> u64 { e.word_at(0) + wide_of(SIGN) }
 
 /// Whether the ≡ has its place on the top row: a tiny one is all for the title.
-priv fn Editor.has_sign(e: Editor) -> bool { e.prefs.bar == .Burger && e.head() > 0 && e.sign_end() < e.top_end() }
+fn Editor.has_sign(e: Editor) -> bool { e.prefs.bar == .Burger && e.head() > 0 && e.sign_end() < e.top_end() }
 
 fn Editor.shows_sign(e: Editor) -> bool { e.has_sign() && !e.shows_bar() }
 
-/// The column where the title may start, after the ≡ or the round buttons of macOS.
-fn Editor.top_start(e: Editor) -> u64 { std.num.min(if e.has_sign() { e.sign_end() } else { e.lights }, e.top_end()) }
+/// The column where the title may start, after the ≡ and its neighbour, or the round buttons of macOS.
+fn Editor.top_start(e: Editor) -> u64 { std.num.min(e.signs_end(), e.top_end()) }
 
 priv fn Editor.key_item(e: Editor, name: str, hint: str, code: u32, mods: u8) -> Item {
     Item { name: name.clone(), hint: e.keys(hint), words: "", act: .Key { code, mods } }
@@ -466,7 +469,7 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
     let c = terminal.MOD_CTRL
     let s = terminal.MOD_CTRL | terminal.MOD_SHIFT
     if at == 0 {
-        [
+        let l: Vec<Item> = [
             e.key_item(e.t("Nouveau", "New"), "^N", 'n', c),
             e.key_item(e.t("Ouvrir…", "Open…"), "^O", 'o', c),
             e.key_item(e.t("Récents…", "Recent…"), "^R", 'r', c),
@@ -475,6 +478,9 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
             e.key_item(e.t("Enregistrer sous…", "Save as…"), e.t("^Maj S", "^Shift S"), 's', s),
             e.key_item(e.t("Quitter", "Quit"), "^Q", 'q', c),
         ]
+        // Without a path, it asks for one.
+        if e.in_window { l.insert(2, Item { name: e.t("Ouvrir un dossier…", "Open a folder…"), hint: "", words: "", act: .Folder }) catch { _ => {} } }
+        l
     } else if at == 1 {
         let l: Vec<Item> = [
             e.key_item(e.t("Annuler", "Undo"), "^Z", 'z', c),
@@ -503,6 +509,7 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
         if is_markdown(e.ext) { l.push(e.view_item(.Marks, e.keys("^E"))) }
         l.push(e.view_item(.LineNumbers, ""))
         l.push(e.view_item(.FullPath, ""))
+        if e.in_window { l.push(e.view_item(FOLDER_PANEL, "F4")) }
         // In a terminal, the size of the text and its colours are the terminal's.
         if e.in_window {
             l.push(e.view_item(.Sizes, "${e.prefs.size} ▸"))
@@ -705,7 +712,7 @@ fn Editor.menu_press(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
     if picked is .Some(i) {
         let count = m.items().len()
         if i >= count { return }
-        if m.kind == .SaveTo { m.pick = i; e.choose_save(move m); return }
+        if m.kind is .SaveTo | .ToFolder { m.pick = i; e.choose_save(move m); return }
         m.first = e.menu_box(m, count).first
         e.take_row(move m, i)
     } else if m.kind == .SaveTo {
@@ -715,9 +722,10 @@ fn Editor.menu_press(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
     }
 }
 
-/// A press on the top row. False when it is not on a word of the bar, nor on the ≡.
-fn Editor.bar_press(mut e: Editor, col: u64) -> bool {
+/// A press on the top row. False when it is not on a word of the bar, nor on the ≡ or the button of the panel.
+fn Editor.bar_press(mut e: Editor, col: u64) -> bool needs { std.sys.Fs } {
     e.over_top = true
+    if e.flip_press(col) { return true }
     if e.shows_sign() {
         // The blank before it counts, up to the corner.
         let on = col >= e.lights && col < e.sign_end()
@@ -735,6 +743,7 @@ fn Editor.bar_press(mut e: Editor, col: u64) -> bool {
 pub fn Editor.top_words(e: Editor) -> Vec<(u64, str, bool)> {
     let out: Vec<(u64, str, bool)> = []
     if e.shows_sign() { out.push((e.word_at(0), SIGN.clone(), false)) }
+    if e.flip_shows() is .Some(at) { out.push((at, FLIP.clone(), false)) }
     if !e.shows_bar() { return out }
     let open: Option<u64> = if e.menu is .Some(m) { bar_of(m.kind) } else { .None }
     let words = e.bar_words()
@@ -784,7 +793,7 @@ fn Frame.row_at(b: Frame, col: u64, row: u64) -> Option<u64> { if b.has(col, row
 fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Frame {
     let head = e.head()
     let bottom = head + e.text_rows()
-    let wide = std.num.min(if m.kind is .Files | .Pictures | .Recents | .Outline | .SaveTo | .Commands { FILES_WIDTH } else { MENU_WIDTH }, e.cols)
+    let wide = std.num.min(if m.kind is .Files | .Pictures | .Recents | .Outline | .SaveTo | .ToFolder | .Commands { FILES_WIDTH } else { MENU_WIDTH }, e.cols)
     let most = e.cols - wide
     let room = bottom - head
     // A sheet that floats has more room: a taller first line, and a gap beside the first menu.
@@ -810,7 +819,7 @@ fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Frame {
             b.left = most
             if e.prefs.infos == .Bottom { b.top = bottom - b.shown - std.num.min(ask, bottom - b.shown) }
         },
-        .Files | .Pictures | .Recents | .Outline | .SaveTo | .Commands => {
+        .Files | .Pictures | .Recents | .Outline | .SaveTo | .ToFolder | .Commands => {
             b.left = most / 2
             if room > b.shown + ask + gap { b.top += gap / 2 }
         },
@@ -896,6 +905,7 @@ priv fn Editor.add_menu(mut e: Editor, mut out: Vec<Sheet>) {
             .Files => e.t("Ouvrir ${e.short(e.folder)} : ", "Open ${e.short(e.folder)}: "),
             .Pictures => e.t("Image de ${e.short(e.folder)} : ", "Image from ${e.short(e.folder)}: "),
             .SaveTo => e.t("Enregistrer dans ${e.short(e.folder)} : ", "Save in ${e.short(e.folder)}: "),
+            .ToFolder => e.t("Dossier ${e.short(e.folder)} : ", "Folder ${e.short(e.folder)}: "),
             .Recents => e.t("Récents : ", "Recent: "),
             .Commands => e.t("Commande : ", "Command: "),
             .Fonts => e.t("Police : ", "Font: "),
