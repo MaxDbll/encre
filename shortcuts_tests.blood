@@ -52,7 +52,7 @@ test "a shortcut is written as on a Mac, and only there" {
         ("^N", "⌘N"), ("^Maj S", "⇧⌘S"), ("^Shift S", "⇧⌘S"), ("^,", "⌘,"), ("^+", "⌘+"), ("^-", "⌘-"), ("Alt ⏎", "⌥⏎"), ("Maj ⏎", "⇧⏎"),
         ("Alt Maj F", "⌥⇧F"), ("Alt ↑ ↓", "⌥↑ ⌥↓"), ("^← ^→", "⌘← ⌘→"), ("F2  ^Maj P", "F2  ⇧⌘P"), ("^Maj K  ^/", "⇧⌘K  ⌘/"),
         // macOS keeps these with Cmd.
-        ("^Tab", "⌃Tab"), ("^H", "⌃H"), ("^Espace", "⌃Espace"), ("^Space", "⌃Space"), ("^Clic  Alt ⏎", "⌃Clic  ⌥⏎"),
+        ("^Tab", "⌃Tab"), ("^H", "⌃H"), ("^Espace", "⌃Espace"), ("^Space", "⌃Space"), ("^Clic  Alt ⏎", "⌘Clic  ⌥⏎"),
         // In a sentence.
         ("Texte retrouvé. Ctrl+Z l'enlève", "Texte retrouvé. ⌘Z l'enlève"), (" ^A tout ", " ⌘A tout "), ("suivant (Maj ↑), remplacer", "suivant (⇧ ↑), remplacer"),
         // What is no shortcut.
@@ -131,9 +131,9 @@ test "the page of shortcuts has the same lines on a Mac, with its signs" {
             assert !other.contains("⌘") && !other.contains("⇧") && !other.contains("⌥") && !other.contains("⌃")
             for old in ["^", "Maj", "Shift", "Alt"] { assert other.contains(old) == (old != (if english { "Maj" } else { "Shift" })) && !mac.contains(old) }
             let told: Vec<str> = if english {
-                ["F2  ⇧⌘P : menus", "⌘N ⌘O ⌘R ⌃Tab : new", "⌘F  F3  ⌃H : find, next (⇧ back)", "⌃Click ⌥⏎ : open", "⌘← ⌘→ : jump a word (⇧ to select)", "⌥↑ ⌥↓ : move the line (⇧ copies it)", "⇧⌘K ⌘/ : delete", "⌃Space : insert", "⇧⏎ : line break", "⌥← ⌥→ : size"]
+                ["F2  ⇧⌘P : menus", "⌘N ⌘O ⌘R ⌃Tab : new", "⌘F  F3  ⌃H : find, next (⇧ back)", "⌘Click ⌥⏎ : open", "⌘← ⌘→ : jump a word (⇧ to select)", "⌥↑ ⌥↓ : move the line (⇧ copies it)", "⇧⌘K ⌘/ : delete", "⌃Space : insert", "⇧⏎ : line break", "⌥← ⌥→ : size"]
             } else {
-                ["F2  ⇧⌘P : menus", "⌘N ⌘O ⌘R ⌃Tab : nouveau", "⌘F  F3  ⌃H : chercher, suivant (⇧ ↑)", "⌃Clic  ⌥⏎ : ouvrir", "⌘← ⌘→ : sauter un mot (⇧ pour sélectionner)", "⌥↑ ⌥↓ : déplacer la ligne (⇧ la copie)", "⇧⌘K  ⌘/ : supprimer", "⌃Espace : insérer", "⇧⏎ : saut de ligne", "⌥← ⌥→ : taille"]
+                ["F2  ⇧⌘P : menus", "⌘N ⌘O ⌘R ⌃Tab : nouveau", "⌘F  F3  ⌃H : chercher, suivant (⇧ ↑)", "⌘Clic  ⌥⏎ : ouvrir", "⌘← ⌘→ : sauter un mot (⇧ pour sélectionner)", "⌥↑ ⌥↓ : déplacer la ligne (⇧ la copie)", "⇧⌘K  ⌘/ : supprimer", "⌃Espace : insérer", "⇧⏎ : saut de ligne", "⌥← ⌥→ : taille"]
             }
             for line in told { assert mac.contains(line) }
         }

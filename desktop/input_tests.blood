@@ -122,3 +122,10 @@ test "window motion within a drawn table cell leaves the clicked byte unselected
         assert editor.doc.lines[3] == "| Lyon | Xmots |"
     }
 }
+
+test "Cmd counts as Ctrl for the mouse on macOS only" {
+    let cmd = vt.KeyMods { shift: false, alt: false, ctrl: false, super_key: true }
+    assert pointer_mods(cmd, true) == terminal.MOD_CTRL && pointer_mods(cmd, false) == 0
+    let both = vt.KeyMods { shift: true, alt: false, ctrl: true, super_key: false }
+    assert pointer_mods(both, true) == terminal.MOD_CTRL | terminal.MOD_SHIFT
+}

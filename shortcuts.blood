@@ -6,9 +6,9 @@ namespace encre
 fn Editor.keys(e: Editor, text: str) -> str { if e.on_mac { mac_keys(text) } else { text.clone() } }
 
 /// The keys that macOS or its menus keep for themselves with Cmd (Spotlight, the next program, Hide,
-/// Minimize), and the click, which only knows Ctrl. They work with the Control key.
+/// Minimize). They work with the Control key.
 priv fn needs_control(key: str) -> bool {
-    for own in ["Espace", "Space", "Tab", "H", "M", "Clic", "Click"] { if key == own { return true } }
+    for own in ["Espace", "Space", "Tab", "H", "M"] { if key == own { return true } }
     false
 }
 

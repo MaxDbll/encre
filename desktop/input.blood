@@ -26,6 +26,11 @@ priv fn modifiers(mods: vt.KeyMods) -> u8 {
     (if mods.ctrl { terminal.MOD_CTRL } else { 0u8 })
 }
 
+/// Those of the mouse: on macOS, Cmd counts as Ctrl too, so that Cmd+click opens a link.
+fn pointer_mods(mods: vt.KeyMods, mac: bool) -> u8 {
+    modifiers(mods) | if mac && mods.super_key { terminal.MOD_CTRL } else { 0u8 }
+}
+
 priv fn key_code(key: vt.Key) -> Option<u32> {
     match key {
         .Char(code) => .Some(code),
@@ -83,15 +88,15 @@ fn mouse_event(mut mouse: Mouse, event: ui.engine.HostEvent, metrics: ui.termina
     match translated {
         .Some(.PointerDown { button: .Left, col, row, mods, .. }) => {
             mouse.held = true
-            .Some((terminal.MOUSE_PRESS, col, row, modifiers(mods)))
+            .Some((terminal.MOUSE_PRESS, col, row, pointer_mods(mods, std.os.macos())))
         },
         .Some(.PointerUp { button: .Left, col, row, mods, .. }) => {
             mouse.end_drag()
-            .Some((terminal.MOUSE_RELEASE, col, row, modifiers(mods)))
+            .Some((terminal.MOUSE_RELEASE, col, row, pointer_mods(mods, std.os.macos())))
         },
         .Some(.PointerMove { col, row, mods, .. }) => {
             let kind = if mouse.held { terminal.MOUSE_DRAG } else { terminal.MOUSE_MOVE }
-            .Some((kind, col, if mouse.y < 0.0 && !mouse.held { 1u64 } else { row }, modifiers(mods)))
+            .Some((kind, col, if mouse.y < 0.0 && !mouse.held { 1u64 } else { row }, pointer_mods(mods, std.os.macos())))
         },
         .Some(.Scroll { delta_lines, col, row, mods, .. }) => {
             // Encre moves three rows per wheel step. Each discrete click moves at least one step.
