@@ -1,0 +1,455 @@
+/// The letters that neither the font of the text nor the library's own second font has. On Linux the
+/// library looks no further: encre asks Fontconfig for a font that has them, and paints them itself.
+namespace encre_desktop
+
+/// The slots of those fonts, away from the ones of the text.
+priv const FIRST_SLOT: u8 = 32
+priv const SLOTS: u64 = 12
+/// The size at which their letters are measured.
+priv const RULER: f32 = 64.0
+/// How many letters one question may name.
+priv const MOST_ASKED: u64 = 48
+/// How long the window waits before it looks for the answer again, in milliseconds: at first, then
+/// once it is late, as when Fontconfig reads new fonts. After the last look it is given up.
+priv const SOON: u64 = 4
+priv const LATE: u64 = 50
+priv const LOOKS_SOON: u64 = 250
+priv const LOOKS: u64 = 850
+/// How many signs are remembered before starting over.
+priv const MOST_SIGNS: u64 = 4000
+
+/// The letters of a font, as the first and last of each run.
+struct Range { from: u32, to: u32 }
+
+/// A font that has letters the text lacks. Its slot is 0 while it has none, and `broken` when the
+/// library cannot open it.
+struct Found { name: str, file: str, bold: bool, chars: Vec<Range>, slot: u8 = 0, used: u64 = 0, broken: bool = false }
+
+/// How a sign is painted: with which font, `None` when no font has it, and its measures for one point.
+struct Sign { text: str, font: Option<u64>, wide: f32 = 0.0, ascent: f32 = 0.0, descent: f32 = 0.0 }
+
+/// A sign to paint over its cells.
+struct Patch { col: u64, row: u64, cells: u64, text: str, bold: bool, ink: vt.Rgb }
+
+/// What Fontconfig is asked: the letters of the text's font, those of the library's second one, or a
+/// font for some letters.
+enum About { Own { family: str }, Second, Letters { wanted: Vec<u32>, bold: bool } }
+
+struct Search { about: About, child: std.sys.IoChild, got: std.bytes.Bytes, looks: u64 = 0 }
+
+struct Letters {
+    /// The font of the text, and what it has: `asked` is the family that answered.
+    family: str = "",
+    asked: str = "",
+    own: Option<Vec<Range>> = .None,
+    second: Option<Vec<Range>> = .None,
+    /// How many names were tried for the second one.
+    tries: u64 = 0,
+    fonts: Vec<Found> = [],
+    /// What no font has.
+    lacking: Set<u32> = Set.new<u32>(),
+    /// The kinds of letters for which a font was not found: the next question names all that is left.
+    failed: Vec<u32> = [],
+    signs: Map<str, Sign> = Map.new<str, Sign>(),
+    /// Those still to be measured.
+    fresh: Vec<str> = [],
+    /// What the last draw lacked, and whether in bold.
+    wanted: Vec<u32> = [],
+    bold: bool = false,
+    /// Whether the text has any letter that is not common.
+    rare: bool = false,
+    /// Fontconfig does not answer.
+    mute: bool = false,
+    draws: u64 = 0,
+    text: Vec<Patch> = [],
+    top: Vec<Patch> = [],
+}
+
+/// The letters that every font of this library has, and the signs of encre: they ask nothing.
+priv fn common(c: u32) -> bool {
+    c < 0x250 || (c >= 0x370 && c < 0x530) || (c >= 0x2010 && c < 0x2060) || c == 0x20AC || c == 0x2122
+        || (c >= 0x2190 && c < 0x2194) || c == 0x21B5 || c == 0x2261 || c == 0x23CE || (c >= 0x2500 && c < 0x2600)
+}
+
+/// What a sign may hold without a drawing of its own: joiners, variants, tags.
+priv fn silent(c: u32) -> bool {
+    c == 0x200C || c == 0x200D || (c >= 0xFE00 && c < 0xFE10) || (c >= 0xE0000 && c < 0xE0080)
+}
+
+/// Whether the window draws it by itself: lines, blocks, and the places of the pictures.
+priv fn drawn_apart(c: u32) -> bool { ui.terminal.is_cell_art(c) || c == ui.tokens.KITTY_PLACEHOLDER }
+
+priv fn picture(c: u32) -> bool { c >= 0x1F000 && c < 0x20000 }
+
+/// Letters that one font usually has together.
+priv fn kind_of(c: u32) -> u32 {
+    if picture(c) { 1 }
+    else if (c >= 0x2E80 && c < 0xA000) || (c >= 0xF900 && c < 0xFB00) || (c >= 0xFF00 && c < 0xFFF0) || (c >= 0x20000 && c < 0x40000) { 2 }
+    else if (c >= 0xAC00 && c < 0xD7B0) || (c >= 0x1100 && c < 0x1200) { 3 }
+    else { 16 + c / 128 }
+}
+
+/// Reads letters as Fontconfig writes them: `20-7e a0 1f600-1f64f`.
+fn ranges(out: str) -> Vec<Range> {
+    let all: Vec<Range> = []
+    for part in out.trim().split(" ") {
+        let ends = part.split("-")
+        let .Some(from) = code(ends[0]) else { continue }
+        let to = if ends.len() > 1 { code(ends[1]) ?? from } else { from }
+        all.push(Range { from, to })
+    }
+    all
+}
+
+priv fn code(s: str) -> Option<u32> {
+    if s.is_empty() || s.len() > 6 { return .None }
+    let n: u32 = 0
+    for at in 0..s.len() {
+        let c = s.byte(at)
+        let digit = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else { return .None }
+        n = n * 16 + digit.to_u32()
+    }
+    .Some(n)
+}
+
+/// They come in order.
+fn has(all: [Range], c: u32) -> bool {
+    let (low, high) = (0u64, all.len)
+    while low < high {
+        let mid = (low + high) / 2
+        if c < all[mid].from { high = mid } else if c > all[mid].to { low = mid + 1 } else { return true }
+    }
+    false
+}
+
+priv fn hexadecimal(c: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let left = 24u32
+    while left > 0 {
+        left -= 4
+        let d = (c >> left & 15).to_u64()
+        if d != 0 || !out.is_empty() || left == 0 { out.push(digits[d..d + 1]) }
+    }
+    out
+}
+
+/// The first letter of `text` that neither font has.
+fn Letters.missing(l: Letters, text: str) -> Option<u32> {
+    let .Some(own) = l.own else { return .None }
+    let .Some(second) = l.second else { return .None }
+    for c in text.chars() {
+        if silent(c) || drawn_apart(c) || has(own.view_of(), c) { continue }
+        // The library's second font only has some of the emoji: one font for all looks better.
+        if c < 0x250 || (!picture(c) && has(second.view_of(), c)) { continue }
+        return .Some(c)
+    }
+    .None
+}
+
+priv fn Letters.font_for(l: Letters, c: u32, bold: bool) -> Option<u64> {
+    for i in 0..l.fonts.len() { if l.fonts[i].bold == bold && has(l.fonts[i].chars.view_of(), c) { return .Some(i) } }
+    .None
+}
+
+priv fn name_of(text: str, bold: bool) -> str { if bold { "b$text" } else { "r$text" } }
+
+priv fn Letters.want(mut l: Letters, c: u32, bold: bool) {
+    if l.mute { return }
+    if l.wanted.is_empty() { l.bold = bold; l.wanted.push(c); return }
+    let kind = kind_of(l.wanted[0])
+    if l.bold == bold && kind_of(c) == kind && l.failed.contains(kind) && l.wanted.len() < MOST_ASKED && !l.wanted.contains(c) { l.wanted.push(c) }
+}
+
+/// Whether encre paints `text`, one sign, rather than the library.
+fn Letters.takes(mut l: Letters, text: str, bold: bool) -> bool {
+    // While the font changes, what the last one had still serves.
+    if l.own is .None || l.second is .None {
+        if !l.rare { for c in text.chars() { if !common(c) && !silent(c) && !drawn_apart(c) { l.rare = true; break } } }
+        return false
+    }
+    let .Some(c) = l.missing(text) else { return false }
+    let known = l.second is .Some(second) && has(second.view_of(), c)
+    let font = l.font_for(c, bold)
+    if font is .None {
+        let settled = l.mute || l.lacking.contains(c)
+        if !settled { l.want(c, bold) }
+        // The upright one, until the bold comes.
+        if bold { font = l.font_for(c, false) }
+        if font is .None && (known || l.mute) { return false }
+        // Blank until the answer.
+        if font is .None && !settled { return true }
+    }
+    if font is .Some(i) { l.fonts[i].used = l.draws }
+    let name = name_of(text, bold)
+    if !l.signs.contains(name) {
+        if font.is_some() { l.fresh.push(name.clone()) }
+        l.signs.insert(name, Sign { text: text.clone(), font })
+    }
+    true
+}
+
+/// Takes from `g` the signs that encre paints: their cells stay, blank, with their ground.
+fn Letters.take(mut l: Letters, mut g: terminal.Grid, theme: ui.terminal.Theme) -> Vec<Patch> {
+    let out: Vec<Patch> = []
+    for row in 0..g.rows {
+        for col in 0..g.cols {
+            let a = g.next_a.get(row * g.cols + col)
+            let glyph = terminal.unpack_glyph(a)
+            // Signs of several letters have a number above all letters.
+            if glyph < 0x250 || drawn_apart(glyph) { continue }
+            let cells = terminal.unpack_width(a).to_u64()
+            if cells == 0 || col + cells > g.cols { continue }
+            let text = terminal.cell_text(g, col, row)
+            let style = terminal.cell_style(g, col, row)
+            let bold = terminal.attr_has(style.attr, terminal.ATTR_BOLD)
+            if !l.takes(text, bold) { continue }
+            let link = terminal.cell_link(a)
+            for k in 0..cells { terminal.put_grapheme(mut g, col + k, row, " ", style) }
+            if link != 0 { terminal.set_link(mut g, col, row, cells, link) }
+            out.push(Patch { col, row, cells, text, bold, ink: ink_of(style, theme) })
+        }
+    }
+    out
+}
+
+priv fn shade(c: terminal.Color, theme: ui.terminal.Theme, usual: vt.Rgb) -> vt.Rgb {
+    match c {
+        .Default => usual,
+        .Ansi { idx } => theme.ansi[idx.to_u64() % 16],
+        .Palette { idx } => if idx < 16 { theme.ansi[idx.to_u64()] } else { vt.Palette.default_dark().get(.Palette(idx)) },
+        .Rgb { r, g, b } => vt.Rgb { r, g, b },
+    }
+}
+
+/// The colour of the letters in `style`, as the pane finds it.
+priv fn ink_of(style: terminal.Style, theme: ui.terminal.Theme) -> vt.Rgb {
+    let (fg, bg) = (shade(style.fg, theme, theme.fg), shade(style.bg, theme, theme.bg))
+    let (ink, ground) = if terminal.attr_has(style.attr, terminal.ATTR_REVERSE) { (bg, fg) } else { (fg, bg) }
+    if terminal.attr_has(style.attr, terminal.ATTR_DIM) { ui.terminal.srgb_dim_toward(ink, ground) } else { ink }
+}
+
+/// Finds the signs that encre paints, in the text and the top row about to be shown.
+fn Face.find_letters(mut face: Face) {
+    if std.os.target() != .Linux { return }
+    let family = if face.pane.mono_face == ui.FACE_MONO { "monospace" } else { face.font.clone() }
+    face.letters.family = family
+    if face.letters.signs.len() > MOST_SIGNS { face.letters.forget_signs() }
+    face.letters.draws += 1
+    face.letters.wanted.clear()
+    face.letters.text = face.letters.take(mut face.screen.grid, face.pane.theme)
+    face.letters.top = face.letters.take(mut face.line.grid, face.top.theme)
+}
+
+/// The same in the menus, the panels and what is being composed.
+fn Face.find_sheet_letters(mut face: Face) {
+    if std.os.target() != .Linux { return }
+    for s in face.sheets { for line in s.lines { for bit in line.bits { face.letters.look(bit.text, line.on || bit.ink == .Label) } } }
+    for (_, word, open) in face.words { face.letters.look(word, open) }
+    face.letters.look(face.typing.text, false)
+}
+
+fn Letters.look(mut l: Letters, s: str, bold: bool) {
+    let at: u64 = 0
+    while at < s.len() {
+        // Below, the letters are common.
+        if s.byte(at) < 0xC9 { at = if s.byte(at) < 0x80 { at + 1 } else { at + 2 }; continue }
+        let c = s.cluster_at(at)
+        let _ = l.takes(s[at..c.end].clone(), bold)
+        at = c.end
+    }
+}
+
+priv fn Letters.forget_signs(mut l: Letters) {
+    l.signs.clear()
+    l.fresh.clear()
+}
+
+/// In how many milliseconds there is something to do, `None` when nothing is asked.
+fn Letters.wait(l: Letters, asking: Option<Search>) -> Option<u64> {
+    if asking is .Some(q) { return .Some(if q.looks < LOOKS_SOON { SOON } else { LATE }) }
+    if l.next_question() is .Some(_) { .Some(0) } else { .None }
+}
+
+fn Letters.next_question(l: Letters) -> Option<About> {
+    if l.mute || !l.rare { return .None }
+    if l.asked != l.family { return .Some(.Own { family: l.family.clone() }) }
+    if l.second is .None { return .Some(.Second) }
+    if l.wanted.is_empty() { .None } else { .Some(.Letters { wanted: l.wanted.clone(), bold: l.bold }) }
+}
+
+/// The names the library tries for its second font.
+priv const SECONDS: [str; 3] = ["DejaVu Sans", "Noto Sans", "sans-serif"]
+
+fn Letters.pattern(l: Letters, about: About) -> str {
+    match about {
+        .Own { family } => ":family=$family",
+        .Second => ":family=${SECONDS[l.tries]}",
+        .Letters { wanted, bold } => {
+            let first = if picture(wanted[0]) { "Noto Emoji,OpenMoji Black,Symbola,monospace" } else { "monospace" }
+            let chars = std.text.join([hexadecimal(c) for c in wanted], " ")
+            ":family=$first:charset=$chars:scalable=true:color=false:weight=${if bold { "200" } else { "80" }}"
+        },
+    }
+}
+
+/// Sends the next question, or takes its answer when it comes within `patience` nanoseconds. True when
+/// the text is to be drawn again.
+fn pump_letters(mut l: Letters, mut asking: Option<Search>, patience: u64) -> bool needs { std.sys.Process } {
+    let .Some(q) = std.mem.take(mut asking) else {
+        let .Some(about) = l.next_question() else { return false }
+        let cmd = std.sys.command("fc-match")
+        cmd.args = [l.pattern(about), "-f", "%{postscriptname}\t%{family[0]}\t%{index}\t%{color}\t%{file}\t%{charset}\n"]
+        cmd.stderr = .Null
+        let how = std.sys.SpawnOptions.piped()
+        how.stdin = .Null
+        how.stderr = .Null
+        let child = std.sys.spawn_io(cmd, how) catch { _ => { l.mute = true; return true } }
+        drop_search(std.mem.replace(mut asking, Option<Search>.Some(Search { about: move about, child, got: std.bytes.Bytes.new() })))
+        return false
+    }
+    if !q.ended(patience) {
+        drop_search(std.mem.replace(mut asking, Option<Search>.Some(move q)))
+        return false
+    }
+    let Search { about, child, got, looks } = move q
+    let end = if looks > LOOKS { std.sys.IoChild.abort(move child); std.sys.Exit.Unknown } else { std.sys.IoChild.close_exit(move child) catch { _ => .Unknown } }
+    let out = if end == .Code(0) { got.to_str() catch { _ => "" } } else { "" }
+    l.learn(about, out)
+    true
+}
+
+fn drop_search(move asking: Option<Search>) needs { std.sys.Process } {
+    if move asking is .Some(q) {
+        let Search { child, .. } = move q
+        std.sys.IoChild.abort(move child)
+    }
+}
+
+priv fn Search.ended(mut q: Search, patience: u64) -> bool {
+    q.looks += 1
+    if q.looks > LOOKS { return true }
+    for _k in 0..64u64 {
+        let n = q.child.read_stdout_within(mut q.got, patience) catch { std.sys.IoError { kind, .. } => return kind != .TimedOut }
+        if n == 0 { return true }
+    }
+    false
+}
+
+/// Takes the answer `out` of Fontconfig.
+fn Letters.learn(mut l: Letters, about: About, out: str) {
+    let fields = out.replace("\n", "").split("\t")
+    if fields.len() != 6 { l.mute = true; l.wanted.clear(); return }
+    let chars = ranges(fields[5])
+    l.forget_signs()
+    match about {
+        .Own { family } => { l.own = .Some(move chars); l.asked = family.clone() },
+        .Second => {
+            if l.tries + 1 < SECONDS.len && std.text.lower(fields[1]) != std.text.lower(SECONDS[l.tries]) { l.tries += 1 }
+            else { l.second = .Some(move chars) }
+        },
+        .Letters { wanted, bold } => {
+            l.wanted.clear()
+            let found = false
+            for c in wanted { if fields[3] != "True" && has(chars.view_of(), c) { found = true } }
+            if found {
+                // A file says enough only for its first face.
+                l.fonts.push(Found { name: fields[0].clone(), file: if fields[2] == "0" { fields[4].clone() } else { "" }, bold, chars: move chars })
+                return
+            }
+            let kind = kind_of(wanted[0])
+            if !l.failed.contains(kind) { l.failed.push(kind) }
+            for c in wanted { let _ = l.lacking.insert(c) }
+        },
+    }
+}
+
+/// Gives a slot to each font that the draw needs, the least used one leaving, and measures the new signs.
+fn Letters.ready(mut l: Letters, mut window: ui.Window) needs { ui.WindowHost } {
+    if l.fonts.is_empty() { return }
+    for i in 0..l.fonts.len() {
+        if l.fonts[i].used != l.draws || l.fonts[i].slot != 0 || l.fonts[i].broken { continue }
+        let .Some(slot) = l.free_slot() else { continue }
+        let (name, file) = (l.fonts[i].name.clone(), l.fonts[i].file.clone())
+        if (!name.is_empty() && window.font(slot, name, 0)) || (!file.is_empty() && window.font(slot, file, 0)) { l.fonts[i].slot = slot }
+        else { l.fonts[i].broken = true }
+    }
+    for name in std.mem.take(mut l.fresh) {
+        let .Some(sign) = l.signs.lookup(name) else { continue }
+        let .Some(i) = sign.font else { continue }
+        if l.fonts[i].broken { continue }
+        // None was free: later, maybe.
+        if l.fonts[i].slot == 0 { l.fresh.push(name.clone()); continue }
+        sign.measure(window, l.fonts[i].slot)
+        l.signs.insert(name.clone(), move sign)
+    }
+}
+
+/// A slot that no font has, else that of the font used the longest ago.
+fn Letters.free_slot(mut l: Letters) -> Option<u8> {
+    let oldest: Option<u64> = .None
+    for k in 0..SLOTS {
+        let slot = FIRST_SLOT + k.to_u8()
+        let taken = false
+        for i in 0..l.fonts.len() {
+            if l.fonts[i].slot != slot { continue }
+            taken = true
+            if l.fonts[i].used < l.draws && (oldest is .None || (oldest is .Some(o) && l.fonts[i].used < l.fonts[o].used)) { oldest = .Some(i) }
+        }
+        if !taken { return .Some(slot) }
+    }
+    let .Some(i) = oldest else { return .None }
+    let slot = l.fonts[i].slot
+    l.fonts[i].slot = 0
+    .Some(slot)
+}
+
+/// Measures it. A family or a flag that the font does not join shows its first sign, or its two letters.
+priv fn Sign.measure(mut s: Sign, window: ui.Window, slot: u8) needs { ui.WindowHost } {
+    let wide = window.measure_text(s.text, RULER, slot, "")
+    let first = std.text.decode_char(s.text, 0).c
+    let flag = first >= 0x1F1E6 && first < 0x1F200
+    if picture(first) && !flag {
+        let alone = std.text.from_scalar(first)
+        let one = window.measure_text(alone, RULER, slot, "")
+        if wide > one * 1.4 { s.text = alone; wide = one }
+    }
+    s.wide = std.num.max(wide, 1.0) / RULER
+    if window.font_metrics(RULER, slot) is .Some(m) { s.ascent = m.ascent / RULER; s.descent = m.descent / RULER }
+}
+
+/// Paints the sign `text` in its `cells`, in the middle of a row `tall` high. False when it is not one of encre's.
+priv fn paint_sign(face: Face, mut view: ui.View<u8>, text: str, bold: bool, x: f32, y: f32, cells: u64, tall: f32, color: ui.Color) -> bool {
+    if face.letters.signs.len() == 0 { return false }
+    let .Some(sign) = face.letters.signs.get_view(name_of(text, bold)) else { return false }
+    let m = face.pane.metrics
+    let size = face.size.to_f32()
+    let room = cells.to_f32() * m.cell_w
+    let base = y + (tall + m.ascent - m.descent) / 2.0
+    let slot = if sign.font is .Some(i) { face.letters.fonts[i].slot } else { 0u8 }
+    if slot == 0 || sign.wide <= 0.0 {
+        let high = (size * 0.72).round()
+        let _ = view.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(x + 1.5, base - high, room - 3.0, high), radius: 1.5,
+            fill: ui.Color.clear(), border_w: 1.0, border_color: color,
+        })
+        return true
+    }
+    // One too wide for its cells is made smaller, and stays at the height of the letters.
+    let fit = std.num.min(room / (sign.wide * size), 1.0)
+    let points = size * fit
+    base -= size * (1.0 - fit) * 0.35
+    let high = points * 2.1
+    let _ = view.paint_text(sign.text, ui.PaintText {
+        at: ui.Rect.new(x - room, base - (high + (sign.ascent - sign.descent) * points) / 2.0, room * 3.0, high),
+        color, font: ui.Font { size_pt: points, face: slot, align: .Center, explicit_face: true },
+    })
+    true
+}
+
+/// The signs taken from a pane, back in their cells.
+priv fn draw_letters(face: Face, patches: Vec<Patch>, m: ui.terminal.CellMetrics, mut view: ui.View<u8>) {
+    for p in patches {
+        let _ = paint_sign(face, mut view, p.text, p.bold, m.pad_x + p.col.to_f32() * m.cell_w, m.pad_y + p.row.to_f32() * m.cell_h, p.cells, m.cell_h, of(p.ink))
+    }
+}

@@ -1,0 +1,136 @@
+namespace encre_desktop
+
+/// What Fontconfig answers for a font with `chars`.
+priv fn answer(name: str, chars: str) -> str { "$name-Regular\t$name\t0\tFalse\t/fonts/$name.ttf\t$chars\n" }
+
+/// A window whose font has our letters, and whose second font has a few signs and an emoji.
+priv fn informed() -> Letters {
+    let l = Letters { family: "Mono", rare: true }
+    l.learn(.Own { family: "Mono" }, answer("Mono", "20-7e a0-24f"))
+    l.learn(.Second, answer("DejaVu Sans", "20-7e a0-24f 5d0-5ea 2611 1f600"))
+    l
+}
+
+priv fn grid_of(s: str, style: terminal.Style) -> terminal.Grid {
+    let g = terminal.new_grid(24, 1)
+    let _ = terminal.put_str(mut g, 0, 0, s, style)
+    g
+}
+
+priv fn row_of(g: terminal.Grid) -> str {
+    let out = ""
+    for col in 0..g.cols { out.push(terminal.cell_text(g, col, 0)) }
+    out.trim().clone()
+}
+
+test "the letters of a font are read as Fontconfig writes them" {
+    let all = ranges("20-7e a0 1f600-1f64f\n")
+    assert all.len() == 3
+    assert has(all.view_of(), 0x20) && has(all.view_of(), 0x7e) && has(all.view_of(), 0xa0) && has(all.view_of(), 0x1f642)
+    assert !has(all.view_of(), 0x7f) && !has(all.view_of(), 0x1f) && !has(all.view_of(), 0x1f650)
+    assert ranges("").is_empty() && ranges("zz -").is_empty() && !has([], 0x20)
+    assert hexadecimal(0x1f642) == "1f642" && hexadecimal(0xa0) == "a0" && hexadecimal(0) == "0"
+}
+
+test "a letter is missing when neither font has it" {
+    let l = informed()
+    assert l.missing("é") is .None && l.missing("☑") is .None && l.missing("ש") is .None
+    assert l.missing("京") == .Some(0x4eac) && l.missing("👨‍👩‍👧") == .Some(0x1f468) && l.missing("🇫🇷") == .Some(0x1f1eb)
+    // One font for all the emoji, even those the second font has.
+    assert l.missing("😀") == .Some(0x1f600)
+    // The window draws lines itself, and a variant alone has no drawing.
+    assert l.missing("│") is .None && l.missing("☑\u{fe0f}") is .None
+    assert Letters {}.missing("京") is .None
+}
+
+test "common letters ask nothing" {
+    let l = Letters { family: "Mono" }
+    let g = grid_of("Œuvre — « été » 20 € ●", terminal.default_style())
+    assert l.take(mut g, ui.terminal.Theme.dark()).is_empty() && l.next_question() is .None
+    l.look("Ctrl+S · Быть → ≡", false)
+    assert l.next_question() is .None
+    l.look("a 京", false)
+    assert l.next_question() is .Some(.Own { .. })
+    l.learn(.Own { family: "Mono" }, answer("Mono", "20-7e"))
+    assert l.next_question() is .Some(.Second)
+    // The library's second font is not here: it takes the next one.
+    l.learn(.Second, answer("Other", "20-7e"))
+    assert l.second is .None && l.pattern(.Second) == ":family=Noto Sans"
+    l.learn(.Second, answer("Noto Sans", "20-7e"))
+    assert l.second is .Some(_) && l.next_question() is .None
+}
+
+test "a missing sign leaves its cells blank, with their ground, and keeps its style" {
+    let l = informed()
+    let theme = ui.terminal.Theme.dark()
+    let style = terminal.style_full(terminal.ansi(terminal.ANSI_RED), terminal.rgb(1, 2, 3), terminal.ATTR_BOLD)
+    let g = grid_of("a 京 b", style)
+    // Blank until the answer.
+    assert l.take(mut g, theme).len() == 1 && row_of(g) == "a    b" && l.wanted == [0x4eacu32] && l.bold
+    assert l.signs.len() == 0
+    assert terminal.cell_style(g, 2, 0) == style && terminal.cell_style(g, 3, 0) == style && terminal.cell_width(g, 3, 0) == 1
+    l.learn(.Letters { wanted: [0x4eac], bold: true }, answer("Noto Sans CJK", "4e00-9fff"))
+    let g = grid_of("a 京 b", style)
+    let found = l.take(mut g, theme)
+    assert found.len() == 1 && l.next_question() is .None
+    assert found[0].col == 2 && found[0].cells == 2 && found[0].text == "京" && found[0].bold && found[0].ink == theme.ansi[1]
+    // Reversed, it takes the colour of the ground.
+    let g = grid_of("京", terminal.style_full(terminal.ansi(terminal.ANSI_RED), terminal.rgb(1, 2, 3), terminal.ATTR_REVERSE))
+    assert l.take(mut g, theme)[0].ink == vt.Rgb { r: 1, g: 2, b: 3 }
+}
+
+test "the upright letter serves until the bold one comes" {
+    let l = informed()
+    l.learn(.Letters { wanted: [0x4eac], bold: false }, answer("CJK", "4e00-9fff"))
+    assert l.takes("京", true) && l.wanted == [0x4eacu32] && l.bold
+    assert l.signs.lookup("b京") is .Some(sign) && sign.font == .Some(0)
+    l.wanted.clear()
+    l.learn(.Letters { wanted: [0x4eac], bold: true }, answer("CJK Bold", "4e00-9fff"))
+    assert l.takes("京", true) && l.wanted.is_empty()
+    assert l.signs.lookup("b京") is .Some(sign) && sign.font == .Some(1)
+}
+
+test "one question for an alphabet, and one more for all that no font has" {
+    let l = informed()
+    assert l.takes("\u{13000}", false) && l.takes("\u{13001}", false) && l.wanted == [0x13000u32]
+    l.learn(.Letters { wanted: [0x13000], bold: false }, answer("Mono", "20-7e"))
+    l.look("\u{13000}\u{13001}\u{13002}", false)
+    assert l.wanted == [0x13001u32, 0x13002u32]
+    l.learn(.Letters { wanted: [0x13001, 0x13002], bold: false }, answer("Mono", "20-7e"))
+    l.look("\u{13000}\u{13001}\u{13002}", false)
+    assert l.next_question() is .None && l.signs.len() == 3
+    // No font: a box.
+    assert l.signs.lookup("r\u{13002}") is .Some(sign) && sign.font is .None
+    // An emoji that the second font has stays there when there is no better.
+    l.learn(.Letters { wanted: [0x1f600], bold: false }, "NotoColorEmoji\tNoto Color Emoji\t0\tTrue\t/fonts/c.ttf\t1f600\n")
+    assert !l.takes("😀", false)
+}
+
+test "without Fontconfig, the window draws as it can" {
+    let l = Letters { family: "Mono", rare: true }
+    l.learn(.Own { family: "Mono" }, "")
+    assert l.mute && l.next_question() is .None && !l.takes("京", false)
+    let l = informed()
+    l.learn(.Letters { wanted: [0x4eac], bold: false }, "")
+    assert !l.takes("京", false) && l.next_question() is .None
+}
+
+test "another font for the text is asked again, and the last one serves until then" {
+    let l = informed()
+    l.learn(.Letters { wanted: [0x4eac], bold: false }, answer("CJK", "4e00-9fff"))
+    l.family = "Large"
+    assert l.takes("京", false) && l.next_question() is .Some(.Own { family }) && family == "Large"
+    l.learn(.Own { family: "Large" }, answer("Large", "20-7e 4e00-9fff"))
+    assert !l.takes("京", false) && l.next_question() is .None
+}
+
+test "the slot of the font used the longest ago goes to the next" {
+    let l = Letters { draws: 100 }
+    for k in 0..SLOTS { l.fonts.push(Found { name: "f$k", file: "", bold: false, chars: [], slot: FIRST_SLOT + k.to_u8(), used: 100 }) }
+    // All of them are on the screen.
+    assert l.free_slot() is .None
+    l.fonts[3].used = 7
+    l.fonts[5].used = 9
+    assert l.free_slot() == .Some(FIRST_SLOT + 3) && l.fonts[3].slot == 0 && l.fonts[5].slot != 0
+    assert l.free_slot() == .Some(FIRST_SLOT + 3)
+}

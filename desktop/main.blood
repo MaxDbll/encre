@@ -43,6 +43,7 @@ struct Face {
     lit: u64 = 0,
     focused: bool = true,
     typing: Typing = Typing {},
+    letters: Letters = Letters {},
 }
 
 priv fn new_screen(size: vt.GridSize) -> terminal.Screen {
@@ -177,6 +178,7 @@ priv fn measure(window: ui.Window, headless: bool, points: u64, spacing: encre.S
 priv fn draw(face: Face, mut view: ui.View<u8>) {
     view.stack("window", ui.Box.fill()) { mut view =>
         ui.terminal.view_pane(face.pane, mut view)
+        if !face.letters.text.is_empty() { view.col("letters", ui.Box.fill()) { mut view => draw_letters(face, face.letters.text, face.pane.metrics, mut view) } }
         if face.moving is .Some(at) {
             view.col("cursor", ui.Box.fill()) { mut view =>
                 let _ = view.paint_rect(ui.PaintRect {
@@ -190,6 +192,7 @@ priv fn draw(face: Face, mut view: ui.View<u8>) {
         view.col("band", ui.Box { h: .Fixed { pt: band_of(face.pane.metrics) } }) { mut view =>
             ui.terminal.view_pane(face.top, mut view)
         }
+        if !face.letters.top.is_empty() { view.col("top letters", ui.Box.fill()) { mut view => draw_letters(face, face.letters.top, face.top.metrics, mut view) } }
         // The pictures are above the text: only what is laid on top goes over them.
         let above = ui.Box.fill().with_style(view.style(ui.Style { overlay: true, blocks_input: false }))
         if !face.table_edges.is_empty() { view.col("table edges", above) { mut view => draw_table_edges(face, mut view) } }
@@ -227,6 +230,7 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     terminal.clear(mut face.line.grid)
     editor.draw_head(mut face.line.grid)
     terminal.hide_cursor(mut face.line.grid)
+    face.find_letters()
     show(mut face.top, mut face.line, now, mut actions)
     let cell = (face.screen.grid.cursor_col, face.screen.grid.cursor_row)
     let ground = ground_of(face.screen.grid)
@@ -252,6 +256,7 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     show(mut face.pane, mut face.screen, now, mut actions)
     face.sheets = editor.sheets()
     face.words = editor.top_words()
+    face.find_sheet_letters()
     face.drop = editor.drop_place()
     face.rail.tell(editor.part(), now)
 }
@@ -282,6 +287,7 @@ priv fn show(mut pane: ui.terminal.PaneState, mut screen: terminal.Screen, now: 
 
 priv fn render(mut face: Face, editor: encre.Editor, mut scene: ui.Scene<u8>, mut window: ui.Window, offscreen: bool) needs { ui.WindowHost, TitleBar } {
     if !offscreen { send_parts(mut face, editor, window) }
+    face.letters.ready(mut window)
     face.pane.flush_snapshot()
     face.top.flush_snapshot()
     if face.pane.has_pending_media_sync() { face.pane.sync_gpu_media(mut window) }
@@ -356,6 +362,9 @@ priv fn run(mut editor: encre.Editor, screenshot: Option<str>) -> u8 needs { ui.
             draw_editor(mut editor, mut face, now, mut actions)
             actions.clear()
         }
+        let asking: Option<Search> = .None
+        while face.letters.wait(asking) is .Some(_) { if pump_letters(mut face.letters, mut asking, 20_000_000) { draw_editor(mut editor, mut face, now, mut actions) } }
+        drop_search(move asking)
         render(mut face, editor, mut scene, mut window, true)
         if !window.screenshot(path) {
             std.sys.Stdio.eprintln("encre-desktop: cannot write screenshot $path")
@@ -387,6 +396,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
     let actions: Vec<ui.terminal.PaneAction> = []
     let mouse = Mouse {}
     let coming: Option<encre.Fetch> = .None
+    let asking: Option<Search> = .None
     let courier = encre.Courier {}
     let back: u64 = 0
     while !editor.done {
@@ -397,6 +407,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
             std.num.min(if coming.is_some() { 20u64 } else { 250u64 }, (deadline.saturating_sub(now) + 999_999) / 1_000_000)
         }
         if face.lit != 0 { wait = std.num.min(wait, (face.lit.saturating_sub(now) + 999_999) / 1_000_000) }
+        if face.letters.wait(asking) is .Some(ms) { wait = std.num.min(wait, ms) }
         if face.moving.is_some() { wait = std.num.min(wait, GLIDE_FRAME) }
         if face.rail.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
         let count = if waiting > 0 { std.mem.take(mut waiting) } else { window.poll(wait, mut events.view_of_mut()) }
@@ -479,6 +490,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let sun = daylight.pump(editor.prefs.look, now)
         if sun != 0 && (back == 0 || sun < back) { back = sun }
         if editor.pump_words() || told || found { changed = true }
+        if pump_letters(mut face.letters, mut asking, 0) { changed = true }
         if face.lit != 0 && now >= face.lit {
             face.lit = 0
             face.pane.feed_deferred("\x1b[5 q", now, mut actions)
@@ -502,6 +514,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         actions.clear()
     }
     encre.stop_fetch(move coming)
+    drop_search(move asking)
     courier
 }
 
