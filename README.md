@@ -165,6 +165,8 @@ The window is in `desktop`. `release.sh` and `release.ps1` show how to build it 
 
 In a terminal, pictures need Kitty or Ghostty; the window shows them everywhere. Copy and paste in the terminal use `wl-clipboard` on Wayland and the system clipboard on macOS and Windows. The window can paste copied pictures on macOS, Windows and Wayland (with `wl-clipboard`). Pictures from the web and updates use `curl`, which macOS and Windows have.
 
+On Linux, the window takes the letters and emoji that its font lacks from the other fonts of your computer, which it finds with `fc-match` (Fontconfig). Emoji are in one colour there: install *Noto Emoji*, the one-colour font, for the best ones, and *Noto Sans CJK* for Chinese, Japanese and Korean. A thin box stands for what no font has.
+
 ## Menus
 
 Click the ≡ at the left of the top row, or press F2 (F10 works too, where the terminal does not keep it). The menu bar shows in its place; Escape, or a click elsewhere, closes it. **Menu bar**, in the [settings](#settings), keeps the bar in sight, or shows it when the mouse is on the top row.
