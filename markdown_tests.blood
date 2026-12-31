@@ -1447,7 +1447,7 @@ test "footnotes are small numbers, or a name in brackets" {
         ("**gras[^1]** et *penché[^b]*", "gras¹ et penché[b]"), ("- a[^1]", "• a¹"), ("## Titre[^1]", "Titre¹"),
         ("a[^1] et [b](c)", "a¹ et b"), ("[^1](c)", "^1"),
         // Not in code, not after a backslash, not without a name.
-        ("`a[^1]`", "a[^1]"), ("a\\[^1]", "a[^1]"), ("**a `b[^1]` c[^2]**", "a `b[^1]` c²"), ("a[^] b[^c d] e[^", "a[^] b[^c d] e[^"),
+        ("`a[^1]`", "a[^1]"), ("a\\[^1]", "a[^1]"), ("**a `b[^1]` c[^2]**", "a b[^1] c²"), ("a[^] b[^c d] e[^", "a[^] b[^c d] e[^"),
     ]
     for (text, drawn) in cases {
         let e = md("ici\n$text")
