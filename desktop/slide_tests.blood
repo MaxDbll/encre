@@ -1,0 +1,23 @@
+namespace encre_desktop
+
+test "the panel slows down as it reaches the edge" {
+    let .Some(s) = slide_turn(.None, true, 0) else { assert false; return }
+    assert s.at(0) == 0.0
+    assert s.at(SLIDE_NS / 2) == 0.875
+    assert !s.ended(SLIDE_NS / 2)
+    assert s.at(SLIDE_NS) == 1.0 && s.ended(SLIDE_NS)
+    let .Some(back) = slide_turn(.None, false, 0) else { assert false; return }
+    assert back.at(0) == 1.0 && back.at(SLIDE_NS / 2) == 0.125 && back.at(SLIDE_NS) == 0.0
+}
+
+test "the panel turns from where it is" {
+    let .Some(s) = slide_turn(.None, true, 0) else { assert false; return }
+    let half = SLIDE_NS / 2
+    let .Some(back) = slide_turn(.Some(s), false, half) else { assert false; return }
+    assert back.at(half) == s.at(half)
+    assert back.at(half + 1_000_000) < s.at(half)
+    let .Some(again) = slide_turn(.Some(back), true, half + 1_000_000) else { assert false; return }
+    assert again.at(half + 1_000_000) == back.at(half + 1_000_000)
+    assert again.at(half + 1_000_000 + SLIDE_NS) == 1.0
+    assert slide_turn(.Some(s), false, 0) is .None
+}

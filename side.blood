@@ -24,9 +24,15 @@ pub const FLIP: str = " ◧ "
 @derive(Eq)
 struct Entry { name: str, path: str, deep: u64, folder: bool, open: bool = false }
 
+@derive(Copy)
+pub enum SideChange { Flip, Folder }
+
 /// What belongs to the panel. It goes from one text of the window to the next.
 struct SidePanel {
     shown: bool = false,
+    change: Option<SideChange> = .None,
+    /// The full-width text used while the window moves it.
+    wide_body: bool = false,
     /// Whether the keys are for it rather than for the text.
     keys: bool = false,
     /// The folder shown, empty until there is one, and whether it could not be read.
@@ -140,6 +146,7 @@ pub fn Editor.open_in_window(path: str) -> Editor needs { std.sys.Fs } fails { s
 /// Shows the panel or hides it, and keeps that choice. `keys` gives it the keys as it shows.
 fn Editor.flip_side(mut e: Editor, keys: bool) needs { std.sys.Fs } {
     e.side.shown = !e.side.shown
+    e.side.change = .Some(.Flip)
     e.side.keys = keys && e.side.shown
     e.prefs.folder = e.side.shown
     e.write_config()
@@ -149,7 +156,7 @@ fn Editor.flip_side(mut e: Editor, keys: bool) needs { std.sys.Fs } {
 
 /// Shows `folder` in the panel, for this time.
 priv fn Editor.show_folder(mut e: Editor, folder: str) needs { std.sys.Fs } {
-    e.side = SidePanel { shown: true, folder: folder.clone() }
+    e.side = SidePanel { shown: true, change: .Some(.Folder), folder: folder.clone() }
     let _ = e.reread_side()
     e.find_open()
 }
@@ -174,7 +181,19 @@ pub fn Editor.side_cols(e: Editor) -> u64 {
 }
 
 /// The columns it takes from the text: none when it lies over it.
-fn Editor.beside(e: Editor) -> u64 { if e.cols >= SIDE_BESIDE { e.side_cols() } else { 0 } }
+pub fn Editor.beside(e: Editor) -> u64 { if !e.side.wide_body && e.cols >= SIDE_BESIDE { e.side_cols() } else { 0 } }
+
+/// The final layout takes the mouse as soon as the panel turns.
+pub fn Editor.take_side_change(mut e: Editor) -> Option<SideChange> {
+    let change = std.mem.take(mut e.side.change)
+    if change is .Some(.Flip) { e.follow() }
+    change
+}
+
+/// Typing during the slide gives the keys back to the text.
+pub fn Editor.side_typing(mut e: Editor, code: Option<u32>) {
+    if code is .None || (code is .Some(key) && is_text(key)) { e.side.keys = false }
+}
 
 /// The rows it takes under the top one: down to the end of the window, or to a bottom bar that passes under it.
 fn Editor.side_rows(e: Editor) -> u64 { if e.beside() > 0 && e.foot_from() > 0 { e.rows - e.head() } else { e.text_rows() } }
