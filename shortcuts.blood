@@ -1,0 +1,48 @@
+/// Shortcuts as a Mac user reads them, for the window on macOS, where Cmd does what Ctrl does elsewhere.
+namespace encre
+
+/// A shortcut, or a text that tells some, in the writing of the system: `^Shift S` is `⇧⌘S` in the window
+/// on macOS, and stays as it is everywhere else.
+fn Editor.keys(e: Editor, text: str) -> str { if e.on_mac { mac_keys(text) } else { text.clone() } }
+
+/// The keys that macOS or its menus keep for themselves with Cmd (Spotlight, the next program, Hide,
+/// Minimize), and the click, which only knows Ctrl. They work with the Control key.
+priv fn needs_control(key: str) -> bool {
+    for own in ["Espace", "Space", "Tab", "H", "M", "Clic", "Click"] { if key == own { return true } }
+    false
+}
+
+/// The same signs in the same order as the menus of macOS: ⌃ ⌥ ⇧ ⌘, then the key.
+priv fn mac_keys(text: str) -> str {
+    let out: str = ""
+    let (ctrl, alt, shift) = (false, false, false)
+    // Whether the last arrow had Alt, which goes for the next one too: `Alt ← →`.
+    let arrows = false
+    let first = true
+    for word in text.split(" ") {
+        // The key comes right after its signs.
+        if !first && !ctrl && !alt && !shift { out.push(" ") }
+        first = false
+        if word == "^Maj" || word == "^Shift" { ctrl = true; shift = true; continue }
+        if word == "Maj" || word == "Shift" { shift = true; continue }
+        if word == "Alt" { alt = true; continue }
+        let key: str = word.clone()
+        for mark in ["^", "Ctrl+"] {
+            if word.len() > mark.len() && word.starts_with(mark) { ctrl = true; key = word[mark.len()..word.len()].clone() }
+        }
+        let arrow = key == "←" || key == "→" || key == "↑" || key == "↓"
+        if arrow && arrows { alt = true }
+        arrows = arrow && alt
+        let control = ctrl && needs_control(key)
+        if control { out.push("⌃") }
+        if alt { out.push("⌥") }
+        if shift { out.push("⇧") }
+        if ctrl && !control { out.push("⌘") }
+        // Shift alone, in what a line of the page of shortcuts tells.
+        out.push(if key == "(Maj" || key == "(Shift" { "(⇧" } else { key })
+        ctrl = false
+        alt = false
+        shift = false
+    }
+    out
+}

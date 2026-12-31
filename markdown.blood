@@ -411,7 +411,7 @@ priv fn table_item(op: TableOp, name: str, hint: str, words: str) -> Item {
 fn Editor.open_insert(mut e: Editor) needs { std.sys.Fs } {
     let l = e.all_items()
     if e.link_here() is .Some(to) {
-        l.insert(0, Item { name: e.t("Ouvrir le lien", "Open the link"), hint: "Alt ⏎", words: "lien link suivre follow", act: .Follow, path: to }) catch { _ => {} }
+        l.insert(0, Item { name: e.t("Ouvrir le lien", "Open the link"), hint: e.keys("Alt ⏎"), words: "lien link suivre follow", act: .Follow, path: to }) catch { _ => {} }
     }
     if e.read_table().is_some() {
         l.insert(0, Item { name: e.t("Modifier le tableau", "Edit the table"), hint: "▸", words: "tableau table", act: .EditTable }) catch { _ => {} }
@@ -554,8 +554,8 @@ fn Editor.all_items(e: Editor) -> Vec<Item> {
         Item { name: e.t("Image (fichier)…", "Image file…"), hint: "▸", words: "photo picture", act: .Pictures },
         Item { name: e.t("Image (adresse)", "Image address"), hint: "![ ]( )", words: "photo picture url", act: .Image },
         Item { name: e.t("Séparateur", "Divider"), hint: "---", words: "separateur ligne", act: .Rule },
-        Item { name: e.t("Gras", "Bold"), hint: "^B", words: "bold", act: .Bold },
-        Item { name: e.t("Italique", "Italic"), hint: "^I", words: "italic", act: .Italic },
+        Item { name: e.t("Gras", "Bold"), hint: e.keys("^B"), words: "bold", act: .Bold },
+        Item { name: e.t("Italique", "Italic"), hint: e.keys("^I"), words: "italic", act: .Italic },
         Item { name: e.t("Barré", "Strikethrough"), hint: "~~", words: "barre strike", act: .Strike },
         Item { name: e.t("Code en ligne", "Inline code"), hint: "`", words: "mono", act: .Mono },
     ]

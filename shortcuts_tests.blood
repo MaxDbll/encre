@@ -1,0 +1,190 @@
+namespace encre
+
+/// A text in the window, on a Mac or not.
+priv fn window_on(mac: bool, english: bool, path: str) -> Editor needs { std.sys.Fs } {
+    put("/h/a.md", "un [lien](b.md)\ndeux")
+    let e = open_at(path)
+    e.in_window = true
+    e.on_mac = mac
+    e.prefs.english = english
+    e
+}
+
+/// The rows of all the menus.
+priv fn all_rows(mut e: Editor) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for at in 0..e.bar_words().len() {
+        e.open_bar(at)
+        if std.mem.take(mut e.menu) is .Some(m) { for it in m.items() { out.push(it.clone()) } }
+    }
+    out
+}
+
+/// The shortcuts beside them.
+priv fn hints(mut e: Editor) -> Vec<str> {
+    let out: Vec<str> = []
+    for it in all_rows(mut e) { if !it.hint.is_empty() { out.push(it.hint.clone()) } }
+    out
+}
+
+priv fn glued(list: Vec<str>, by: str) -> str {
+    let out: str = ""
+    for i in 0..list.len() {
+        if i > 0 { out.push(by) }
+        out.push(list[i])
+    }
+    out
+}
+
+/// The key that a shortcut of the Mac tells, as the window gives it to the editor.
+priv fn pressed(shown: str) -> (str, u8) {
+    let mods = 0u8
+    let key: str = shown.clone()
+    for (sign, mod) in [("⌃", terminal.MOD_CTRL), ("⌥", terminal.MOD_ALT), ("⇧", terminal.MOD_SHIFT), ("⌘", terminal.MOD_CTRL)] {
+        if key.starts_with(sign) { mods = mods | mod; key = key[sign.len()..key.len()].clone() }
+    }
+    (std.text.lower(key), mods)
+}
+
+test "a shortcut is written as on a Mac, and only there" {
+    let e = Editor.new("", "a.md", 80, 24)
+    let all = [
+        ("^N", "⌘N"), ("^Maj S", "⇧⌘S"), ("^Shift S", "⇧⌘S"), ("^,", "⌘,"), ("^+", "⌘+"), ("^-", "⌘-"), ("Alt ⏎", "⌥⏎"), ("Maj ⏎", "⇧⏎"),
+        ("Alt Maj F", "⌥⇧F"), ("Alt ↑ ↓", "⌥↑ ⌥↓"), ("^← ^→", "⌘← ⌘→"), ("F2  ^Maj P", "F2  ⇧⌘P"), ("^Maj K  ^/", "⇧⌘K  ⌘/"),
+        // macOS keeps these with Cmd.
+        ("^Tab", "⌃Tab"), ("^H", "⌃H"), ("^Espace", "⌃Espace"), ("^Space", "⌃Space"), ("^Clic  Alt ⏎", "⌃Clic  ⌥⏎"),
+        // In a sentence.
+        ("Texte retrouvé. Ctrl+Z l'enlève", "Texte retrouvé. ⌘Z l'enlève"), (" ^A tout ", " ⌘A tout "), ("suivant (Maj ↑), remplacer", "suivant (⇧ ↑), remplacer"),
+        // What is no shortcut.
+        ("F1", "F1"), ("Tab", "Tab"), ("⏎", "⏎"), ("15 ▸", "15 ▸"), ("les marques # *", "les marques # *"), ("", ""),
+    ]
+    for (text, mac) in all {
+        e.on_mac = false
+        assert e.keys(text) == text
+        e.on_mac = true
+        assert e.keys(text) == mac
+    }
+    // Each sign has one column, for the lists to line up.
+    assert wide_of("⌃⌥⇧⌘⏎←") == 6
+}
+
+test "the menus tell the keys of the Mac in its window, and those keys do the same" {
+    provide { std.sys.MemFs } {
+        for english in [false, true] {
+            let e = window_on(true, english, "/h/a.md")
+            let shown = hints(mut e)
+            for own in ["⌘N", "⌃Tab", "⇧⌘S", "⌘Q", "⌘Z", "⌃H", "⇧⌘F", "⌘B", "⌘E", "⇧⌘L", "⌘,", "⇧⌘P", "F1"] { assert shown.contains(own) }
+            for hint in shown { assert !hint.contains("^") && !hint.contains("Maj") && !hint.contains("Shift") && !hint.contains("Alt") }
+            for it in all_rows(mut e) {
+                if it.act is .Key { code, mods } && code != terminal.KEY_F1 {
+                    let key = if code == terminal.KEY_TAB { "tab" } else { std.text.from_scalar(code) }
+                    assert pressed(it.hint) == (key, mods)
+                }
+            }
+            assert e.sub_items(.Sizes)[0].hint == "⌘+" && e.sub_items(.Sizes)[2].hint == "⌘0"
+            // The key it tells for the others.
+            e.key(',', terminal.MOD_CTRL)
+            assert e.menu is .Some(m) && m.kind == .Page
+            e.key(terminal.KEY_ESCAPE, 0)
+            e.cur = Pos { line: 0, col: 6 }
+            e.open_insert()
+            assert e.menu is .Some(m) && m.items()[0].hint == "⌥⏎"
+        }
+    }
+}
+
+test "the menus of the other systems and of a terminal keep their text" {
+    provide { std.sys.MemFs } {
+        for (english, shift) in [(false, "Maj"), (true, "Shift")] {
+            let e = window_on(false, english, "/h/a.md")
+            let view = "^E|14 ▸|▸|^$shift L|^,|F1|^$shift P"
+            // In a terminal of a Mac, Format has no key to tell.
+            let format = if std.os.macos() { "" } else { "|Alt $shift F" }
+            let insert = "|- [ ]|| ||```|>|-|1.|#|##|###|[ ]( )|▸|![ ]( )|---|^B|^I|~~|`|"
+            assert glued(hints(mut e), "|") == "^N|^O|^R|^Tab|^S|^$shift S|^Q|^Z|^Y|^X|^C|^V|^A|^F|^H|^G|^P$format$insert$view"
+            e.in_window = false
+            assert hints(mut e).contains("^N") && !glued(hints(mut e), "").contains("⌘")
+        }
+    }
+}
+
+test "the page of shortcuts has the same lines on a Mac, with its signs" {
+    provide { std.sys.MemFs } {
+        for english in [false, true] {
+            let pages: Vec<Vec<str>> = []
+            for mac in [false, true] {
+                let e = window_on(mac, english, "/h/a.md")
+                e.key(terminal.KEY_F1, 0)
+                let all = e.sheets()
+                let page: Vec<str> = []
+                for line in all[0].lines {
+                    if line.bits.len() == 2 && line.bits[1].col == 15 {
+                        // The keys end before what they do.
+                        assert 2 + wide_of(line.bits[0].text) <= 15
+                        page.push("${line.bits[0].text} : ${line.bits[1].text}")
+                    }
+                }
+                pages.push(page)
+            }
+            let (other, mac) = (glued(pages[0], "\n"), glued(pages[1], "\n"))
+            assert pages[0].len() == 21 && pages[1].len() == 21
+            assert !other.contains("⌘") && !other.contains("⇧") && !other.contains("⌥") && !other.contains("⌃")
+            for old in ["^", "Maj", "Shift", "Alt"] { assert other.contains(old) == (old != (if english { "Maj" } else { "Shift" })) && !mac.contains(old) }
+            let told: Vec<str> = if english {
+                ["F2  ⇧⌘P : menus", "⌘N ⌘O ⌘R ⌃Tab : new", "⌘F  F3  ⌃H : find, next (⇧ back)", "⌃Click ⌥⏎ : open", "⌘← ⌘→ : jump a word (⇧ to select)", "⌥↑ ⌥↓ : move the line (⇧ copies it)", "⇧⌘K ⌘/ : delete", "⌃Space : insert", "⇧⏎ : line break", "⌥← ⌥→ : size"]
+            } else {
+                ["F2  ⇧⌘P : menus", "⌘N ⌘O ⌘R ⌃Tab : nouveau", "⌘F  F3  ⌃H : chercher, suivant (⇧ ↑)", "⌃Clic  ⌥⏎ : ouvrir", "⌘← ⌘→ : sauter un mot (⇧ pour sélectionner)", "⌥↑ ⌥↓ : déplacer la ligne (⇧ la copie)", "⇧⌘K  ⌘/ : supprimer", "⌃Espace : insérer", "⇧⏎ : saut de ligne", "⌥← ⌥→ : taille"]
+            }
+            for line in told { assert mac.contains(line) }
+        }
+    }
+}
+
+test "what encre tells at the bottom and on its first page has the keys of the system" {
+    provide { std.sys.MemFs } {
+        for (mac, english, first, quit, all, marks, headings, again) in [
+            (false, false, "^O ouvrir   ^R récents   ^Espace insérer", "^Q quitter", "^A tout", "Ctrl+E ne sert", "Ctrl+P ne sert", "Ctrl+S encore"),
+            (false, true, "^O open   ^R recent   ^Space insert", "^Q quit", "^A all", "Ctrl+E is only", "Ctrl+P is only", "Ctrl+S again"),
+            (true, false, "⌘O ouvrir   ⌘R récents   ⌃Espace insérer", "⌘Q quitter", "⌘A tout", "⌘E ne sert", "⌘P ne sert", "⌘S encore"),
+            (true, true, "⌘O open   ⌘R recent   ⌃Space insert", "⌘Q quit", "⌘A all", "⌘E is only", "⌘P is only", "⌘S again"),
+        ] {
+            let e = window_on(mac, english, "")
+            assert glued(rows_of(mut e, 80, 30), "\n").contains(first)
+            // A file opened in this window keeps the keys of its system.
+            assert e.receive(["/h/a.md"]).is_empty() && e.on_mac == mac
+            e.hint = true
+            assert rows_of(mut e, 80, 10)[9].contains(quit)
+            e.key('h', terminal.MOD_CTRL)
+            write_keys(mut e, "un\n")
+            assert rows_of(mut e, 80, 10)[9].contains(all)
+            e.key(terminal.KEY_ESCAPE, 0)
+            write_keys(mut e, "x")
+            put("/h/a.md", "un autre texte")
+            e.key('s', terminal.MOD_CTRL)
+            assert e.note.contains(again)
+            put("/h/a.py", "un")
+            e = window_on(mac, english, "/h/a.py")
+            e.key('e', terminal.MOD_CTRL)
+            assert e.note.starts_with(marks)
+            e.key('p', terminal.MOD_CTRL)
+            assert e.note.starts_with(headings)
+        }
+    }
+}
+
+test "the palette finds the same commands on a Mac" {
+    provide { std.sys.MemFs } {
+        for typed in ["", "enreg", "tab", "remplacer", "marques", "reglages", "shift", "maj", "cmd"] {
+            let found: Vec<str> = []
+            for mac in [false, true] {
+                let e = window_on(mac, false, "/h/a.md")
+                e.key('p', terminal.MOD_CTRL | terminal.MOD_SHIFT)
+                write_keys(mut e, typed)
+                let list: Vec<str> = []
+                if e.menu is .Some(m) { for it in m.items() { list.push(it.name.clone()) } }
+                found.push(glued(list, "|"))
+            }
+            assert found[0] == found[1] && (typed != "enreg" || found[0].contains("Enregistrer sous…"))
+        }
+    }
+}

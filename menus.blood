@@ -416,8 +416,8 @@ fn Editor.shows_sign(e: Editor) -> bool { e.has_sign() && !e.shows_bar() }
 /// The column where the title may start, after the ≡ or the round buttons of macOS.
 fn Editor.top_start(e: Editor) -> u64 { std.num.min(if e.has_sign() { e.sign_end() } else { e.lights }, e.top_end()) }
 
-priv fn key_item(name: str, hint: str, code: u32, mods: u8) -> Item {
-    Item { name: name.clone(), hint: hint.clone(), words: "", act: .Key { code, mods } }
+priv fn Editor.key_item(e: Editor, name: str, hint: str, code: u32, mods: u8) -> Item {
+    Item { name: name.clone(), hint: e.keys(hint), words: "", act: .Key { code, mods } }
 }
 
 priv fn box_of(on: bool) -> str { if on { "☑" } else { "☐" } }
@@ -467,32 +467,32 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
     let s = terminal.MOD_CTRL | terminal.MOD_SHIFT
     if at == 0 {
         [
-            key_item(e.t("Nouveau", "New"), "^N", 'n', c),
-            key_item(e.t("Ouvrir…", "Open…"), "^O", 'o', c),
-            key_item(e.t("Récents…", "Recent…"), "^R", 'r', c),
-            key_item(e.t("Fichier précédent", "Previous file"), "^Tab", terminal.KEY_TAB, c),
-            key_item(e.t("Enregistrer", "Save"), "^S", 's', c),
-            key_item(e.t("Enregistrer sous…", "Save as…"), e.t("^Maj S", "^Shift S"), 's', s),
-            key_item(e.t("Quitter", "Quit"), "^Q", 'q', c),
+            e.key_item(e.t("Nouveau", "New"), "^N", 'n', c),
+            e.key_item(e.t("Ouvrir…", "Open…"), "^O", 'o', c),
+            e.key_item(e.t("Récents…", "Recent…"), "^R", 'r', c),
+            e.key_item(e.t("Fichier précédent", "Previous file"), "^Tab", terminal.KEY_TAB, c),
+            e.key_item(e.t("Enregistrer", "Save"), "^S", 's', c),
+            e.key_item(e.t("Enregistrer sous…", "Save as…"), e.t("^Maj S", "^Shift S"), 's', s),
+            e.key_item(e.t("Quitter", "Quit"), "^Q", 'q', c),
         ]
     } else if at == 1 {
         let l: Vec<Item> = [
-            key_item(e.t("Annuler", "Undo"), "^Z", 'z', c),
-            key_item(e.t("Rétablir", "Redo"), "^Y", 'y', c),
-            key_item(e.t("Couper", "Cut"), "^X", 'x', c),
-            key_item(e.t("Copier", "Copy"), "^C", 'c', c),
-            key_item(e.t("Coller", "Paste"), "^V", 'v', c),
-            key_item(e.t("Tout sélectionner", "Select all"), "^A", 'a', c),
-            key_item(e.t("Chercher…", "Find…"), "^F", 'f', c),
-            key_item(e.t("Remplacer…", "Replace…"), "^H", 'h', c),
-            key_item(e.t("Aller à la ligne…", "Go to line…"), "^G", 'g', c),
+            e.key_item(e.t("Annuler", "Undo"), "^Z", 'z', c),
+            e.key_item(e.t("Rétablir", "Redo"), "^Y", 'y', c),
+            e.key_item(e.t("Couper", "Cut"), "^X", 'x', c),
+            e.key_item(e.t("Copier", "Copy"), "^C", 'c', c),
+            e.key_item(e.t("Coller", "Paste"), "^V", 'v', c),
+            e.key_item(e.t("Tout sélectionner", "Select all"), "^A", 'a', c),
+            e.key_item(e.t("Chercher…", "Find…"), "^F", 'f', c),
+            e.key_item(e.t("Remplacer…", "Replace…"), "^H", 'h', c),
+            e.key_item(e.t("Aller à la ligne…", "Go to line…"), "^G", 'g', c),
         ]
         if is_markdown(e.ext) {
-            l.push(key_item(e.t("Aller à un titre…", "Go to heading…"), "^P", 'p', c))
+            l.push(e.key_item(e.t("Aller à un titre…", "Go to heading…"), "^P", 'p', c))
             // On a Mac, Option+Shift+F writes a sign: in most terminals, and in the window, which has another key.
-            let (hint, marks) = if !std.os.macos() { (e.t("Alt Maj F", "Alt Shift F"), terminal.MOD_ALT) }
-                else if e.in_window { (e.t("^Maj F", "^Shift F"), c) } else { ("", terminal.MOD_ALT) }
-            l.push(key_item(e.t("Mettre en forme", "Format"), hint, 'f', marks | terminal.MOD_SHIFT))
+            let (hint, marks) = if e.on_mac { (e.t("^Maj F", "^Shift F"), c) }
+                else if std.os.macos() { ("", terminal.MOD_ALT) } else { (e.t("Alt Maj F", "Alt Shift F"), terminal.MOD_ALT) }
+            l.push(e.key_item(e.t("Mettre en forme", "Format"), hint, 'f', marks | terminal.MOD_SHIFT))
         }
         l
     } else if at + 2 < e.bar_words().len() {
@@ -500,7 +500,7 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
     } else if at + 2 == e.bar_words().len() {
         // What changes often. The rest is in the page of settings.
         let l: Vec<Item> = []
-        if is_markdown(e.ext) { l.push(e.view_item(.Marks, "^E")) }
+        if is_markdown(e.ext) { l.push(e.view_item(.Marks, e.keys("^E"))) }
         l.push(e.view_item(.LineNumbers, ""))
         l.push(e.view_item(.FullPath, ""))
         // In a terminal, the size of the text and its colours are the terminal's.
@@ -508,14 +508,14 @@ priv fn Editor.bar_items(e: Editor, at: u64) -> Vec<Item> {
             l.push(e.view_item(.Sizes, "${e.prefs.size} ▸"))
             l.push(e.view_item(.Looks, "▸"))
         }
-        l.push(key_item(under(e.t("Langage…", "File type…")), e.t("^Maj L", "^Shift L"), 'l', s))
+        l.push(e.key_item(under(e.t("Langage…", "File type…")), e.t("^Maj L", "^Shift L"), 'l', s))
         // Many terminals cannot tell this key.
-        l.push(Item { name: under(e.t("Réglages…", "Settings…")), hint: if e.in_window { "^," } else { "" }, words: "réglages settings préférences preferences options config configuration", act: .Settings })
+        l.push(Item { name: under(e.t("Réglages…", "Settings…")), hint: if e.in_window { e.keys("^,") } else { "" }, words: "réglages settings préférences preferences options config configuration", act: .Settings })
         l
     } else {
         [
-            key_item(e.t("Raccourcis", "Shortcuts"), "F1", terminal.KEY_F1, 0),
-            Item { name: e.t("Toutes les commandes…", "All commands…"), hint: e.t("^Maj P", "^Shift P"), words: "", act: .Commands },
+            e.key_item(e.t("Raccourcis", "Shortcuts"), "F1", terminal.KEY_F1, 0),
+            Item { name: e.t("Toutes les commandes…", "All commands…"), hint: e.keys(e.t("^Maj P", "^Shift P")), words: "", act: .Commands },
             Item { name: e.t("Guide en ligne", "Online guide"), hint: "", words: "", act: .Follow, path: "$SITE#readme" },
             Item { name: e.t("Notes de version", "Release notes"), hint: "", words: "", act: .Follow, path: "$SITE/releases" },
             Item { name: e.t("Signaler un problème", "Report a problem"), hint: "", words: "", act: .Report },
@@ -583,9 +583,9 @@ priv fn font_item(name: str, family: str, on: bool) -> Item {
 /// What changes the size of the text, which shows beside its row in the view menu.
 priv fn Editor.size_items(e: Editor) -> Vec<Item> {
     let l: Vec<Item> = [
-        Item { name: e.t("Plus grand", "Larger"), hint: "^+", words: "", act: .Larger },
-        Item { name: e.t("Plus petit", "Smaller"), hint: "^-", words: "", act: .Smaller },
-        Item { name: e.t("Normal", "Usual"), hint: "^0", words: "", act: .Usual },
+        Item { name: e.t("Plus grand", "Larger"), hint: e.keys("^+"), words: "", act: .Larger },
+        Item { name: e.t("Plus petit", "Smaller"), hint: e.keys("^-"), words: "", act: .Smaller },
+        Item { name: e.t("Normal", "Usual"), hint: e.keys("^0"), words: "", act: .Usual },
     ]
     l
 }
@@ -964,7 +964,9 @@ priv fn Editor.help_sheet(e: Editor) -> Sheet {
         (e.t("Maj ⏎", "Shift ⏎"), e.t("saut de ligne dans une cellule", "line break in a table cell")),
         ("Alt ← →", e.t("taille de l'image", "size of the picture")), ("^E", e.t("montrer ou masquer les marques # *", "show or hide the marks # *")), ("^Q", e.t("quitter", "quit")),
     ]
-    e.panel_sheet(e.t(" RACCOURCIS ", " SHORTCUTS "), lines)
+    let told: Vec<(str, str)> = []
+    for (keys, what) in lines { told.push((e.keys(keys), e.keys(what))) }
+    e.panel_sheet(e.t(" RACCOURCIS ", " SHORTCUTS "), told)
 }
 
 /// Whether there is a version to install, and it is not on its way.

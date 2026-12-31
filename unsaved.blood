@@ -210,9 +210,9 @@ priv fn Editor.take_copy(mut e: Editor, copy: Copy) {
     e.change(Pos { line: 0, col: 0 }, end, if e.doc.crlf { copy.text.replace("\r\n", "\n") } else { copy.text.clone() }, false)
     e.go(copy.at, false)
     let moved = if e.disk is .Some(d) { d.modified.ns != copy.modified || d.len != copy.len } else { false }
-    e.note = if e.path.is_empty() { e.t("Texte non enregistré retrouvé. Ctrl+Z l'enlève", "Unsaved text is back. Ctrl+Z takes it away") }
+    e.note = e.keys(if e.path.is_empty() { e.t("Texte non enregistré retrouvé. Ctrl+Z l'enlève", "Unsaved text is back. Ctrl+Z takes it away") }
         else if moved { e.t("Texte non enregistré retrouvé, mais le fichier a changé depuis. Ctrl+Z revient au fichier", "Unsaved text is back, but the file has changed since. Ctrl+Z goes back to the file") }
-        else { e.t("Texte non enregistré retrouvé. Ctrl+Z revient au fichier", "Unsaved text is back. Ctrl+Z goes back to the file") }
+        else { e.t("Texte non enregistré retrouvé. Ctrl+Z revient au fichier", "Unsaved text is back. Ctrl+Z goes back to the file") })
 }
 
 /// Moves on what concerns the copy, once a frame. Whether the screen changes, and when to come back,

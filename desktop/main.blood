@@ -533,6 +533,7 @@ pub fn main() -> u8 {
         }
         // The top row stays light beside the window's buttons, until the menus choose otherwise.
         editor.in_window = true
+        editor.on_mac = std.os.macos()
         editor.floating = true
         editor.prefs.infos = .Bottom
         encre.set_up(mut editor)

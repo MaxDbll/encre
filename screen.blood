@@ -710,7 +710,7 @@ priv fn Editor.draw_welcome(e: Editor, mut g: terminal.Grid) {
     let row = (e.rows - 7 - tall) / 2
     if !e.floating { for i in 0..DROP.len() { let _ = terminal.put_str(mut g, (e.cols - 16) / 2, row + i, DROP[i], red) } }
     let _ = terminal.put_str(mut g, (e.cols - 7) / 2, row + tall + 1, " ENCRE ", label())
-    let lines = [e.t("écris, c'est du Markdown", "write, it's Markdown"), e.t("^O ouvrir   ^R récents   ^Espace insérer", "^O open   ^R recent   ^Space insert"), e.t("F2 menus   F1 raccourcis", "F2 menus   F1 shortcuts")]
+    let lines = [e.t("écris, c'est du Markdown", "write, it's Markdown"), e.keys(e.t("^O ouvrir   ^R récents   ^Espace insérer", "^O open   ^R recent   ^Space insert")), e.t("F2 menus   F1 raccourcis", "F2 menus   F1 shortcuts")]
     for i in 0..lines.len() {
         let w = wide_of(lines[i])
         let _ = terminal.put_str(mut g, (e.cols - w) / 2, row + tall + 3 + i, lines[i], faint)
@@ -761,7 +761,7 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
         // What else the keys do, on the right, where nothing is in its way.
         let keys: str = match e.prompt {
             .Find => if e.replacing { "" } else { e.t("Tab remplacer ", "Tab replace ") },
-            .With => e.t("Entrée remplacer   ^A tout ", "Enter replace   ^A all "),
+            .With => e.keys(e.t("Entrée remplacer   ^A tout ", "Enter replace   ^A all ")),
             _ => "",
         }
         let w = wide_of(keys)
@@ -775,7 +775,7 @@ priv fn Editor.draw_bar(e: Editor, mut g: terminal.Grid) {
     if e.shows_news() {
         left = " ${e.news.line}"
     } else if e.shows_hint() {
-        left = e.t(" F2 menus   F1 raccourcis   ^Q quitter", " F2 menus   F1 shortcuts   ^Q quit")
+        left = e.keys(e.t(" F2 menus   F1 raccourcis   ^Q quitter", " F2 menus   F1 shortcuts   ^Q quit"))
         told = bar
     }
     let _ = terminal.put_str_range(mut g, 0, row, e.cols, left, 0, left.len(), told)

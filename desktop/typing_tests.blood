@@ -90,6 +90,10 @@ test "each system keeps its keys" {
         assert editor_key(event_of(ui.engine.EV_TEXT, 4, 0, 'x'), system) == .Some(('x', if mac { 0u8 } else { terminal.MOD_ALT }))
         assert editor_key(event_of(ui.engine.EV_KEY, 8, 'a', 0), system) == (if mac { .Some(('a', terminal.MOD_CTRL)) } else { .None })
         assert editor_key(event_of(ui.engine.EV_KEY, 4, ui.engine.HOST_KEY_SPACE, 0), system) == .Some((32u32, if mac { 0u8 } else { terminal.MOD_ALT }))
+        // The keys that encre tells with ⌃ on macOS, which keeps them with Cmd.
+        for (a, code) in [(ui.engine.HOST_KEY_SPACE, 32u32), (ui.engine.HOST_KEY_TAB, terminal.KEY_TAB), ('h', 'h')] {
+            assert editor_key(event_of(ui.engine.EV_KEY, if mac { 8 } else { 1 }, a, 0), system) == .Some((code, terminal.MOD_CTRL))
+        }
     }
 }
 
@@ -104,14 +108,21 @@ test "the next letter goes to the cursor of the text, or of the search over it" 
 }
 
 test "Format has its own key in the macOS window, and Ctrl+F still looks for text" {
-    // It has to be run on each system.
-    let mac = std.os.macos()
+    for mac in [false, true] {
+        // A window of macOS is always told as one.
+        if std.os.macos() && !mac { continue }
+        check_format(mac)
+    }
+}
+
+priv fn check_format(mac: bool) {
     let (right, other) = if mac { (terminal.MOD_CTRL, terminal.MOD_ALT) } else { (terminal.MOD_ALT, terminal.MOD_CTRL) }
     provide { std.sys.MemFs } {
         let caps: [u32; 2] = ['f', 'F']
         for code in caps {
             let editor = encre.Editor.new("a \nb", "a.md", 80, 24)
             editor.in_window = true
+            editor.on_mac = mac
             editor.key(code, other | terminal.MOD_SHIFT)
             assert editor.doc.lines[0] == "a "
             editor.key(terminal.KEY_ESCAPE, 0)
@@ -122,10 +133,11 @@ test "Format has its own key in the macOS window, and Ctrl+F still looks for tex
             assert editor.input == "b"
         }
         // The menus tell that key, and do the same. In English, the Edit menu has no room for the longer one.
-        for (english, name, key) in [(false, "Mettre en forme", if mac { "^Maj F" } else { "Alt Maj F" }), (true, "Format", if mac { "^Shift F" } else { "Alt Shift F" })] {
+        for (english, name, key) in [(false, "Mettre en forme", if mac { "⇧⌘F" } else { "Alt Maj F" }), (true, "Format", if mac { "⇧⌘F" } else { "Alt Shift F" })] {
             for palette in [false, true] {
                 let editor = encre.Editor.new("a \nb", "a.md", 80, 24)
                 editor.in_window = true
+                editor.on_mac = mac
                 editor.floating = true
                 editor.prefs.english = english
                 if palette {

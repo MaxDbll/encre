@@ -330,7 +330,7 @@ fn Editor.show_line(mut e: Editor, line: u64) {
 
 /// Lists the headings, on the one the cursor is under.
 fn Editor.list_headings(mut e: Editor) {
-    if !is_markdown(e.ext) { e.note = e.t("Ctrl+P ne sert que pour le Markdown", "Ctrl+P is only for Markdown"); return }
+    if !is_markdown(e.ext) { e.note = e.keys(e.t("Ctrl+P ne sert que pour le Markdown", "Ctrl+P is only for Markdown")); return }
     let list: Vec<Item> = []
     let pick: u64 = 0
     for h in headings(e.doc) {

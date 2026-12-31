@@ -92,7 +92,7 @@ priv fn Editor.write(mut e: Editor) -> bool needs { std.sys.Fs } fails { std.sys
             let d_known = e.disk.is_some()
             // Asked once: the next save goes through.
             e.disk = .Some(now)
-            e.note = if d_known { e.t("Le fichier a changé sur le disque. Ctrl+S encore pour l'écraser", "The file changed on disk. Ctrl+S again to overwrite it") } else { e.t("Ce fichier existe déjà. Ctrl+S encore pour le remplacer", "This file already exists. Ctrl+S again to replace it") }
+            e.note = e.keys(if d_known { e.t("Le fichier a changé sur le disque. Ctrl+S encore pour l'écraser", "The file changed on disk. Ctrl+S again to overwrite it") } else { e.t("Ce fichier existe déjà. Ctrl+S encore pour le remplacer", "This file already exists. Ctrl+S again to replace it") })
             return false
         }
     }
@@ -191,6 +191,7 @@ priv fn Editor.become(mut e: Editor, move n: Editor) {
     n.prefs = e.prefs.clone()
     n.config_file = e.config_file.clone()
     n.in_window = e.in_window
+    n.on_mac = e.on_mac
     n.floating = e.floating
     n.news = std.mem.take(mut e.news)
     n.recents_file = e.recents_file.clone()

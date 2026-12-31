@@ -93,6 +93,8 @@ pub struct Editor {
     pub config_file: str = "",
     /// Whether encre has a window of its own, rather than a terminal.
     pub in_window: bool = false,
+    /// Whether that window is on macOS, where Cmd does what Ctrl does elsewhere.
+    pub on_mac: bool = false,
     /// Whether the window draws the menus itself, over the text.
     pub floating: bool = false,
     pub news: News = News {},
@@ -832,7 +834,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     }
     // Old terminals tell the capital without the Shift. In the window it is only Caps Lock.
     // In the macOS window, Option+Shift+F writes a sign, and Cmd, which counts as Ctrl, takes its place.
-    let formats = if std.os.macos() && e.in_window { ctrl && !alt && shift && (code == 'f' || code == 'F') }
+    let formats = if e.on_mac { ctrl && !alt && shift && (code == 'f' || code == 'F') }
         else { alt && !ctrl && ((shift && (code == 'f' || code == 'F')) || (code == 'F' && !e.in_window)) }
     if formats { e.format(); return }
     let line = e.cur.line
@@ -868,7 +870,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
                 e.note = if e.prefs.marks { e.t("Marques Markdown visibles", "Markdown marks shown") } else { e.t("Marques Markdown cachées", "Markdown marks hidden") }
                 e.write_config()
             } else {
-                e.note = e.t("Ctrl+E ne sert que pour le Markdown", "Ctrl+E is only for Markdown")
+                e.note = e.keys(e.t("Ctrl+E ne sert que pour le Markdown", "Ctrl+E is only for Markdown"))
             }
         }
         else if c == 'l' && shift { e.list_langs() }
