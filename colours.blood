@@ -1,12 +1,59 @@
 /// Colours for one line at a time: code through the `syntax` package, Markdown here.
 namespace encre
 
+/// The alerts of GitHub: quotes that start with `[!NOTE]` and the like.
+@derive(Copy, Eq)
+pub enum Alert { Note, Tip, Important, Warning, Caution }
+
+priv fn Alert.name(a: Alert, english: bool) -> str {
+    match a {
+        .Note => "Note",
+        .Tip => if english { "Tip" } else { "Astuce" },
+        .Important => "Important",
+        .Warning => if english { "Warning" } else { "Attention" },
+        .Caution => if english { "Caution" } else { "Danger" },
+    }
+}
+
+priv fn Alert.colour(a: Alert) -> u8 {
+    match a {
+        .Note => terminal.ANSI_BLUE,
+        .Tip => terminal.ANSI_GREEN,
+        .Important => terminal.ANSI_MAGENTA,
+        .Warning => terminal.ANSI_YELLOW,
+        // Not the plain red: the window's themes have their main colour there.
+        .Caution => terminal.ANSI_BRIGHT_RED,
+    }
+}
+
+/// The alert that `text`, the first line of a quote, announces.
+priv fn alert_of(text: str) -> Option<Alert> {
+    match std.text.lower(text.trim()) {
+        "[!note]" => .Some(.Note),
+        "[!tip]" => .Some(.Tip),
+        "[!important]" => .Some(.Important),
+        "[!warning]" => .Some(.Warning),
+        "[!caution]" => .Some(.Caution),
+        _ => .None,
+    }
+}
+
 /// What a formatted line draws in place of the bytes themselves.
 @derive(Copy, Eq)
-pub enum Swap { Keep, Hide, Bullet, Todo, Done, Bar, Wall, Cross, Dash, TableLeft, TableRight, Break, Ellipsis, Rule, Pad }
+pub enum Swap { Keep, Hide, Bullet, Todo, Done, Bar, Wall, Cross, Dash, TableLeft, TableRight, Break, Ellipsis, Rule, Pad, Name { alert: Alert } }
 
-pub fn Swap.glyph(w: Swap) -> str {
+/// Columns it takes, in the user's language for a name.
+fn Swap.width(w: Swap, english: bool) -> u64 {
     match w {
+        .Keep | .Hide => 0,
+        .Name { alert } => alert.name(english).len(),
+        _ => 1,
+    }
+}
+
+pub fn Swap.glyph(w: Swap, english: bool = false) -> str {
+    match w {
+        .Name { alert } => alert.name(english),
         .Keep | .Hide => "",
         .Pad => " ",
         .Bullet => "•",
@@ -34,6 +81,9 @@ pub struct Colours {
     /// The open code fence: its character (0 for none) and its length.
     priv fence: u8,
     priv fence_len: u64,
+    /// Whether the line before is in a quote, and the alert that quote is.
+    priv quote: bool = false,
+    priv alert: Option<Alert> = .None,
     /// The file's language, or the open fence's.
     priv code: syntax.Lexer,
 }
@@ -118,10 +168,11 @@ priv fn tone_style(t: syntax.Tone) -> terminal.Style {
     }
 }
 
-/// Paints `line` and moves on to the next one. `spans` is only scratch space.
-pub fn Colours.line(mut c: Colours, line: str, mut spans: Vec<syntax.Span>, mut out: Vec<Paint>) {
+/// Paints `line` and moves on to the next one. `spans` is only scratch space. With `signs`, for a line
+/// drawn without its marks, alerts show too.
+pub fn Colours.line(mut c: Colours, line: str, mut spans: Vec<syntax.Span>, mut out: Vec<Paint>, signs: bool = false) {
     out.clear()
-    if c.markdown && c.markdown_line(line, mut out) { return }
+    if c.markdown && c.markdown_line(line, mut out, signs) { return }
     spans.clear()
     syntax.lex_line(mut c.code, line, mut spans)
     for s in spans { out.push(Paint { start: s.start, end: s.end, style: tone_style(s.tone) }) }
@@ -135,11 +186,14 @@ priv fn run_len(s: [u8], at: u64, b: u8) -> u64 {
 }
 
 /// Paints a Markdown line, or answers false for code inside a fence.
-priv fn Colours.markdown_line(mut c: Colours, line: str, mut out: Vec<Paint>) -> bool {
+priv fn Colours.markdown_line(mut c: Colours, line: str, mut out: Vec<Paint>, signs: bool) -> bool {
     let s: [u8] = line
     let n = s.len()
     let at = blank_len(line)
     let faint = grey()
+    let quoted = c.quote
+    c.quote = c.fence == 0 && at < n && s[at] == '>'
+    if !c.quote { c.alert = .None }
     if at < n && (s[at] == '`' || s[at] == '~') {
         let run = run_len(s, at, s[at])
         let rest = line[at + run..n].trim()
@@ -203,8 +257,16 @@ priv fn Colours.markdown_line(mut c: Colours, line: str, mut out: Vec<Paint>) ->
         }
     }
     let l = lead_of(line)
+    let opens: Option<Alert> = if c.quote && !quoted { alert_of(line[at + 1..n]) } else { .None }
+    if opens.is_some() { c.alert = opens }
     for i in at..l.from {
-        if s[i] == '>' { out.push(Paint { start: i, end: i + 1, style: ink(terminal.ANSI_RED), swap: .Bar }) }
+        // A quote inside the alert keeps its own bar.
+        let bar = if signs && i == at && c.alert is .Some(a) { a.colour() } else { terminal.ANSI_RED }
+        if s[i] == '>' { out.push(Paint { start: i, end: i + 1, style: ink(bar), swap: .Bar }) }
+    }
+    if signs && opens is .Some(alert) {
+        out.push(Paint { start: l.from, end: line.trim_end().len(), style: inked(alert.colour(), terminal.ATTR_BOLD), swap: .Name { alert } })
+        return true
     }
     if l.mark > l.from {
         let number = l.number.is_some()

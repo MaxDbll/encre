@@ -1306,3 +1306,90 @@ test "rename picture rolls the disk name back when saving would fail or overwrit
         assert body(e) == text
     }
 }
+
+/// The colour of the bar at each row that has one, or 0, after the text is drawn.
+priv fn bars_of(mut e: Editor, rows: u64) -> Vec<terminal.Color> {
+    let g = terminal.new_grid(40, rows)
+    e.draw(mut g)
+    let out: Vec<terminal.Color> = []
+    for r in 1..rows {
+        let sign = terminal.cell_text(g, e.gutter(), r)
+        if sign == "▎" || sign == ">" { out.push(terminal.cell_style(g, e.gutter(), r).fg) }
+    }
+    out
+}
+
+test "an alert shows its name and its colour, in the language of the user" {
+    let marks = ["note", "Tip", "IMPORTANT", "WARNING", "CAUTION"]
+    let fr = ["Note", "Astuce", "Important", "Attention", "Danger"]
+    let en = ["Note", "Tip", "Important", "Warning", "Caution"]
+    let inks = [terminal.ANSI_BLUE, terminal.ANSI_GREEN, terminal.ANSI_MAGENTA, terminal.ANSI_YELLOW, terminal.ANSI_BRIGHT_RED]
+    for i in 0..5 {
+        let e = md("ici\n> [!${marks[i]}]  \n> un **gras**\n>\n> > dedans\n\n> cité")
+        e.prefs.english = false
+        let r = rows_of(mut e, 40, 12)
+        assert r[2] == "2  ▎ ${fr[i]}" && r[3] == "3  ▎ un gras" && r[4] == "4  ▎" && r[5] == "5  ▎ ▎ dedans"
+        let ink = terminal.ansi(inks[i])
+        let red = terminal.ansi(terminal.ANSI_RED)
+        assert bars_of(mut e, 12) == [ink, ink, ink, ink, red]
+        let g = terminal.new_grid(40, 12)
+        e.draw(mut g)
+        let x = e.gutter()
+        assert terminal.cell_style(g, x + 2, 2).fg == ink && terminal.cell_style(g, x + 2, 2).attr == terminal.ATTR_BOLD
+        assert terminal.cell_style(g, x + 2, 3).fg == terminal.Color.Default && terminal.cell_style(g, x + 2, 5).fg == red
+        e.prefs.english = true
+        assert rows_of(mut e, 40, 12)[2] == "2  ▎ ${en[i]}"
+        // Nothing changes with the marks shown.
+        e.prefs.marks = true
+        assert rows_of(mut e, 40, 12)[2] == "2  > [!${marks[i]}]"
+        assert bars_of(mut e, 12) == [red, red, red, red, red]
+    }
+}
+
+test "an alert follows its marker, and the line of the cursor shows its source" {
+    provide { std.sys.MemFs } {
+        let e = md("> [!NOTE]\n> a\n> b\n\nfin")
+        let blue = terminal.ansi(terminal.ANSI_BLUE)
+        let red = terminal.ansi(terminal.ANSI_RED)
+        assert rows_of(mut e, 40, 9)[1] == "1  > [!NOTE]"
+        assert bars_of(mut e, 9) == [red, blue, blue]
+        e.go(Pos { line: 1, col: 3 }, false)
+        assert rows_of(mut e, 40, 9)[1] == "1  ▎ Note" && rows_of(mut e, 40, 9)[2] == "2  > a"
+        assert bars_of(mut e, 9) == [blue, red, blue]
+        // Another letter in the marker, then the marker taken away.
+        e.go(Pos { line: 0, col: 8 }, false)
+        write_keys(mut e, "s")
+        assert bars_of(mut e, 9) == [red, red, red]
+        e.key('z', CTRL)
+        assert bars_of(mut e, 9) == [red, blue, blue]
+        e.key(terminal.KEY_HOME, 0)
+        write_keys(mut e, "x")
+        assert bars_of(mut e, 9) == [red, red]
+        assert rows_of(mut e, 40, 9)[2] == "2  ▎ a"
+        e.key('z', CTRL)
+        // A click on the name puts the cursor at the marker, and one after it at the end.
+        e.go(Pos { line: 4, col: 0 }, false)
+        let _ = rows_of(mut e, 40, 9)
+        e.mouse(terminal.MOUSE_PRESS, e.gutter() + 4, 1, 0, 1000)
+        assert e.cur == Pos { line: 0, col: 2 }
+        e.go(Pos { line: 4, col: 0 }, false)
+        let _ = rows_of(mut e, 40, 9)
+        e.mouse(terminal.MOUSE_PRESS, e.gutter() + 20, 1, 0, 9000)
+        assert e.cur == Pos { line: 0, col: 9 }
+        e.key('a', CTRL)
+        assert rows_of(mut e, 40, 9)[1] == "1  > [!NOTE]"
+        e.key('c', CTRL)
+        assert body(e) == "> [!NOTE]\n> a\n> b\n\nfin"
+    }
+}
+
+test "what is not quite an alert stays a quote" {
+    let red = terminal.ansi(terminal.ANSI_RED)
+    for first in ["> [!abc]", "> [!NOTE] texte", "> \\[!NOTE]", "> - [!NOTE]", "> a\n> [!NOTE]", "> > [!NOTE]"] {
+        let e = md("ici\n$first\n> suite")
+        for bar in bars_of(mut e, 9) { assert bar == red }
+        assert rows_of(mut e, 40, 9)[2] != "2  ▎ Note" && rows_of(mut e, 40, 9)[3] != "3  ▎ Note"
+    }
+    let e = md("ici\n```\n> [!NOTE]\n```\n> a")
+    assert rows_of(mut e, 40, 9)[3] == "3  > [!NOTE]" && bars_of(mut e, 9)[1] == red
+}
