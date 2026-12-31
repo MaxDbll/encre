@@ -732,8 +732,9 @@ pub struct Shelf {
 }
 
 /// The name that is typed in line `line`, `wide` columns from `col`: its cursor and its selection, counted from there.
+/// `live` while the keys go there, and not to a question about it.
 @derive(Copy)
-pub struct ShelfField { pub line: u64, pub col: u64, pub wide: u64, pub cursor: u64, pub from: u64, pub to: u64 }
+pub struct ShelfField { pub line: u64, pub col: u64, pub wide: u64, pub cursor: u64, pub from: u64, pub to: u64, pub live: bool }
 
 /// The column of the +, when there is room for it.
 priv fn Editor.plus_at(e: Editor) -> Option<u64> { if e.side_cols() >= 10 { .Some(e.side_cols() - 3) } else { .None } }
@@ -756,7 +757,7 @@ pub fn Editor.shelf(e: Editor) -> Option<Shelf> {
             let (col, room, from) = f.spot(e.side.rows[i].deep, wide)
             let (start, (a, b)) = (x_of(f.text, from), f.range())
             let end = std.num.min(x_of(f.text, b).saturating_sub(start), room)
-            shelf.field = .Some(ShelfField { line: shelf.lines.len(), col, wide: room, cursor: x_of(f.text, f.at) - start, from: std.num.min(x_of(f.text, a).saturating_sub(start), end), to: end })
+            shelf.field = .Some(ShelfField { line: shelf.lines.len(), col, wide: room, cursor: x_of(f.text, f.at) - start, from: std.num.min(x_of(f.text, a).saturating_sub(start), end), to: end, live: e.is_naming() })
             shelf.lines.push(Line { bits: [Bit { col, text: fitted(f.text[from..f.text.len()].clone(), room), ink: .Plain }] })
         } else { shelf.lines.push(e.side_line(i, wide)) }
     }

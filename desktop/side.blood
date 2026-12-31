@@ -20,9 +20,9 @@ priv fn field_rect(m: ui.terminal.CellMetrics, shelf: encre.Shelf, f: encre.Shel
     ui.Rect.new(x, m.pad_y + (shelf.top + f.line).to_f32() * m.cell_h, m.pad_x + shelf.wide.to_f32() * m.cell_w - INSET - 1.0 - x, m.cell_h)
 }
 
-/// Where the next letter of that name goes, `None` when no name is typed.
+/// Where the next letter of that name goes, `None` when the keys are not for a name.
 priv fn field_place(m: ui.terminal.CellMetrics, shelf: Option<encre.Shelf>) -> Option<ui.Rect> {
-    if shelf is .Some(s) && s.field is .Some(f) {
+    if shelf is .Some(s) && s.field is .Some(f) && f.live {
         return .Some(ui.Rect.new(m.pad_x + (f.col + f.cursor).to_f32() * m.cell_w, m.pad_y + (s.top + f.line).to_f32() * m.cell_h, BAR, m.cell_h))
     }
     .None

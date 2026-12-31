@@ -984,7 +984,7 @@ test "a new document asks about unsaved changes before it is made" {
             e.key(F4, 0)
             e.key(F4, 0)
             write_keys(mut e, "nneuf\n")
-            assert e.prompt is .Leave && !is_there("/h/notes/neuf.md") && !e.is_naming()
+            assert e.prompt is .Leave && !is_there("/h/notes/neuf.md") && e.shelf() is .Some(s) && s.field is .Some(f) && !f.live
             e.key(answer, 0)
             assert held("/h/notes/idees.md") == (if answer == 'o' { "x# Idées\n\nun texte" } else { "# Idées\n\nun texte" })
             if answer == terminal.KEY_ESCAPE {
