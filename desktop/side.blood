@@ -6,7 +6,7 @@ priv const INSET: f32 = 6.0
 /// How far from its line the edge is caught.
 priv const REACH: f32 = 4.0
 
-/// Where the panel goes: from the top of the window, or from under the bar of menus, down to its end or to the bottom bar.
+/// Where the panel goes: from the top of the window, or from under the words of the menus, down to its end or to the bottom bar.
 priv fn shelf_rect(metrics: ui.terminal.CellMetrics, shelf: encre.Shelf, rows: u64, height: f32) -> ui.Rect {
     let top = if shelf.high { 0.0 } else { band_of(metrics) }
     let below = shelf.top + shelf.tall
@@ -14,7 +14,7 @@ priv fn shelf_rect(metrics: ui.terminal.CellMetrics, shelf: encre.Shelf, rows: u
     ui.Rect.new(0.0, top, metrics.pad_x + shelf.wide.to_f32() * metrics.cell_w, std.num.max(end - top, 0.0))
 }
 
-/// The line of its edge. It stays under the words of the menus when they go past it.
+/// The line of its edge. It stays under the ≡ and the button when a tiny panel ends before them.
 priv fn edge_line(face: Face, shelf: encre.Shelf) -> ui.Rect {
     let place = shelf_rect(face.pane.metrics, shelf, face.screen.grid.rows, face.height)
     let top = if face.words.any(|w| w.0 + columns(w.1) > shelf.wide) { band_of(face.pane.metrics) } else { place.y }

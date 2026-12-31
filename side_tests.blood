@@ -548,9 +548,16 @@ test "beside the text, the panel goes down to the end and the bottom bar starts 
         e.prefs.infos = .Top
         e.draw(mut g)
         assert part_of(g, 0, 28, 100).ends_with("Markdown") && part_of(g, 0, 28, 100).starts_with("note")
-        // A bar of menus that stays is over the panel.
-        e.prefs.bar = .Always
-        assert e.shelf() is .Some(s) && !s.high
+        // It starts under the words of the menus: those of the ≡ while they show, and always those of a bar
+        // that stays or comes with the mouse, not to jump.
+        e.open_bar(0)
+        assert e.shelf() is .Some(s) && !s.high && s.tall == 23
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.shelf() is .Some(s) && s.high
+        for bar in [TopBar.Always, TopBar.Hover] {
+            e.prefs.bar = bar
+            for over in [false, true] { e.over_top = over; assert e.shelf() is .Some(s) && !s.high && s.tall == 23 }
+        }
         // Hidden, all is as before.
         e.prefs.bar = .Burger
         e.prefs.infos = .Bottom

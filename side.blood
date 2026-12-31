@@ -350,7 +350,7 @@ fn Editor.choose_folder(mut e: Editor, move m: Menu) needs { std.sys.Fs } {
 /// The panel as the window draws it: the name of the folder, then the rows that show.
 pub struct Shelf {
     pub wide: u64, pub top: u64, pub tall: u64,
-    /// Whether its ground goes up to the top of the window. A bar of menus that stays goes over it.
+    /// Whether it goes up to the top of the window, rather than start under the words of the menus.
     pub high: bool,
     pub lines: Vec<Line>,
     /// The line picked by the keys, when they are for the panel.
@@ -365,7 +365,7 @@ pub fn Editor.shelf(e: Editor) -> Option<Shelf> {
     let from: u64 = 0
     while wide_of(name) - x_of(name, from) + 3 > wide && from < name.len() { from = next_cluster(name, from) }
     let title = if from == 0 { name } else { "…${name[from..name.len()]}" }
-    let shelf = Shelf { wide, top: e.head(), tall: e.side_rows(), high: e.prefs.bar != .Always, lines: [Line { bits: [Bit { col: 1, text: title, ink: .Faint }] }] }
+    let shelf = Shelf { wide, top: e.head(), tall: e.side_rows(), high: e.prefs.bar == .Burger && !e.shows_bar(), lines: [Line { bits: [Bit { col: 1, text: title, ink: .Faint }] }] }
     let first = e.side_first()
     let last = std.num.min(first + e.side_room(), e.side.rows.len())
     for i in first..last { shelf.lines.push(e.side_line(i, wide)) }

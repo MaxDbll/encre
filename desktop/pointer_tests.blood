@@ -136,9 +136,9 @@ test "the edge of the panel is caught near its line, and dragging it does nothin
             for (off, on) in [(-5.0f32, false), (-3.9, true), (0.0, true), (3.9, true), (5.0, false)] {
                 for y in [band_of(m) + 1.0, 300.0] { assert (pointer_at(e, face, line + off, y) == .ResizeEW) == on }
             }
-            // In the band too, but for the words of the menus that go past it.
+            // In the band too, but not across a button there.
             assert pointer_at(e, face, line, 1.0) == .ResizeEW && pointer_at(e, face, line + 9.0, 1.0) == .Default
-            face.words = [(wide - 3, " Fichier ", false)]
+            face.words = [(wide - 1, encre.FLIP.clone(), false)]
             assert pointer_at(e, face, line, band_of(m) - 1.0) == .Default && pointer_at(e, face, line, band_of(m)) == .ResizeEW
             face.words = []
             let (cur, rows) = (e.cur, e.side.rows.len())
