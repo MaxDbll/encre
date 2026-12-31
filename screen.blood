@@ -89,7 +89,7 @@ fn Editor.lay(mut e: Editor, line: u64, raw: bool, display: bool = false) {
     }
     let c = e.state_at(line)
     let inside = c.in_fence()
-    e.paint(mut c, line, !raw)
+    e.paint(mut c, line)
     e.fenced = inside || c.in_fence()
     e.cells.clear()
     e.starts.clear()
@@ -338,10 +338,10 @@ priv fn selected(move s: terminal.Style, tints: Tints) -> terminal.Style {
     s
 }
 
-/// Colours line `line` into `paints`, `c` being the state at its start. `signs` as for `Colours.line`.
-priv fn Editor.paint(mut e: Editor, mut c: Colours, line: u64, signs: bool = false) {
+/// Colours line `line` into `paints`, `c` being the state at its start.
+priv fn Editor.paint(mut e: Editor, mut c: Colours, line: u64) {
     e.paints.clear()
-    if e.doc.lines[line].len() <= LEX_MAX { c.line(e.doc.lines[line], mut e.spans, mut e.paints, signs) }
+    if e.doc.lines[line].len() <= LEX_MAX { c.line(e.doc.lines[line], mut e.spans, mut e.paints) }
 }
 
 /// The state at the start of `line`, colouring the lines before it when they are near enough.

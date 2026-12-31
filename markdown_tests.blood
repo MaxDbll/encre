@@ -1339,10 +1339,12 @@ test "an alert shows its name and its colour, in the language of the user" {
         assert terminal.cell_style(g, x + 2, 3).fg == terminal.Color.Default && terminal.cell_style(g, x + 2, 5).fg == red
         e.prefs.english = true
         assert rows_of(mut e, 40, 12)[2] == "2  ▎ ${en[i]}"
-        // Nothing changes with the marks shown.
+        // With the marks shown, they take the colour.
         e.prefs.marks = true
         assert rows_of(mut e, 40, 12)[2] == "2  > [!${marks[i]}]"
-        assert bars_of(mut e, 12) == [red, red, red, red, red]
+        assert bars_of(mut e, 12) == [ink, ink, ink, ink, red]
+        e.draw(mut g)
+        for k in 2..8u64 { assert terminal.cell_style(g, x + k, 2).fg == ink && terminal.cell_style(g, x + k, 2).attr == terminal.ATTR_BOLD }
     }
 }
 
@@ -1352,16 +1354,16 @@ test "an alert follows its marker, and the line of the cursor shows its source" 
         let blue = terminal.ansi(terminal.ANSI_BLUE)
         let red = terminal.ansi(terminal.ANSI_RED)
         assert rows_of(mut e, 40, 9)[1] == "1  > [!NOTE]"
-        assert bars_of(mut e, 9) == [red, blue, blue]
+        assert bars_of(mut e, 9) == [blue, blue, blue]
         e.go(Pos { line: 1, col: 3 }, false)
         assert rows_of(mut e, 40, 9)[1] == "1  ▎ Note" && rows_of(mut e, 40, 9)[2] == "2  > a"
-        assert bars_of(mut e, 9) == [blue, red, blue]
+        assert bars_of(mut e, 9) == [blue, blue, blue]
         // Another letter in the marker, then the marker taken away.
         e.go(Pos { line: 0, col: 8 }, false)
         write_keys(mut e, "s")
         assert bars_of(mut e, 9) == [red, red, red]
         e.key('z', CTRL)
-        assert bars_of(mut e, 9) == [red, blue, blue]
+        assert bars_of(mut e, 9) == [blue, blue, blue]
         e.key(terminal.KEY_HOME, 0)
         write_keys(mut e, "x")
         assert bars_of(mut e, 9) == [red, red]
@@ -1414,7 +1416,7 @@ test "footnotes are small numbers, or a name in brackets" {
     assert rows_of(mut e, 40, 6)[3] == "3  a[^1]"
 }
 
-test "a footnote has the colour of links only when it is drawn as one" {
+test "a footnote has the colour of links, and its marks are grey" {
     let e = md("ici\nmot[^1] **g[^2]**")
     let g = terminal.new_grid(40, 6)
     e.draw(mut g)
@@ -1424,7 +1426,17 @@ test "a footnote has the colour of links only when it is drawn as one" {
     assert terminal.cell_style(g, x + 6, 2).fg == red && terminal.cell_style(g, x + 6, 2).attr == terminal.ATTR_BOLD
     e.prefs.marks = true
     e.draw(mut g)
-    for k in 0..20u64 { assert terminal.cell_style(g, x + k, 2).fg != red }
+    // mot[^1] **g[^2]**
+    let grey = terminal.ansi(terminal.ANSI_BRIGHT_BLACK)
+    for (k, ink) in [(2u64, terminal.Color.Default), (3, grey), (4, grey), (5, red), (6, grey), (10, terminal.Color.Default), (11, grey), (13, red), (14, grey)] {
+        assert terminal.cell_style(g, x + k, 2).fg == ink
+    }
+    // The link further on keeps to itself.
+    let e = md("ici\na[^1] et [b](c)")
+    e.prefs.marks = true
+    let g = terminal.new_grid(40, 6)
+    e.draw(mut g)
+    assert terminal.cell_style(g, e.gutter() + 6, 2).fg == terminal.Color.Default
 }
 
 test "clicks, wrapping and search stay right around a footnote" {

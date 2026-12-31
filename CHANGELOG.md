@@ -4,7 +4,7 @@ What each version brings. The programs are on the [releases page](https://github
 
 ## Next
 
-- **Alerts and footnotes** are drawn when the marks are hidden: `> [!NOTE]` and the four others of GitHub show their name and colour, `[^1]` a small ¹.
+- **Alerts and footnotes** are drawn when the marks are hidden: `> [!NOTE]` and the four others of GitHub show their name and colour, `[^1]` a small ¹. With the marks shown, the marks themselves take these colours.
 
 ## 0.8.0 (2026-12-31)
 

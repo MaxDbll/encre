@@ -57,13 +57,11 @@ test "odd markdown never traps" (seed: u64, mut random: std.Tape) {
     let c = Colours.for_ext("md")
     let spans: Vec<syntax.Span> = []
     let out: Vec<Paint> = []
-    for signs in [false, true] {
-        for _k in 0..2u64 { c.line(text, mut spans, mut out, signs) }
-        let last: u64 = 0
-        for p in out {
-            assert p.start >= last && p.end > p.start && p.end <= text.len()
-            assert text.is_char_boundary(p.start) && text.is_char_boundary(p.end)
-            last = p.end
-        }
+    for _k in 0..2u64 { c.line(text, mut spans, mut out) }
+    let last: u64 = 0
+    for p in out {
+        assert p.start >= last && p.end > p.start && p.end <= text.len()
+        assert text.is_char_boundary(p.start) && text.is_char_boundary(p.end)
+        last = p.end
     }
 }
