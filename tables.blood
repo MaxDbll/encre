@@ -247,3 +247,106 @@ fn Editor.table_active(e: Editor, t: TableBlock) -> bool {
     }
     false
 }
+
+// --- Lining up on the way out ---
+
+/// The table at hand, on the lines `first` to `last`: it was `was` when the cursor came in.
+struct TableHand { first: u64, last: u64, was: str, edited: bool }
+
+/// Keeps the lines of the table at hand through an edit from `a` to `b` that now ends at `end`, and
+/// notes whether it is one of the table. `kept` tells that the line of `a` stays as it was.
+fn Editor.follow_table(mut e: Editor, a: Pos, b: Pos, end: Pos, kept: bool) {
+    // The lines `from..old` became `from..new`.
+    let from = if kept { a.line + 1 } else { a.line }
+    let old = b.line + 1
+    let new = end.line + 1
+    if b.col == 0 && end.col == 0 && old > from && new > from { old -= 1; new -= 1 }
+    e.table_lines = .Some((from, new))
+    let .Some(h) = std.mem.take(mut e.table_hand) else { return }
+    if from <= h.last {
+        if old <= h.first {
+            h.first = h.first + end.line - b.line
+            h.last = h.last + end.line - b.line
+        } else {
+            h.edited = true
+            if old != new {
+                let stop = if old > h.last { new } else { h.last + 1 + end.line - b.line }
+                if from <= h.first { h.first = from }
+                // Nothing is left of it.
+                if stop <= h.first { return }
+                h.last = stop - 1
+            }
+        }
+    }
+    e.table_hand = .Some(h)
+}
+
+/// The table of the cursor. The line right under one counts, as its next row is typed there.
+priv fn Editor.table_here(mut e: Editor) -> Option<TableBlock> {
+    let line = e.cur.line
+    if e.table_block(line) is .Some(t) { return .Some(t) }
+    if line == 0 { return .None }
+    e.table_block(line - 1)
+}
+
+/// Before a key or a paste: a text changed by something else, as one found after a crash, has no
+/// table edited by hand.
+fn Editor.meet_table(mut e: Editor) {
+    if e.doc.changes != e.table_seen {
+        e.table_hand = .None
+        e.table_lines = .None
+    }
+    e.leave_table()
+}
+
+/// Lines up the table at hand when it was edited and neither the cursor nor the selection is in it any
+/// more, then takes the one of the cursor. While the button is down, nothing moves.
+fn Editor.leave_table(mut e: Editor) {
+    if e.mouse_hold.is_some() { return }
+    let lines = std.mem.take(mut e.table_lines)
+    let hand = std.mem.take(mut e.table_hand)
+    e.table_seen = e.doc.changes
+    if !is_markdown(e.ext) { return }
+    let here = e.table_here()
+    let edited = if here is .Some(t) && lines is .Some((from, to)) { from <= t.last && to > t.first && from < to } else { false }
+    if move hand is .Some(h) {
+        if here is .Some(t) && t.first <= h.last && h.first <= t.last {
+            h.first = t.first
+            h.last = t.last
+            h.edited = h.edited || edited
+            e.table_hand = .Some(h)
+            return
+        }
+        // A broken table stays at hand while the cursor is in what is left of it.
+        let line = e.cur.line
+        let held = line >= h.first && line <= if here is .None { h.last + 1 } else { h.last }
+        if e.range() is .Some((a, b)) && a.line <= h.last + 1 && (b.line > h.first || (b.line == h.first && b.col > 0)) { held = true }
+        if held { e.table_hand = .Some(h); return }
+        if h.edited { e.line_up(h) }
+    }
+    let .Some(t) = here else { return }
+    // One that an edit has just made was nothing before.
+    let was = if edited { "" } else { e.table_source(t) }
+    e.table_hand = .Some(TableHand { first: t.first, last: t.last, was, edited })
+}
+
+priv fn Editor.table_source(e: Editor, t: TableBlock) -> str {
+    e.doc.text_range(Pos { line: t.first, col: 0 }, e.doc.line_end(t.last))
+}
+
+/// Lines up a table the cursor has left, as Tab does, in one step to undo. It keeps its lines, so the
+/// cursor, the selection and the screen stay where they are.
+priv fn Editor.line_up(mut e: Editor, h: TableHand) {
+    if h.first >= e.doc.lines.len() { return }
+    let .Some(t) = e.table_block(h.first) else { return }
+    if t.first != h.first { return }
+    // Tab only knows the rows that start with `|`.
+    for i in t.first..=t.last { if cells_of(e.doc.lines[i]).is_empty() { return } }
+    let source = e.table_source(t)
+    if source == h.was { return }
+    let (text, _, _) = e.table_text(e.table_of(t.first, t.last))
+    if text == source { return }
+    let _ = e.doc.replace(Pos { line: t.first, col: 0 }, e.doc.line_end(t.last), text, false)
+    e.forget_colours(t.first)
+    e.table_seen = e.doc.changes
+}

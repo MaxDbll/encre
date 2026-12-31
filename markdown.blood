@@ -178,6 +178,8 @@ fn Editor.insert_block(mut e: Editor, block: str, at: Pos, len: u64) {
         e.anchor = .Some(e.cur)
         e.cur = Pos { line: e.cur.line, col: e.cur.col + len }
     }
+    // A pasted picture comes here without a key.
+    e.leave_table()
 }
 
 priv fn Editor.fence(mut e: Editor) {

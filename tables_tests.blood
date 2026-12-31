@@ -229,3 +229,347 @@ test "window table edges stay under menus, panels and search" {
         }
     }
 }
+
+const ROUGH: str = "| a | b |\n|---|---|\n| c | d |"
+/// The same once `long` is typed before the `c`, then once lined up.
+const TYPED: str = "| a | b |\n|---|---|\n| longc | d |"
+const LINED: str = "| a     | b   |\n|-------|-----|\n| longc | d   |"
+
+/// The table on the lines 2 to 4, with the cursor before its `c`.
+priv fn in_table(above: str = "top\n\n", below: str = "\n\nend\nlast") -> Editor {
+    let e = Editor.new("$above$ROUGH$below", "a.md", 40, 12)
+    e.go(Pos { line: 4, col: 2 }, false)
+    e
+}
+
+priv fn edited_table() -> Editor needs { std.sys.Fs } {
+    let e = in_table()
+    write_keys(mut e, "long")
+    e
+}
+
+priv fn around(table: str) -> str { "top\n\n$table\n\nend\nlast" }
+
+priv fn press_keys(mut e: Editor, keys: [(u32, u8)]) needs { std.sys.Fs } { for (code, mods) in keys { e.key(code, mods) } }
+
+test "a table edited by hand is lined up by any way out" {
+    provide { std.sys.MemFs } {
+        let down = (terminal.KEY_DOWN, 0u8)
+        let up = (terminal.KEY_UP, 0u8)
+        let enter = (terminal.KEY_ENTER, 0u8)
+        let ways: Vec<(Vec<(u32, u8)>, Pos)> = [
+            ([down, down], Pos { line: 6, col: 3 }),
+            ([up, up, up], Pos { line: 1, col: 0 }),
+            ([(terminal.KEY_HOME, CTRL)], Pos { line: 0, col: 0 }),
+            ([(terminal.KEY_END, CTRL)], Pos { line: 7, col: 4 }),
+            ([(terminal.KEY_PAGE_UP, 0u8)], Pos { line: 0, col: 0 }),
+            ([(terminal.KEY_PAGE_DOWN, 0u8)], Pos { line: 7, col: 4 }),
+            ([('g', CTRL), ('8', 0u8), enter], Pos { line: 7, col: 0 }),
+            ([('f', CTRL), ('e', 0u8), ('n', 0u8), ('d', 0u8), enter], Pos { line: 6, col: 3 }),
+            ([('p', CTRL), enter], Pos { line: 0, col: 0 }),
+        ]
+        for (keys, to) in ways {
+            let e = in_table("# top\n\n")
+            write_keys(mut e, "long")
+            assert body(e) == "# ${around(TYPED)}"
+            press_keys(mut e, keys)
+            assert body(e) == "# ${around(LINED)}"
+            assert e.cur == to
+        }
+    }
+}
+
+test "a table that was only visited stays as it is" {
+    provide { std.sys.MemFs } {
+        let e = in_table()
+        press_keys(mut e, [(terminal.KEY_RIGHT, 0u8), (terminal.KEY_HOME, CTRL), (terminal.KEY_END, CTRL), (terminal.KEY_HOME, CTRL)])
+        assert body(e) == around(ROUGH) && !e.doc.is_dirty() && e.doc.changes == 0
+        // Nor does an edit elsewhere, even one that moves it, touch it on the way.
+        write_keys(mut e, "x\n\n")
+        press_keys(mut e, [(terminal.KEY_END, CTRL)])
+        assert body(e) == "x\n\n${around(ROUGH)}"
+        for _k in 0..5u64 { e.key(terminal.KEY_UP, 0) }
+        e.key(terminal.KEY_HOME, CTRL)
+        assert body(e) == "x\n\n${around(ROUGH)}"
+        // A letter taken back changes nothing.
+        e = edited_table()
+        for _k in 0..4u64 { e.key(terminal.KEY_BACKSPACE, 0) }
+        let changes = e.doc.changes
+        e.key(terminal.KEY_HOME, CTRL)
+        assert body(e) == around(ROUGH) && e.doc.changes == changes
+        // One already lined up takes no step.
+        e = Editor.new(around(LINED), "a.md", 40, 12)
+        e.go(Pos { line: 4, col: 2 }, false)
+        e.key('X', 0)
+        e.key(terminal.KEY_DELETE, 0)
+        changes = e.doc.changes
+        e.key(terminal.KEY_END, CTRL)
+        assert e.doc.changes == changes && e.doc.lines[4] == "| Xongc | d   |"
+    }
+}
+
+test "the alignment is one step to undo, and undoing starts none" {
+    provide { std.sys.MemFs } {
+        let undo: (u32, u8) = ('z', CTRL)
+        let start = (terminal.KEY_HOME, CTRL)
+        let e = edited_table()
+        press_keys(mut e, [start])
+        assert body(e) == around(LINED)
+        press_keys(mut e, [undo])
+        assert body(e) == around(TYPED)
+        press_keys(mut e, [start, (terminal.KEY_END, CTRL)])
+        assert body(e) == around(TYPED)
+        press_keys(mut e, [('y', CTRL)])
+        assert body(e) == around(LINED)
+        press_keys(mut e, [start, undo, undo])
+        assert body(e) == around(ROUGH) && !e.doc.is_dirty()
+        press_keys(mut e, [start, ('y', CTRL), start])
+        assert body(e) == around(TYPED)
+        // A new edit in it counts again.
+        e.go(Pos { line: 4, col: 6 }, false)
+        e.key('s', 0)
+        e.key(terminal.KEY_END, CTRL)
+        assert e.doc.lines[4] == "| longsc | d   |" && e.doc.lines[3] == "|--------|-----|"
+        // An undo that leaves the table does not line it up either.
+        e = Editor.new(around(ROUGH), "a.md", 40, 12)
+        e.key('x', 0)
+        e.key(terminal.KEY_DOWN, 0)
+        e.go(Pos { line: 4, col: 2 }, false)
+        write_keys(mut e, "long")
+        press_keys(mut e, [undo, undo, (terminal.KEY_END, CTRL)])
+        assert body(e) == around(ROUGH)
+    }
+}
+
+test "a table typed by hand waits until the cursor goes past the line under it" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("", "a.md", 40, 12)
+        write_keys(mut e, "| a | b |\n|---|---|\n| long | d |\n| e | f |\n")
+        assert body(e) == "| a | b |\n|---|---|\n| long | d |\n| e | f |\n"
+        assert e.cur == Pos { line: 4, col: 0 }
+        e.key(terminal.KEY_ENTER, 0)
+        let lined = "| a    | b   |\n|------|-----|\n| long | d   |\n| e    | f   |\n\n"
+        assert body(e) == lined && e.cur == Pos { line: 5, col: 0 }
+        e.key('x', 0)
+        e.key(terminal.KEY_BACKSPACE, 0)
+        assert body(e) == lined
+        press_keys(mut e, [('z', CTRL), ('z', CTRL), ('z', CTRL)])
+        assert body(e) == "| a | b |\n|---|---|\n| long | d |\n| e | f |\n\n"
+        // A row added under a table that was there is an edit of it.
+        e = in_table()
+        e.go(Pos { line: 5, col: 0 }, false)
+        write_keys(mut e, "| long |")
+        e.key(terminal.KEY_END, CTRL)
+        assert e.doc.lines[2] == "| a    | b   |" && e.doc.lines[5] == "| long |     |"
+        // A line of text there is not.
+        e = in_table()
+        e.go(e.doc.line_end(4), false)
+        write_keys(mut e, "\nword")
+        e.key(terminal.KEY_HOME, CTRL)
+        assert body(e) == "top\n\n$ROUGH\nword\n\nend\nlast"
+    }
+}
+
+test "a table broken, cut or moved by an edit is left alone or found again" {
+    provide { std.sys.MemFs } {
+        let start = (terminal.KEY_HOME, CTRL)
+        let end = (terminal.KEY_END, CTRL)
+        // Without its rule row, and with it again.
+        let e = edited_table()
+        e.go(Pos { line: 3, col: 0 }, false)
+        e.key('K', CTRL | SHIFT)
+        press_keys(mut e, [end, start])
+        assert body(e) == "top\n\n| a | b |\n| longc | d |\n\nend\nlast"
+        e.go(e.doc.line_end(2), false)
+        write_keys(mut e, "\n|---|---|")
+        press_keys(mut e, [start])
+        assert body(e) == around(LINED)
+        // Joined with the text above.
+        e = in_table("top\n")
+        e.go(Pos { line: 1, col: 0 }, false)
+        e.key(terminal.KEY_BACKSPACE, 0)
+        press_keys(mut e, [end, start])
+        assert body(e) == "top$ROUGH\n\nend\nlast"
+        // Cut whole, right above another one.
+        e = Editor.new("$TYPED\n\n$ROUGH\n\nend", "a.md", 40, 12)
+        e.key('x', 0)
+        e.key(terminal.KEY_BACKSPACE, 0)
+        for _k in 0..4u64 { e.key(terminal.KEY_DOWN, SHIFT) }
+        press_keys(mut e, [('x', CTRL), end])
+        assert body(e) == "$ROUGH\n\nend"
+        // Everything deleted.
+        e = edited_table()
+        press_keys(mut e, [('a', CTRL), (terminal.KEY_DELETE, 0u8), (terminal.KEY_DOWN, 0u8)])
+        assert body(e) == ""
+        // Lines added, then removed, right above it while the cursor stays in it.
+        e = edited_table()
+        e.go(Pos { line: 2, col: 0 }, false)
+        write_keys(mut e, "\n\n")
+        e.key(terminal.KEY_BACKSPACE, 0)
+        press_keys(mut e, [end])
+        assert body(e) == "top\n\n\n$LINED\n\nend\nlast"
+        // A row taken away.
+        e = Editor.new(around("$LINED\n| e     | f   |"), "a.md", 40, 12)
+        e.go(Pos { line: 4, col: 2 }, false)
+        press_keys(mut e, [('K', CTRL | SHIFT), start])
+        assert body(e) == around("| a   | b   |\n|-----|-----|\n| e   | f   |")
+        // Replaced everywhere from another place, it is not the one at hand.
+        e = Editor.new("d\n\n$ROUGH\n\nend", "a.md", 40, 12)
+        e.key('h', CTRL)
+        write_keys(mut e, "d\nlong")
+        e.key('a', CTRL)
+        press_keys(mut e, [end, start])
+        assert e.doc.lines[4] == "| c | long |"
+    }
+}
+
+test "only the edited table is lined up, and only one that Tab can" {
+    provide { std.sys.MemFs } {
+        let end = (terminal.KEY_END, CTRL)
+        let e = in_table("$ROUGH\n", "\n\n$ROUGH\n\nend")
+        e.go(Pos { line: 5, col: 2 }, false)
+        write_keys(mut e, "long")
+        press_keys(mut e, [end])
+        assert body(e) == "$ROUGH\n$LINED\n\n$ROUGH\n\nend"
+        // From one straight into the next.
+        e = in_table("top\n\n", "\n\n$ROUGH\n\nend")
+        write_keys(mut e, "long")
+        for _k in 0..2u64 { e.key(terminal.KEY_DOWN, 0) }
+        assert body(e) == "top\n\n$LINED\n\n$ROUGH\n\nend"
+        e.go(Pos { line: 6, col: 2 }, false)
+        e.key('X', 0)
+        press_keys(mut e, [end])
+        assert e.doc.lines[6] == "| Xa  | b   |"
+        let fence = "~~~"
+        for text in ["$fence\n$ROUGH\n$fence\n\nend", "\na | b\n--|--\nc | d\n\nend", "\n    | a | b |\n    |---|---|\n    | c | d |\n\nend"] {
+            e = Editor.new(text, "a.md", 40, 12)
+            e.go(Pos { line: 3, col: 6 }, false)
+            write_keys(mut e, "long")
+            let had = body(e)
+            press_keys(mut e, [end])
+            assert body(e) == had
+        }
+        e = Editor.new(around(ROUGH), "a.txt", 40, 12)
+        e.go(Pos { line: 4, col: 2 }, false)
+        write_keys(mut e, "long")
+        press_keys(mut e, [end])
+        assert body(e) == around(TYPED)
+    }
+}
+
+test "the mouse lines a table up at the release" {
+    provide { std.sys.MemFs } {
+        let e = edited_table()
+        let _ = rows_of(mut e, 40, 12)
+        let x = e.gutter() + 2
+        e.mouse(terminal.MOUSE_PRESS, x, 7, 0, 0)
+        assert e.cur == Pos { line: 6, col: 2 } && body(e) == around(TYPED)
+        e.mouse(terminal.MOUSE_DRAG, x + 1, 8, 0, 1)
+        assert body(e) == around(TYPED)
+        e.mouse(terminal.MOUSE_RELEASE, x + 1, 8, 0, 2)
+        assert body(e) == around(LINED)
+        assert e.anchor == .Some(Pos { line: 6, col: 2 }) && e.cur == Pos { line: 7, col: 3 }
+        // A drag that ends in it keeps it, until the selection goes.
+        e = edited_table()
+        let _ = rows_of(mut e, 40, 12)
+        e.mouse(terminal.MOUSE_PRESS, x, 7, 0, 1_000_000_000)
+        e.mouse(terminal.MOUSE_DRAG, x, 5, 0, 1_000_000_001)
+        e.mouse(terminal.MOUSE_RELEASE, x, 5, 0, 1_000_000_002)
+        assert body(e) == around(TYPED)
+        // A press whose release was lost: the next one ends it, on the text as it was.
+        let _ = rows_of(mut e, 40, 12)
+        e.mouse(terminal.MOUSE_PRESS, x, 7, 0, 2_000_000_000)
+        e.mouse(terminal.MOUSE_PRESS, x, 8, 0, 3_000_000_000)
+        assert body(e) == around(TYPED)
+        e.mouse(terminal.MOUSE_RELEASE, x, 8, 0, 3_000_000_001)
+        assert body(e) == around(LINED) && e.cur == Pos { line: 7, col: 2 }
+        // The wheel takes the cursor along, and the screen stays where it goes.
+        e = in_table("top\n\n", "\n\n1\n2\n3\n4\n5\n6\n7\n8\n9")
+        write_keys(mut e, "long")
+        let _ = rows_of(mut e, 40, 6)
+        e.rows = 6
+        for _k in 0..2u64 { e.mouse(terminal.MOUSE_SCROLL_DOWN, x, 3, 0, 0) }
+        assert e.top == 6 && e.cur.line == 6 && e.doc.lines[4] == "| longc | d   |"
+    }
+}
+
+test "the selection, what is copied and the column stay as the user has them" {
+    provide { std.sys.MemFs } {
+        let e = edited_table()
+        // Selected from it, it is still at hand.
+        for _k in 0..3u64 { e.key(terminal.KEY_DOWN, SHIFT) }
+        assert e.cur.line == 7 && body(e) == around(TYPED)
+        e.key('c', CTRL)
+        assert e.clip == "c | d |\n\nend\nlast" && body(e) == around(TYPED)
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert body(e) == around(LINED) && e.cur == Pos { line: 7, col: 4 } && e.clip == "c | d |\n\nend\nlast"
+        // Up and down keep their column through it.
+        e = in_table("a long line above\n\n", "\n\na long line below")
+        e.key(terminal.KEY_END, 0)
+        e.key('x', 0)
+        let want = e.want
+        for _k in 0..2u64 { e.key(terminal.KEY_DOWN, 0) }
+        assert e.doc.lines[2] != "| a | b |" && e.want == want && e.cur == Pos { line: 6, col: want }
+        // Replaced in it, then on to the next match.
+        e = in_table("top\n\n", "\n\nd here")
+        e.key('h', CTRL)
+        write_keys(mut e, "d\nlong\n")
+        assert e.doc.lines[4] == "| c   | long |" && e.range() == .Some((Pos { line: 6, col: 0 }, Pos { line: 6, col: 1 }))
+    }
+}
+
+test "saving, leaving or finding a text again lines nothing up" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("a.md", around(ROUGH))?
+        let e = Editor.open("a.md")?
+        e.go(Pos { line: 4, col: 2 }, false)
+        write_keys(mut e, "long")
+        e.key('s', CTRL)
+        assert std.sys.Fs.read_text("a.md")? == around(TYPED) && !e.doc.is_dirty()
+        write_keys(mut e, "er")
+        press_keys(mut e, [('n', CTRL), ('y', 0u8)])
+        assert std.sys.Fs.read_text("a.md")? == around("| a | b |\n|---|---|\n| longerc | d |") && e.path.is_empty()
+        // A text that comes back after a crash is changed without a key.
+        e = Editor.new("", "a.md", 40, 12)
+        let at = e.cur
+        e.change(at, at, around(TYPED), false)
+        e.go(Pos { line: 4, col: 2 }, false)
+        e.key(terminal.KEY_HOME, CTRL)
+        assert body(e) == around(TYPED)
+    }
+}
+
+test "random keys around tables all undo and redo" (seed: u64, mut random: std.Tape) {
+    provide { std.sys.MemFs } {
+        let start = "$ROUGH\n$ROUGH\n\ntext\n$ROUGH\n\n\n$ROUGH"
+        let e = Editor.new(start, "a.md", 24, 10)
+        let keys: [(u32, u8); 24] = [
+            ('|', 0u8), ('-', 0u8), ('x', 0u8), ('é', 0u8), (terminal.KEY_ENTER, 0u8), (terminal.KEY_TAB, 0u8),
+            (terminal.KEY_BACKSPACE, 0u8), (terminal.KEY_DELETE, 0u8), (terminal.KEY_UP, 0u8), (terminal.KEY_DOWN, 0u8),
+            (terminal.KEY_LEFT, 0u8), (terminal.KEY_RIGHT, 0u8), (terminal.KEY_UP, SHIFT), (terminal.KEY_DOWN, SHIFT),
+            (terminal.KEY_HOME, 0u8), (terminal.KEY_END, 0u8), (terminal.KEY_HOME, CTRL), (terminal.KEY_END, CTRL),
+            ('x', CTRL), ('z', CTRL), ('y', CTRL), ('K', CTRL | SHIFT), (terminal.KEY_UP, terminal.MOD_ALT), (terminal.KEY_DOWN, terminal.MOD_ALT),
+        ]
+        for _k in 0..60u64 {
+            let (code, mods) = keys[random.pick(24)]
+            let changes = e.doc.changes
+            e.key(code, mods)
+            assert e.doc.clamp(e.cur) == e.cur
+            if e.anchor is .Some(a) { assert e.doc.clamp(a) == a }
+            // Going back into it and out again finds nothing more to do.
+            if e.doc.changes != changes && random.pick(4) == 0 {
+                e.key(terminal.KEY_HOME, CTRL)
+                e.key(terminal.KEY_END, CTRL)
+                let had = body(e)
+                e.key(terminal.KEY_HOME, CTRL)
+                assert body(e) == had
+            }
+        }
+        let last = body(e)
+        let steps: u64 = 0
+        while e.doc.undo_step() is .Some(_) { steps += 1 }
+        assert body(e) == start
+        while steps > 0 { let _ = e.doc.redo_step(); steps -= 1 }
+        assert body(e) == last
+    }
+}

@@ -45,6 +45,10 @@ pub struct Editor {
     priv table_changes: u64 = 0,
     priv table_left: u64 = 0,
     priv mouse_hold: Option<MouseHold> = .None,
+    /// The table at hand, the lines the last edit wrote, and `doc.changes` when both were last looked at.
+    priv table_hand: Option<TableHand> = .None,
+    priv table_lines: Option<(u64, u64)> = .None,
+    priv table_seen: u64 = 0,
     priv row_left: u64 = 0,
     priv one_table_row: bool = false,
     priv table_frame: Option<(TableBlock, u64)> = .None,
@@ -279,7 +283,9 @@ fn Editor.forget_colours(mut e: Editor, line: u64) {
 
 fn Editor.change(mut e: Editor, a: Pos, b: Pos, text: str, typing: bool) {
     e.hint = false
+    let (was_a, was_b) = (e.doc.lines[a.line].len(), e.doc.lines[b.line].len())
     let end = e.doc.replace(a, b, text, typing)
+    e.follow_table(a, b, end, a.col == was_a && (text.starts_with("\n") || (text.is_empty() && b.line > a.line && b.col == was_b)))
     e.forget_colours(a.line)
     e.anchor = .None
     e.cur = end
@@ -297,6 +303,8 @@ pub fn Editor.insert(mut e: Editor, text: str, typing: bool) {
 
 /// Text pasted from the terminal, whose line endings may be `\r`.
 pub fn Editor.paste(mut e: Editor, text: str) needs { std.sys.Fs } {
+    e.meet_table()
+    defer e.leave_table()
     let t = text.replace("\r\n", "\n").replace("\r", "\n")
     if e.paste_in_list(t) { return }
     if e.prompt is .None { e.insert(t, false) } else { e.input.push(t.replace("\n", " ")) }
@@ -527,6 +535,8 @@ priv fn Editor.pick_line(mut e: Editor) {
 
 /// The answer to `clip_wanted`: the system clipboard, or `None` to use the editor's own.
 pub fn Editor.paste_clip(mut e: Editor, system: Option<str>) needs { std.sys.Fs } {
+    e.meet_table()
+    defer e.leave_table()
     e.clip_wanted = false
     let own = e.clip.clone()
     let text = system ?? own.clone()
@@ -770,6 +780,7 @@ fn is_text(code: u32) -> bool { code >= 32 && code != 127 && !(code >= 0xE000 &&
 
 pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     e.end_mouse()
+    defer e.leave_table()
     let f3 = code == terminal.KEY_F1 + 2
     let f1 = code == terminal.KEY_F1
     // GNOME's terminals keep F10 for their own menu.
@@ -942,6 +953,9 @@ priv fn Editor.jumped(mut e: Editor, step: Option<(Pos, Pos)>) {
     match step {
         .Some((at, to)) => {
             e.forget_colours(at.line)
+            // This is no edit: the table waits for a new one.
+            e.table_hand = .None
+            e.table_lines = .None
             e.go(to, false)
         },
         .None => e.note = e.t("Plus rien à annuler ou à rétablir", "Nothing left to undo or redo"),
@@ -955,7 +969,10 @@ priv fn Editor.at_cell(mut e: Editor, col: u64, row: u64) -> Pos {
 }
 
 /// Drops the table display held by a press.
-pub fn Editor.end_mouse(mut e: Editor) { e.mouse_hold = .None }
+pub fn Editor.end_mouse(mut e: Editor) {
+    e.mouse_hold = .None
+    e.meet_table()
+}
 
 /// The right button in a table opens its menu on the cell under the mouse. On a picture from another
 /// folder, it opens what can be done to it.
@@ -989,10 +1006,12 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
     if press {
         if e.mouse_hold.is_some() && e.menu.is_none() && e.panel == .None && e.prompt is .None &&
             row >= e.head() && row < e.head() + e.text_rows() { old = .Some(e.at_cell(col, row)) }
-        e.end_mouse()
+        // The table left before waits for this release: `old` is a place in the text as it is.
+        e.mouse_hold = .None
     }
     if drag && (e.mouse_hold is .None || (e.mouse_hold is .Some(held) && held.cell == .Some((col, row)))) { return }
     if kind == terminal.MOUSE_MOVE { e.hover(col, row); return }
+    defer e.leave_table()
     e.over_top = row == 0
     if e.shows_hint() || e.shows_news() {
         e.hint = false
