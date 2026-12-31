@@ -4,9 +4,10 @@ What each version brings. The programs are on the [releases page](https://github
 
 ## Next
 
-- **Choose the font of the window**: View → Font lists the fixed-width fonts installed on the computer. The system's comes first and stays the usual one.
-- **A ≡ for the menus** at the left of the top row: a click shows the menu bar. View → Menu bar keeps the bar always visible, or shows it under the mouse as before.
-- **Change several settings in a row**: a choice in the View menu applies at once and leaves the menu open.
+- **All the settings on one page**: View → Settings…, or Ctrl+, in the window (Cmd+, on macOS). It stays open while you change several, with the text beside it, and a few letters find one. The View menu keeps what changes often.
+- **Choose the font of the window**: Font, in the settings, lists the fixed-width fonts installed on the computer. The system's comes first and stays the usual one.
+- **A ≡ for the menus** at the left of the top row: a click shows the menu bar. Menu bar, in the settings, keeps the bar always visible, or shows it under the mouse as before.
+- **Change several settings in a row**: a choice in the settings or in the View menu applies at once and leaves them open.
 - **Format a whole Markdown text** with Alt+Shift+F or Edit → Format: tables lined up, one empty line around titles, no stray blanks. Code, HTML and what the text means stay as they are, and one Ctrl+Z gives it all back.
 - **Copy a picture next to the file**: Ctrl+Space or a right click on a picture from another folder copies it beside the text under a free name, and corrects the link.
 - **Signs typed with Option on macOS**, such as `|`, `[`, `{`, `~` and `\` on a French keyboard, are now written in the window, and so are accents typed with a dead key. Format is Cmd+Shift+F there.
