@@ -2,6 +2,10 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
+## Next
+
+- **Shortcuts written the Mac way** in the window on macOS: `⌘N`, `⇧⌘S`, `⌥⏎` in the menus, the page of shortcuts and the messages. Those that macOS keeps for itself with Cmd are shown with the Control key, as `⌃H`.
+
 ## 0.7.0 (2026-12-31)
 
 - **A text pointer** in the window, over the text and while dragging to select it.

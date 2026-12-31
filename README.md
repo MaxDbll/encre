@@ -119,6 +119,8 @@ The installer checks each download against its SHA-256 sum. The programs are not
 
 `encreui` is the same editor without a terminal: same keys, same menus, same settings, and pictures everywhere. It has no title bar, only the buttons of your system; drag its top row to move it. Ctrl++ and Ctrl+- change the size of its text, and so does Ctrl with the wheel; Ctrl+0 goes back to the usual size.
 
+In the window on macOS, Cmd does what Ctrl does here, and encre writes its shortcuts the Mac way, as `⇧⌘S`; a few keep the Control key, as `⌃H`, `⌃Space` and `⌃Click`.
+
 ![encre in its own window on a Mac](docs/window.png)
 
 On Linux, `encre-window` opens the terminal version in a bare Kitty window instead.
@@ -333,6 +335,7 @@ To release a version, change its number in `package.blood`, `desktop/package.blo
 | `files.blood` | opening, saving, folders and recent files |
 | `unsaved.blood` | the copies of what is not saved |
 | `menus.blood` | the menu bar, the lists and the page of shortcuts |
+| `shortcuts.blood` | how shortcuts are written in the window on macOS |
 | `settings_page.blood` | the page of settings |
 | `settings.blood` | what the menus choose, and its file |
 | `update.blood` | new versions |
