@@ -309,7 +309,7 @@ fn Editor.move_links(mut e: Editor, links: Relink, from: str, to: str, mut told:
             move_file(to, from)?
             e.note = e.t("$name reste à sa place, impossible de corriger ses liens : $wrong", "$name stays where it is, could not update its links: $wrong")
             return false
-        } catch { error => told = e.t("$told. Impossible de corriger ses liens : $wrong. Impossible de le remettre à sa place : ${error.kind.message()}", "$told. Could not update its links: $wrong. Could not put it back: ${error.kind.message()}") }
+        } catch { error => told = e.t("$told, liens non corrigés : $wrong. Impossible de le remettre : ${error.kind.message()}", "$told, links not updated: $wrong. Could not put it back: ${error.kind.message()}") }
     }
     if !wrong.is_empty() || l.stale {
         e.file_moved(from, to)

@@ -12,6 +12,7 @@ What each version brings. The programs are on the [releases page](https://github
 - **The headings of a note at the right of its text**, in the window: F5 or the View menu shows a small stroke for each, with the one where you are in colour. Under the mouse they become the headings themselves, and a click goes to one. Hidden until you ask for them.
 - **Create, rename and bin folders from the folder panel**, as files: a right click, or Shift+N, R and Delete after F4. The open text follows a folder that is renamed, with its unsaved changes, and so do the recent files and folders. A folder goes to the bin of your system whole, after a question that tells how many files are in it.
 - **Drag files and folders in the folder panel** to move them to another folder. The open text follows, with its unsaved changes, and encre never writes over a name that exists. A click there now acts as the button goes up.
+- **The pictures and links of a note follow it** when you drag it to another folder: encre gives their relative addresses a new path, in the file and in the open text, and says how many. Links to it in other notes stay as they are.
 - **A save puts back the folder of a file too**, when both are gone from the disk.
 
 ## 0.10.0 (2027-01-01)

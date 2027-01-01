@@ -350,7 +350,7 @@ test "when its links cannot be written the note goes back, and when it cannot ei
             assert e.note.starts_with("note.md reste à sa place, impossible de corriger ses liens : ") && e.path == path && !e.is_unsaved() && (!open || body(e) == LINKS)
             provide { std.sys.Fs.Trouble(true, "/h/notes/note.md", "") } { drag(mut e, "note.md", "recettes/") }
             assert held("/h/notes/recettes/note.md") == LINKS && is_gone("/h/notes/note.md") && std.sys.Fs.list("/h/notes/recettes")?.len() == 2
-            assert e.note.starts_with("note.md est dans recettes. Impossible de corriger ses liens : ") && e.note.contains(". Impossible de le remettre à sa place : ") && !e.is_unsaved()
+            assert e.note.starts_with("note.md est dans recettes, liens non corrigés : ") && e.note.contains(". Impossible de le remettre : ") && !e.is_unsaved()
             if open { assert e.path == "/h/notes/recettes/note.md" && body(e) == LINKS }
             std.sys.Fs.remove_tree("/h")?
             // Written by another program as it goes.
