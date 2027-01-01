@@ -140,12 +140,20 @@ priv fn draw_sheet(face: Face, s: encre.Sheet, coat: Coat, mut view: ui.View<u8>
     }
     let row = y
     let dots: Vec<Dot> = []
+    let ticks: Vec<Tick> = []
     for r in 0..s.lines.len() {
         let asks = r == 0 && s.ask > 0
         // What is typed is a little above the middle, clear of the line under it.
         let high = if asks { first - 6.0 } else { h }
         let on = s.lines[r].on
         if on { let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(x, row, wide, h), radius: 6.0, fill: coat.red }) }
+        if s.lines[r].box is .Some(box) {
+            let at = box_rect(metrics, face.size.to_f32(), x + box.col.to_f32() * w, row, encre.BOX_COLS.to_f32() * w)
+            let fill = if on { coat.on } else { coat.red }
+            let ink = if on { coat.red } else { coat.on }
+            let outline = if on { coat.on } else { of(face.pane.theme.ansi[8]) }
+            draw_box(mut view, at, box.checked, outline, fill, ink, mut ticks)
+        }
         for bit in s.lines[r].bits {
             let at = x + bit.col.to_f32() * w
             let label = bit.ink == .Label
@@ -162,6 +170,7 @@ priv fn draw_sheet(face: Face, s: encre.Sheet, coat: Coat, mut view: ui.View<u8>
         }
         row += if asks { first } else { h }
     }
+    draw_ticks(mut view, ticks, face.width, face.height)
     draw_dots(dots, true, mut view)
 }
 

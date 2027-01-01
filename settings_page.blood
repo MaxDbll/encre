@@ -331,18 +331,24 @@ fn page_more(b: Frame, count: u64, mut line: Line) {
 }
 
 /// What a row of the page shows: a name, then a box, or a value and the sign of a list.
-fn page_bits(it: Item, wide: u64) -> Vec<Bit> {
-    if it.act is .Group { return [Bit { col: 1, text: fitted(it.name, wide.saturating_sub(1)), ink: .Red }] }
-    let name = fitted(it.name, wide.saturating_sub(6))
+fn Editor.page_line(e: Editor, it: Item, wide: u64, on: bool) -> Line {
+    if it.act is .Group { return Line { bits: [Bit { col: 1, text: fitted(it.name, wide.saturating_sub(1)), ink: .Red }] } }
+    let box = if e.floating { e.is_on(it.act) } else { Option<bool>.None }
+    let spare = if box.is_some() { BOX_COLS + 5 } else { 6u64 }
+    let name = fitted(it.name, wide.saturating_sub(spare))
     let end = 3 + wide_of(name)
-    let bits: Vec<Bit> = [Bit { col: 3, text: name, ink: .Plain }]
-    if wide <= 6 { return bits }
-    if !leads(it.act) { bits.push(Bit { col: wide - 2, text: it.hint.clone(), ink: .Plain }); return bits }
-    bits.push(Bit { col: wide - 2, text: "▸", ink: .Faint })
+    let line = Line { bits: [Bit { col: 3, text: name, ink: .Plain }], on }
+    if wide <= 6 { return line }
+    if box is .Some(checked) {
+        line.box = .Some(SheetBox { col: wide - BOX_COLS - 1, checked })
+        return line
+    }
+    if !leads(it.act) { line.bits.push(Bit { col: wide - 2, text: it.hint.clone(), ink: .Plain }); return line }
+    line.bits.push(Bit { col: wide - 2, text: "▸", ink: .Faint })
     let value = cut_to(it.hint, wide.saturating_sub(end + 5))
     // Not for an ellipsis alone.
-    if !value.is_empty() && value != "…" { bits.push(Bit { col: wide - 3 - wide_of(value), text: value, ink: .Faint }) }
-    bits
+    if !value.is_empty() && value != "…" { line.bits.push(Bit { col: wide - 3 - wide_of(value), text: value, ink: .Faint }) }
+    line
 }
 
 // --- The list of all the commands ---

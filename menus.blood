@@ -986,8 +986,12 @@ pub enum Ink { Plain, Faint, Red, Label, Match }
 /// A text of a menu or a panel, from column `col` of it.
 pub struct Bit { pub col: u64, pub text: str, pub ink: Ink }
 
+/// The box at a column of a sheet row.
+@derive(Copy)
+pub struct SheetBox { pub col: u64, pub checked: bool }
+
 /// `on` when it is the one picked.
-pub struct Line { pub bits: Vec<Bit>, pub on: bool = false }
+pub struct Line { pub bits: Vec<Bit>, pub on: bool = false, pub box: Option<SheetBox> = .None }
 
 /// A menu or a panel, over the text. A terminal draws it in its cells, and the window as a sheet
 /// that floats over them.
@@ -1073,10 +1077,11 @@ priv fn Editor.add_menu(mut e: Editor, mut out: Vec<Sheet>) {
         }
         if m.kind == .Page { page_more(b, count, mut sheet.lines[0]) }
     }
+    let view_menu = e.floating && (m.kind is .Bar { at } && at + 2 == e.bar_words().len())
     for r in 0..b.shown {
         let i = b.first + r
         if m.kind == .Page {
-            sheet.lines.push(Line { bits: page_bits(items[i], b.wide), on: i == m.pick })
+            sheet.lines.push(e.page_line(items[i], b.wide, i == m.pick))
             continue
         }
         if seeker && m.seek is .Some(s) {
@@ -1088,11 +1093,21 @@ priv fn Editor.add_menu(mut e: Editor, mut out: Vec<Sheet>) {
         let hint = if names { tail_fitted(it.hint, room / 2) } else { it.hint.clone() }
         let w = wide_of(hint)
         let folder_find = it.act is .Key { code, .. } && code == FIND_FOLDER
-        let show = w > 0 && (names || (!folder_find && b.wide > w + 20) || b.wide > w + wide_of(it.name) + 3)
-        let width = if !names { b.wide.saturating_sub(1) } else if show { room.saturating_sub(w + 1) } else { room }
-        let bits: Vec<Bit> = [Bit { col: 1, text: fitted(it.name, width), ink: .Plain }]
+        let col = if view_menu { 2 + BOX_COLS } else { 1u64 }
+        let name = it.name
+        let box: Option<SheetBox> = .None
+        if view_menu {
+            if name.starts_with("☑") || name.starts_with("☐") {
+                if b.wide > BOX_COLS { box = .Some(SheetBox { col: 1, checked: name.starts_with("☑") }) }
+                name = name[3..name.len()].trim_start().clone()
+            } else { name = name.trim_start().clone() }
+        }
+        let show = w > 0 && (names || (!folder_find && b.wide > w + 20) || b.wide > w + wide_of(name) + col + 2)
+        let width = if view_menu && show { b.wide.saturating_sub(col + w + 2) }
+            else if !names { b.wide.saturating_sub(col) } else if show { room.saturating_sub(w + 1) } else { room }
+        let bits: Vec<Bit> = [Bit { col, text: fitted(name, width), ink: .Plain }]
         if show { bits.push(Bit { col: b.wide - w - 1, text: hint, ink: .Faint }) }
-        sheet.lines.push(Line { bits, on: i == m.pick })
+        sheet.lines.push(Line { bits, on: i == m.pick, box })
     }
     if b.foot > 0 {
         let status = e.menu_status(m, count)

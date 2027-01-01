@@ -61,6 +61,7 @@ pub struct Editor {
     priv one_table_row: bool = false,
     priv table_frame: Option<(TableBlock, u64)> = .None,
     priv table_edges: Vec<TableEdge> = [],
+    priv boxes: Vec<NoteBox> = [],
     /// Pictures of the text, and the one under the line last laid out.
     pub pics: Vec<Pic> = [],
     pub pic: Option<u64> = .None,
@@ -1185,9 +1186,11 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
         // The hand may shake while it ticks a box: that selects nothing.
         if press { e.ticked = false } else if e.ticked { return }
         if press && mods & terminal.MOD_SHIFT == 0 && is_markdown(e.ext) && !e.state_at(p.line).in_fence() && lead_of(e.doc.lines[p.line]).todo is .Some(at) {
-            // The drawn box is small, so the blank after it counts. As raw text, it is `[ ]`.
-            let end = if e.formatted(p.line) { at + 4 } else { at + 3 }
-            if p.col >= at && p.col < end {
+            // In the terminal the blank after the small box counts.
+            let shown = e.formatted(p.line)
+            let end = if !e.in_window && shown { at + 4 } else { at + 3 }
+            let inside = !e.in_window || !shown || (col >= e.gutter() && col < e.text_end())
+            if p.col >= at && p.col < end && inside {
                 let _ = e.tick(p.line)
                 e.ticked = true
                 return

@@ -40,6 +40,7 @@ struct Face {
     /// The menus and panels over the text, and the words of the menu bar.
     sheets: Vec<encre.Sheet> = [],
     table_edges: Vec<encre.TableEdge> = [],
+    boxes: Vec<encre.NoteBox> = [],
     words: Vec<(u64, str, bool)> = [],
     rail: Rail = Rail {},
     titles: Titles = Titles {},
@@ -209,6 +210,7 @@ priv fn draw_body(face: Face, mut view: ui.View<u8>) {
     ui.terminal.view_pane(face.pane, mut view)
     if !face.letters.lean.text.is_empty() { view.col("lean", ui.Box.fill()) { mut view => draw_lean(face, mut view) } }
     if !face.letters.text.is_empty() { view.col("letters", ui.Box.fill()) { mut view => draw_letters(face, face.letters.text, face.pane.metrics, mut view) } }
+    if !face.boxes.is_empty() { view.stack("boxes", ui.Box.fill()) { mut view => draw_note_boxes(face, mut view) } }
     if face.moving is .Some(at) {
         view.col("cursor", ui.Box.fill()) { mut view =>
             let _ = view.paint_rect(ui.PaintRect {
@@ -285,6 +287,7 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     face.drop = editor.drop_place()
     face.places = editor.places()
     face.table_edges = editor.take_table_edges()
+    face.boxes = editor.take_boxes(std.mem.take(mut face.boxes))
     terminal.clear_rect(mut face.screen.grid, ui.tokens.Area { x: 0, y: 0, w: size.cols.to_u16(), h: 1 }, terminal.default_style())
     face.line.fit(size.cols.to_u16(), 1)
     terminal.clear(mut face.line.grid)

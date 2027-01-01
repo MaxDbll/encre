@@ -481,3 +481,34 @@ test "the palette finds the page and every setting that left the View menu" {
         assert !e.prefs.marks && e.menu is .None
     }
 }
+
+test "the window sheets give selected boxes their own place" {
+    provide { std.sys.MemFs } {
+        for window in [true, false] {
+            let e = page_in(window, 110, 40)
+            e.open_bar(e.bar_words().len() - 2)
+            let menu = upper(mut e)
+            let row = menu.lines[0].clone()
+            assert row.on
+            if window {
+                assert row.box is .Some(box) && box.checked && box.col == 1
+                assert row.bits[0].text == "Marques # *"
+                assert row.bits[0].col == 4 && menu.lines[1].bits[0].col == 4
+                e.mouse(terminal.MOUSE_PRESS, menu.left + 2, menu.top, 0, 0)
+                let after = upper(mut e).lines[0].clone()
+                assert after.on && after.box is .Some(box) && !box.checked
+            } else { assert row.box.is_none() && row.bits[0].text == "☑ Marques # *" }
+            e.open_settings()
+            go_to(mut e, "Marques # *")
+            let page = upper(mut e)
+            for line in page.lines {
+                if !line.on { continue }
+                assert line.bits[0].text == "Marques # *"
+                if window {
+                    assert line.box is .Some(box) && !box.checked && box.col + BOX_COLS == page.wide - 1
+                    assert line.bits.len() == 1
+                } else { assert line.box.is_none() && line.bits[1].text == "☑" }
+            }
+        }
+    }
+}

@@ -73,6 +73,8 @@ priv fn Editor.row_room(e: Editor) -> u64 {
     if end > gut + 2 { end - gut - 1 } else { 2u64 }
 }
 
+priv fn Swap.is_box(s: Swap) -> bool { s == .Todo || s == .Done }
+
 /// Cuts the line into pieces and rows. With display, a table can replace the source.
 fn Editor.lay(mut e: Editor, line: u64, raw: bool, display: bool = false) {
     let raw = raw
@@ -129,7 +131,10 @@ fn Editor.lay(mut e: Editor, line: u64, raw: bool, display: bool = false) {
         }
         let swap: Swap = if on && !raw { e.paints[k].swap } else { .Keep }
         let end = if swap == .Keep { s.cluster_at(at).end } else { e.paints[k].end }
-        let w: u64 = if swap == .Keep { width_at(s, at, x) } else { swap.width(e.prefs.english) }
+        let box = e.in_window && swap.is_box()
+        // Some items have no blank between the box and their text.
+        let space = box && end < n && s.byte(end) != ' ' && s.byte(end) != '\t'
+        let w: u64 = if swap == .Keep { width_at(s, at, x) } else if box { BOX_COLS + if space { 1u64 } else { 0u64 } } else { swap.width(e.prefs.english) }
         let begin = e.starts[e.starts.len() - 1]
         if !e.one_table_row && x + w > room && e.cells.len() > begin {
             let from = if cut > begin { cut } else { e.cells.len() }
@@ -140,7 +145,7 @@ fn Editor.lay(mut e: Editor, line: u64, raw: bool, display: bool = false) {
         e.cells.push(Piece { at, end, w, style, swap })
         x += w
         at = end
-        if s.byte(at - 1) == ' ' || s.byte(at - 1) == '\t' { cut = e.cells.len() }
+        if space || s.byte(at - 1) == ' ' || s.byte(at - 1) == '\t' { cut = e.cells.len() }
         // Rows under the first line up with the item's text.
         if at <= text && e.starts.len() == 1 && x <= room / 2 { e.hang = x }
     }
@@ -176,8 +181,12 @@ fn Editor.col_in_row(e: Editor, row: u64, want: u64) -> u64 {
     let i = e.starts[row]
     while i < end {
         // The end of a cut row belongs to the next one: stop on its last piece.
-        if x + e.cells[i].w > want || (!last && i + 1 == end) { return e.cells[i].at }
-        x += e.cells[i].w
+        let c: Piece = e.cells[i]
+        if x + c.w > want || (!last && i + 1 == end) {
+            if c.swap.is_box() && c.w > BOX_COLS && want >= x + BOX_COLS { return c.end }
+            return c.at
+        }
+        x += c.w
         i += 1
     }
     if end == 0 { 0 } else { e.cells[end - 1].end }
@@ -395,7 +404,7 @@ pub fn Editor.view(e: Editor) -> Option<View> {
 
 /// What the rows of a line depend on, besides its text and its picture.
 @derive(Copy, Eq)
-struct RowsFor { room: u64 = 0, marks: bool = false, english: bool = false }
+struct RowsFor { room: u64 = 0, marks: bool = false, english: bool = false, window: bool = false }
 
 /// The size a picture will have once loaded, in pixels. 0 when its file is gone or is no picture.
 struct PicSize { src: str, w: u64, h: u64 }
@@ -476,7 +485,7 @@ priv fn Editor.rows_above(mut e: Editor) -> (u64, u64) {
 /// Sees what changed since the rows were counted.
 priv fn Editor.tally_up(mut e: Editor) {
     let all = e.doc.lines.len()
-    let of = RowsFor { room: e.row_room(), marks: e.prefs.marks, english: e.prefs.english }
+    let of = RowsFor { room: e.row_room(), marks: e.prefs.marks, english: e.prefs.english, window: e.in_window }
     let other = e.tally.rows.len() != all || e.tally.ext != e.ext
     if other || e.tally.of != of || e.tally.changes != e.doc.changes {
         if other {
@@ -762,6 +771,16 @@ pub struct TableEdge { pub row: u64, pub from: u64, pub to: u64, pub top: bool }
 
 pub fn Editor.take_table_edges(mut e: Editor) -> Vec<TableEdge> { std.mem.take(mut e.table_edges) }
 
+/// The room for a box in the window, before the blank that follows it.
+pub const BOX_COLS: u64 = 2
+
+@derive(Copy)
+pub struct NoteBox { pub row: u64, pub col: u64, pub cells: u64, pub checked: bool }
+
+pub fn Editor.take_boxes(mut e: Editor, move reuse: Vec<NoteBox> = []) -> Vec<NoteBox> {
+    std.mem.replace(mut e.boxes, move reuse)
+}
+
 /// Draws the wrapped lines and answers the row under the last one.
 priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Pos, Pos)>) {
     let head = e.head()
@@ -809,6 +828,10 @@ priv fn Editor.draw_wrapped(mut e: Editor, mut g: terminal.Grid, sel: Option<(Po
                 let col = gut + from - left
                 if c.swap == .Rule {
                     for k in col..e.text_end() { let _ = terminal.put_str(mut g, k, row, c.swap.glyph(), style) }
+                } else if e.in_window && c.swap.is_box() {
+                    let cells = std.num.min(BOX_COLS, right - (from - left))
+                    e.boxes.push(NoteBox { row, col, cells, checked: c.swap == .Done })
+                    fill(mut g, col, row, cells, style)
                 } else if c.swap == .Pad {
                     fill(mut g, col, row, c.w, style)
                 } else if c.swap != .Keep {
@@ -1212,6 +1235,7 @@ pub fn Editor.draw(mut e: Editor, mut g: terminal.Grid) {
     }
     terminal.clear(mut g)
     e.table_edges.clear()
+    e.boxes.clear()
     let sel = e.range()
     let rows = e.drawn_rows()
     let head = e.head()

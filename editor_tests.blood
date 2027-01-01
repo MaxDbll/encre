@@ -631,3 +631,51 @@ test "a line feed from the terminal is Enter" {
     assert meant('j', terminal.MOD_CTRL | terminal.MOD_ALT) == (terminal.KEY_ENTER, terminal.MOD_ALT)
     assert meant('j', 0) == ('j', 0u8) && meant('k', terminal.MOD_CTRL) == ('k', terminal.MOD_CTRL)
 }
+
+test "window boxes share wrapping and hit testing with the text" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("ici\n  - [ ] Un texte assez long pour couper\n> - [x] Une citation", "n.md", 24, 12)
+        e.in_window = true
+        e.floating = true
+        e.prefs.marks = false
+        let g = terminal.new_grid(24, 12)
+        e.draw(mut g)
+        let boxes = e.take_boxes()
+        assert boxes.len() == 2 && !boxes[0].checked && boxes[1].checked
+        let box = boxes[0]
+        assert box.col == e.gutter() + 2 && box.cells == 2
+        assert terminal.cell_text(g, box.col, box.row).trim().is_empty()
+        assert terminal.cell_text(g, box.col + 3, box.row) == "U"
+        assert terminal.cell_text(g, box.col + 3, box.row + 1).trim().len() > 0
+        for offset in 0..box.cells {
+            e.mouse(terminal.MOUSE_PRESS, box.col + offset, box.row, 0, offset)
+            e.mouse(terminal.MOUSE_RELEASE, box.col + offset, box.row, 0, offset)
+            assert e.doc.lines[1].starts_with(if offset == 0 { "  - [x]" } else { "  - [ ]" })
+            assert e.cur.line == 0
+        }
+        // The space and the text belong to the editor, and the active line shows its source.
+        e.mouse(terminal.MOUSE_PRESS, box.col + 2, box.row, 0, 10)
+        assert e.cur == Pos { line: 1, col: 7 }
+        e.draw(mut g)
+        assert e.take_boxes().len() == 1
+        e.prefs.marks = true
+        e.draw(mut g)
+        assert e.take_boxes().is_empty()
+        assert screen_row(mut e, 24, 12, box.row).contains("- [ ]")
+    }
+}
+
+test "the window leaves room after a box with no space in the source" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("ici\n- [ ]Texte", "n.md", 24, 8)
+        e.in_window = true
+        e.prefs.marks = false
+        let g = terminal.new_grid(24, 8)
+        e.draw(mut g)
+        let box = e.take_boxes()[0]
+        assert terminal.cell_text(g, box.col + BOX_COLS, box.row).trim().is_empty()
+        assert terminal.cell_text(g, box.col + BOX_COLS + 1, box.row) == "T"
+        e.mouse(terminal.MOUSE_PRESS, box.col + BOX_COLS, box.row, 0, 0)
+        assert e.cur == Pos { line: 1, col: 5 } && e.doc.lines[1] == "- [ ]Texte"
+    }
+}

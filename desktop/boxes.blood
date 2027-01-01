@@ -1,0 +1,81 @@
+/// The boxes that the window draws in the text and on its sheets.
+namespace encre_desktop
+
+priv struct Tick { at: ui.Rect, ink: ui.Color }
+
+priv fn box_rect(m: ui.terminal.CellMetrics, size: f32, x: f32, y: f32, room: f32) -> ui.Rect {
+    let scale = m.scale_factor
+    let left = (x * scale).ceil() / scale
+    let right = ((x + room) * scale).floor() / scale
+    let edge = std.num.min(snap(scale, size * 8.0 / 7.0), std.num.min(right - left, m.cell_h))
+    let middle = (m.cell_h + m.ascent - m.descent) / 2.0 - size * 0.35
+    let top = std.num.clamp(middle - edge / 2.0, 0.0, m.cell_h - edge)
+    ui.Rect.new(left, snap(scale, y + top), edge, edge)
+}
+
+priv fn draw_box(mut view: ui.View<u8>, at: ui.Rect, checked: bool, outline: ui.Color, fill: ui.Color, ink: ui.Color, mut ticks: Vec<Tick>) {
+    let _ = view.paint_rect(ui.PaintRect {
+        at, radius: at.w * 0.23,
+        fill: if checked { fill } else { ui.Color.clear() },
+        border_w: if checked { 0.0 } else { std.num.max(at.w * 0.094, 1.0) },
+        border_color: outline,
+    })
+    if checked { ticks.push(Tick { at, ink }) }
+}
+
+priv fn draw_ticks(mut view: ui.View<u8>, ticks: Vec<Tick>, wide: f32, tall: f32) {
+    // A canvas has room for two strokes per tick.
+    let room = ui.canvas.CTX_STROKES / 2
+    let pass: u64 = 0
+    while pass * room < ticks.len() {
+        let first = pass * room
+        let end = std.num.min(first + room, ticks.len())
+        view.canvas_static("ticks$pass", ui.Size { w: wide, h: tall }) { mut c =>
+            for i in first..end {
+                let t: Tick = ticks[i]
+                let r = t.at
+                let a = ui.canvas.Pt.new(r.x + r.w * 0.27, r.y + r.w * 0.51)
+                let b = ui.canvas.Pt.new(r.x + r.w * 0.44, r.y + r.w * 0.68)
+                let p = ui.canvas.Pt.new(r.x + r.w * 0.74, r.y + r.w * 0.35)
+                let st = ui.canvas.StrokeStyle { width: r.w * 0.13, ink: t.ink, caps: ui.CAP_ROUND }
+                c.line(a, b, st)
+                c.line(b, p, st)
+            }
+        }
+        pass += 1
+    }
+}
+
+priv fn draw_note_boxes(face: Face, mut view: ui.View<u8>) {
+    let m = face.pane.metrics
+    let theme = face.pane.theme
+    let ticks: Vec<Tick> = []
+    for box in face.boxes {
+        let at = box_rect(m, face.size.to_f32(), col_x(m, box.col), row_y(m, box.row), box.cells.to_f32() * m.cell_w)
+        draw_box(mut view, at, box.checked, of(theme.ansi[8]), of(theme.ansi[1]), of(theme.bg), mut ticks)
+    }
+    draw_ticks(mut view, ticks, face.width, face.height + m.cell_h)
+}
+
+test "checkboxes stay inside their cells at each scale" {
+    let m = ui.terminal.CellMetrics.default_mono()
+    for scale in [1.0f32, 1.25, 2.0] {
+        m.scale_factor = scale
+        for size in [8.0f32, 10.0, 14.0, 20.0, 32.0] {
+            m.cell_w = size * 0.60
+            m.cell_h = snap(scale, size * 1.4)
+            m.ascent = size * 0.95
+            m.descent = size * 0.25
+            let x = 9.0 + m.cell_w * 5.0
+            let y = snap(scale, 12.0)
+            let at = box_rect(m, size, x, y, m.cell_w * 2.0)
+            assert at.x >= x && at.right() <= x + m.cell_w * 2.0 + 0.001
+            assert at.y >= y && at.bottom() <= y + m.cell_h
+            assert at.w == at.h && at.w >= size
+            if size == 14.0 {
+                assert at.w >= 15.0 && at.w <= 16.0
+                assert x + m.cell_w * 3.0 - at.right() >= 6.0
+            }
+        }
+    }
+}
