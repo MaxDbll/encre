@@ -10,8 +10,9 @@ const HEADINGS: Act = .Key { code: F5, mods: 0 }
 /// The columns that the text needs beside them.
 const HEADINGS_BESIDE: u64 = 50
 
-/// The headings as last read, when the text had changed `changes` times, and how wide the widest is.
-struct Outline { list: Vec<Heading> = [], read: bool = false, changes: u64 = 0, widest: Option<f32> = .None }
+/// The headings as last read, when the text had changed `changes` times, the edges of the blocks of code, and how
+/// wide the widest heading is.
+struct Outline { list: Vec<Heading> = [], fences: Vec<u64> = [], read: bool = false, changes: u64 = 0, widest: Option<f32> = .None }
 
 /// The columns kept free at the right of the text: even before the first heading, which then moves nothing.
 pub fn Editor.kept(e: Editor) -> u64 {
@@ -23,22 +24,53 @@ pub fn Editor.kept(e: Editor) -> u64 {
 pub fn Editor.heading_count(mut e: Editor) -> u64 {
     if e.kept() == 0 { return 0 }
     if !e.outline.read || e.outline.changes != e.doc.changes {
-        let list = headings(e.doc)
+        let (list, fences) = headings_and_fences(e.doc)
         list.retain(|h| !h.text.is_empty())
-        e.outline = Outline { list, read: true, changes: e.doc.changes }
+        e.outline = Outline { list, fences, read: true, changes: e.doc.changes }
     }
     e.outline.list.len()
 }
 
-/// The heading where one is: the last one at or above the cursor, or the first row while the window moves the text.
-pub fn Editor.heading_here(e: Editor) -> Option<u64> {
-    let line = if e.rolling { e.top } else { e.cur.line }
+/// Follows an edit, once made, of a text that had `had` lines: it wrote the lines `first` to `last`. In a long text,
+/// most edits leave the headings as they are, or change one: only the others have them all read again.
+fn Editor.outline_edit(mut e: Editor, first: u64, last: u64, had: u64) {
+    if !e.outline.read || e.outline.changes + 1 != e.doc.changes { return }
+    let all = e.doc.lines.len()
+    let was_last = last + had - all
+    let at = e.headings_before(first)
+    let after = e.headings_before(was_last + 1)
+    if e.outline.fences.any(|l| l >= first && l <= was_last) { return }
+    if after == at {
+        for i in first..=last { if opening(e.doc.lines[i]).0 != 0 { return } }
+    } else {
+        // One that stays a heading.
+        let (b, from, run) = opening(e.doc.lines[first])
+        if first != last || first != was_last || b != '#' { return }
+        let .Some(text) = heading_in(e.doc.lines[first], from, run) else { return }
+        if text.is_empty() { return }
+        e.outline.list[at] = Heading { line: first, level: run, text }
+        e.outline.widest = .None
+    }
+    e.outline.changes = e.doc.changes
+    if had == all { return }
+    for i in after..e.outline.list.len() { e.outline.list[i].line = e.outline.list[i].line + all - had }
+    for i in 0..e.outline.fences.len() { if e.outline.fences[i] > was_last { e.outline.fences[i] = e.outline.fences[i] + all - had } }
+}
+
+/// How many headings are above `line`.
+priv fn Editor.headings_before(e: Editor, line: u64) -> u64 {
     let (low, high) = (0u64, e.outline.list.len())
     while low < high {
         let mid = (low + high) / 2
-        if e.outline.list[mid].line <= line { low = mid + 1 } else { high = mid }
+        if e.outline.list[mid].line < line { low = mid + 1 } else { high = mid }
     }
-    if low > 0 { .Some(low - 1) } else { .None }
+    low
+}
+
+/// The heading where one is: the last one at or above the cursor, or the first row while the window moves the text.
+pub fn Editor.heading_here(e: Editor) -> Option<u64> {
+    let n = e.headings_before(if e.rolling { e.top } else { e.cur.line } + 1)
+    if n > 0 { .Some(n - 1) } else { .None }
 }
 
 /// `n` headings at most, from the one at `from`.

@@ -260,36 +260,54 @@ priv fn plain_text(text: str) -> str {
 }
 
 /// The headings of a Markdown text, but for what looks like one in a block of code.
-pub fn headings(doc: Doc) -> Vec<Heading> {
+pub fn headings(doc: Doc) -> Vec<Heading> { headings_and_fences(doc).0 }
+
+/// The same, with the lines that may open or shut a block of code.
+fn headings_and_fences(doc: Doc) -> (Vec<Heading>, Vec<u64>) {
     let out: Vec<Heading> = []
+    let fences: Vec<u64> = []
     let fence: u8 = 0
     let fence_len: u64 = 0
     for line in 0..doc.lines.len() {
-        let s: [u8] = doc.lines[line]
-        let at: u64 = 0
-        while at < s.len() && s[at] == ' ' { at += 1 }
-        if at > 3 || at == s.len() { continue }
-        let b = s[at]
-        if b != '#' && b != '`' && b != '~' { continue }
-        let end = at
-        while end < s.len() && s[end] == b { end += 1 }
-        let run = end - at
-        if b != '#' {
-            let rest = doc.lines[line][end..s.len()].trim()
-            if fence == 0 && run >= 3 && !(b == '`' && rest.contains("`")) { fence = b; fence_len = run }
+        let (b, at, run) = opening(doc.lines[line])
+        if b == '#' {
+            if fence == 0 && heading_in(doc.lines[line], at, run) is .Some(text) { out.push(Heading { line, level: run, text }) }
+        } else if b != 0 {
+            fences.push(line)
+            let rest = doc.lines[line][at + run..doc.lines[line].len()].trim()
+            if fence == 0 && !(b == '`' && rest.contains("`")) { fence = b; fence_len = run }
             else if fence == b && run >= fence_len && rest.is_empty() { fence = 0 }
-            continue
         }
-        if fence != 0 || run > 6 || (end < s.len() && s[end] != ' ' && s[end] != '\t') { continue }
-        let text = doc.lines[line][end..s.len()].trim()
-        // The `#` that may close it.
-        let stop = text.len()
-        let t: [u8] = text
-        while stop > 0 && t[stop - 1] == '#' { stop -= 1 }
-        if stop > 0 && t[stop - 1] != ' ' { stop = text.len() }
-        out.push(Heading { line, level: run, text: plain_text(text[0..stop]) })
     }
-    out
+    (out, fences)
+}
+
+/// What a line starts with when that may be a heading or the edge of a block of code: its sign, where it is and
+/// how many there are. The sign is 0 for any other line.
+fn opening(line: str) -> (u8, u64, u64) {
+    let s: [u8] = line
+    let at: u64 = 0
+    while at < s.len() && s[at] == ' ' { at += 1 }
+    if at > 3 || at == s.len() { return (0, 0, 0) }
+    let b = s[at]
+    if b != '#' && b != '`' && b != '~' { return (0, 0, 0) }
+    let end = at
+    while end < s.len() && s[end] == b { end += 1 }
+    if b != '#' && end - at < 3 { (0, 0, 0) } else { (b, at, end - at) }
+}
+
+/// The text of a heading whose `run` marks are at `at`, `None` when they make none.
+fn heading_in(line: str, at: u64, run: u64) -> Option<str> {
+    let s: [u8] = line
+    let end = at + run
+    if run > 6 || (end < s.len() && s[end] != ' ' && s[end] != '\t') { return .None }
+    let text = line[end..s.len()].trim()
+    // The `#` that may close it.
+    let stop = text.len()
+    let t: [u8] = text
+    while stop > 0 && t[stop - 1] == '#' { stop -= 1 }
+    if stop > 0 && t[stop - 1] != ' ' { stop = text.len() }
+    .Some(plain_text(text[0..stop]))
 }
 
 /// A heading as links name it: `My title, at last` is `my-title-at-last`.

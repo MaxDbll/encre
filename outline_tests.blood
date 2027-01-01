@@ -172,3 +172,40 @@ test "a heading that is taken goes on the first row, and near the end the screen
         assert e.cur.line == 114
     }
 }
+
+test "after any edit, the headings are those that a new reading finds" {
+    let rng = std.rand.seeded(7)
+    let bits = ["# ", "## Un\n", "a", "\n", "```\n", "~~~", "#", "\n\n", " ", "mot\nautre\n", "`", "```\n# b\n```\n", "### **Deux** ###"]
+    for round in 0..40u64 {
+        let e = Editor.new("# Un\n\ntexte\n\n```\n# code\n```\n\n## Deux\n\nfin", "a.md", 100, 20)
+        e.in_window = true
+        e.prefs.headings = true
+        let _ = e.heading_count()
+        for _k in 0..60u64 {
+            let line = rng.below(e.doc.lines.len())
+            let a = e.doc.clamp(Pos { line, col: rng.below(8) })
+            let pick = rng.below(6)
+            if pick == 0 { let _ = e.undo_step() }
+            else if pick == 1 { let _ = e.redo_step() }
+            else if pick == 2 { let b = e.doc.clamp(Pos { line: line + rng.below(3), col: rng.below(8) }); if a.before(b) { e.change(a, b, "", false) } }
+            else { e.change(a, a, bits[rng.below(bits.len)], false) }
+            let n = e.heading_count()
+            let all = headings(e.doc)
+            all.retain(|h| !h.text.is_empty())
+            assert n == all.len()
+            for i in 0..n { assert e.outline.list[i].line == all[i].line && e.outline.list[i].level == all[i].level && e.outline.list[i].text == all[i].text }
+        }
+        assert round < 40
+    }
+}
+
+test "an edit beside the headings of a long text does not read them again" {
+    let e = Editor.new("# Un\n\ntexte\n\n## Deux\n\nfin", "a.md", 100, 20)
+    e.in_window = true
+    e.prefs.headings = true
+    let _ = e.heading_count()
+    e.outline.list[1].text = "lu"
+    e.change(Pos { line: 2, col: 0 }, Pos { line: 2, col: 2 }, "du\nneuf ", true)
+    e.change(Pos { line: 0, col: 4 }, Pos { line: 0, col: 4 }, "s", true)
+    assert e.heading_count() == 2 && e.outline.list[0].text == "Uns" && e.outline.list[1].text == "lu" && e.outline.list[1].line == 5
+}

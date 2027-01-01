@@ -327,6 +327,7 @@ fn Editor.change(mut e: Editor, a: Pos, b: Pos, text: str, typing: bool) {
     let had = e.doc.lines.len()
     let end = e.doc.replace(a, b, text, typing)
     e.tally_edit(a.line, end.line, had)
+    e.outline_edit(a.line, end.line, had)
     e.follow_table(a, b, end, a.col == was_a && (text.starts_with("\n") || (text.is_empty() && b.line > a.line && b.col == was_b)))
     e.forget_colours(a.line)
     e.anchor = .None
@@ -1052,19 +1053,21 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
 }
 
 /// Undoes the last step. Tells where it starts and where the cursor goes.
-priv fn Editor.undo_step(mut e: Editor) -> Option<(Pos, Pos)> {
+fn Editor.undo_step(mut e: Editor) -> Option<(Pos, Pos)> {
     let steps = e.doc.undo.len()
     let had = e.doc.lines.len()
     let .Some((at, to)) = e.doc.undo_step() else { return .None }
     e.tally_edit(at.line, to.line, had)
+    e.outline_edit(at.line, to.line, had)
     for (n, from, back) in e.backs { if n == steps && from == at { return .Some((at, back)) } }
     .Some((at, to))
 }
 
-priv fn Editor.redo_step(mut e: Editor) -> Option<(Pos, Pos)> {
+fn Editor.redo_step(mut e: Editor) -> Option<(Pos, Pos)> {
     let had = e.doc.lines.len()
     let .Some((at, to)) = e.doc.redo_step() else { return .None }
     e.tally_edit(at.line, to.line, had)
+    e.outline_edit(at.line, to.line, had)
     .Some((at, to))
 }
 
