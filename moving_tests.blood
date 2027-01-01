@@ -111,6 +111,9 @@ test "each address is asked once, and the same path is written as each one was" 
 test "on Windows a path is written with `/`, and nothing leads to another drive" {
     assert written_as(true, "images\\mon%20b.png", "../images/mon b.png", false) == "../images/mon%20b.png"
     assert written_as(true, "..\\notes\\b.png", "b.png", false) == "b.png"
+    assert written_as(false, "%2E%2E/%C3%A9t%C3%A9/mon%20b.png", "../été/c d.png", false) == "%2E%2E/%C3%A9t%C3%A9/c%20d.png"
+    assert written_as(false, "a/b.png", "a/a/b.png", false) == "a/a/b.png" && written_as(false, "a/a/b.png", "a/b.png", false) == "a/b.png"
+    assert written_as(true, "..\\vieux\\b.png", "../neuf/b.png", false) == "../neuf/b.png"
     assert written_as(false, "a\\b.png", "../a\\b.png", false) == "../a\\b.png"
     assert written_as(true, "sous\\", "../sous", false) == "../sous/"
     assert is_rooted_in(true, between_in(true, "D:/notes/projet", "C:/notes/b.png"))

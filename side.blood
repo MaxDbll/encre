@@ -660,12 +660,11 @@ priv fn Editor.take_name(mut e: Editor) needs { std.sys.Fs } {
         error => { if is_gone(f.path) { e.drop_name(); e.tell_gone(f.path) } else { e.refuse(if error.kind == .Exists { e.taken(name) } else { e.t("Impossible de renommer : ${error.kind.message()}", "Could not rename: ${error.kind.message()}") }) }; return },
     }
     e.drop_name()
-    // What another move left to do had the paths of before.
-    e.mend = Mend {}
     if f.dir { e.folder_moved(f.path, to, rest) } else { e.file_moved(f.path, to) }
     let _ = e.reread_side()
     e.pick_path(to)
     e.show_pick()
+    e.start_mend(f.path, to)
 }
 
 /// Makes a folder, which the list then shows picked and folded. The text has nothing to do with it.

@@ -1,5 +1,5 @@
-/// The links that a move breaks elsewhere: those of the other notes to what moved, and those of the notes of a folder
-/// that moved to what is out of it. encre looks for them, asks once, and gives them their new path.
+/// The links that a move or a new name breaks elsewhere: those of the other notes to what moved, and those of the notes
+/// of a folder that moved to what is out of it. encre looks for them, asks once, and gives them their new path.
 namespace encre
 
 /// What went from a place to another, to follow an address as it led before.
@@ -14,6 +14,8 @@ struct Moved {
     real_root: str,
     /// Whether the disk takes `A.md` for `a.md`.
     loose: bool,
+    /// Whether it only took another name, in the same folder.
+    named: bool,
     /// The names that an address to what moved has: its own, and those of the links of the disk that led to it.
     names: Vec<str>,
     /// The folder of the note at hand, without links of the disk too, and where it was before.
@@ -46,6 +48,9 @@ priv fn in_folder(base: str, rest: str) -> str { if rest.is_empty() { base.clone
 /// The folder that holds a path, and its name there.
 priv fn parts_of(path: str) -> (str, str) { (above(path) catch { _ => "" }, std.path.file_name(path) catch { _ => "" }) }
 
+/// Whether `to` is `from` with another name, in the same folder.
+priv fn is_renamed(from: str, to: str) -> bool { parts_of(from).0 == parts_of(to).0 }
+
 priv fn is_ascii(s: str) -> bool {
     let bytes: [u8] = s
     for b in bytes { if b >= 128 { return false } }
@@ -69,7 +74,7 @@ fn Moved.new(from: str, to: str, root: str) -> Option<Moved> needs { std.sys.Fs 
     let .Some(real_root) = real_at(root) else { return .None }
     let v = Moved {
         from: from.clone(), to: to.clone(), real_from: joined(holder, old), real_to: joined(folder, new),
-        root: root.clone(), real_root, loose: is_loose(to), names: [],
+        root: root.clone(), real_root, loose: is_loose(to), named: is_renamed(from, to), names: [],
     }
     v.add_name(old)
     .Some(v)
@@ -85,6 +90,40 @@ priv fn Moved.add_name(mut v: Moved, name: str) {
     let plain: str = if name.ends_with(".md") { name[0..name.len() - 3].clone() } else { name.clone() }
     if !v.names.contains(plain) { v.names.push(plain) }
 }
+
+/// The letters with an accent, by the sign that makes them from the letter without.
+const ACCENTS: Vec<(str, str, str)> = [
+    ("\u{300}", "àèìòùǹẁỳềồầừờằ", "aeiounwyêôâươă"), ("\u{301}", "áéíóúýćńśźĺŕǵẃếốấứớắ", "aeiouycnszlrgwêôâươă"),
+    ("\u{302}", "âêîôûŷĉĝĥĵŝŵệộậ", "aeiouycghjswẹọạ"), ("\u{303}", "ãñõĩũỹẽễỗẫữỡẵ", "anoiuyeêôâươă"),
+    ("\u{304}", "āēīōū", "aeiou"), ("\u{306}", "ăĕğĭŏŭặ", "aegiouạ"), ("\u{307}", "ċėġż", "cegz"), ("\u{308}", "äëïöüÿ", "aeiouy"),
+    ("\u{309}", "ảẻỉỏủỷểổẩửởẳ", "aeiouyêôâươă"), ("\u{30a}", "åů", "au"), ("\u{30b}", "őű", "ou"), ("\u{30c}", "čďěňřšťžǎǐǒǔǧ", "cdenrstzaioug"),
+    ("\u{31b}", "ơư", "ou"), ("\u{323}", "ạẹịọụỵựợ", "aeiouyươ"), ("\u{326}", "șț", "st"), ("\u{327}", "çģķļņŗşţ", "cgklnrst"), ("\u{328}", "ąęįų", "aeiu"),
+]
+
+/// A name with each accent as a letter of its own, and no capital.
+priv fn spelled(name: str) -> str {
+    let out: str = ""
+    for c in name.lower().chars() {
+        let left = c
+        let signs: Vec<str> = []
+        // One letter may have two.
+        while left >= 128 {
+            let plain = left
+            for (sign, whole, bare) in ACCENTS {
+                let (from, to) = ([s for s in whole.chars()], [s for s in bare.chars()])
+                for i in 0..from.len() { if from[i] == plain { left = to[i]; signs.push(sign.clone()) } }
+                if left != plain { break }
+            }
+            if left == plain { break }
+        }
+        out.push(std.text.from_scalar(left))
+        for i in 0..signs.len() { out.push(signs[signs.len() - 1 - i]) }
+    }
+    out
+}
+
+/// Whether two names are the same for a disk that minds neither capitals nor how an accent is written.
+fn is_same_name(a: str, b: str) -> bool { spelled(a) == spelled(b) }
 
 /// Goes to the notes of `folder`, a path of the panel.
 fn Moved.enter(mut v: Moved, folder: str) needs { std.sys.Fs } {
@@ -123,14 +162,14 @@ priv fn Moved.real(mut v: Moved, path: str) -> Option<str> needs { std.sys.Fs } 
 }
 
 /// Whether `name` in `holder`, a folder as it was, is what moved.
-priv fn Moved.is_it(v: Moved, holder: str, name: str) -> bool needs { std.sys.Fs } {
+fn Moved.is_it(v: Moved, holder: str, name: str) -> bool needs { std.sys.Fs } {
     let (folder, old) = parts_of(v.real_from)
     if rest_of(folder, holder, v.loose) != .Some("") { return false }
     if name == old || (v.loose && std.text.eq_fold(name, old)) { return true }
     if !v.loose || is_ascii(name) { return false }
-    // An accent may be a letter of its own: the disk tells, where the name is now.
+    // An accent may be a letter of its own: the disk tells, where the name is now. It no longer can for another name.
     let (now, new) = parts_of(v.real_to)
-    if new != old { return false }
+    if !std.text.eq_fold(new, old) { return !on_windows() && is_same_name(name, old) }
     try { let id = std.sys.Fs.stat(joined(now, name))?.file_id(); id.is_some() && id == std.sys.Fs.stat(v.real_to)?.file_id() } catch { _ => false }
 }
 
@@ -187,6 +226,27 @@ priv fn Moved.leads(mut v: Moved, path: str, picture: bool) -> Option<str> needs
 
 priv fn Moved.same(v: Moved, a: Option<str>, b: str) -> bool { a is .Some(path) && rest_of(b, path, v.loose) == .Some("") }
 
+/// `path` with the new name where it had the old one, and nothing else of it changed: it comes back as it was with the
+/// name. `bare` when its last name goes without `.md`, and `short` to keep it so.
+priv fn Moved.with_name(mut v: Moved, path: str, picture: bool, bare: bool, short: bool) -> Option<str> needs { std.sys.Fs } {
+    let new = parts_of(v.real_to).1
+    let names = path.split("/").map(|n| n.clone())
+    let last = names.len()
+    while last > 0 && names[last - 1].is_empty() { last -= 1 }
+    let found = false
+    for i in 0..last {
+        let name = names[i].clone()
+        if name.is_empty() || name == "." || name == ".." { continue }
+        let .Some((holder, _)) = v.led_by(if i == 0 { "." } else { std.text.join(path.split("/").slice(0, i), "/") }, picture) else { continue }
+        if v.is_it(holder, name) { names[i] = new.clone() }
+        else if bare && i + 1 == last && v.is_it(holder, "$name.md") { names[i] = if short && new.ends_with(".md") { new[0..new.len() - 3].clone() } else { new.clone() } }
+        else { continue }
+        found = true
+    }
+    // What ends it is kept by `written_as`.
+    if found { .Some(std.text.join(names.slice(0, last), "/")) } else { .None }
+}
+
 /// The new way of the note to what `path` led to, `None` when it still leads there or never did.
 fn Moved.way(mut v: Moved, path: str, picture: bool) -> Option<str> needs { std.sys.Fs } {
     if v.only is .Some(list) && !list.contains(path) { return .None }
@@ -195,6 +255,12 @@ fn Moved.way(mut v: Moved, path: str, picture: bool) -> Option<str> needs { std.
     let went = rest_of(v.real_from, before, v.loose)
     let goal = if went is .Some(rest) { in_folder(v.real_to, rest) } else { before.clone() }
     if v.same(v.leads(path, picture), goal) { return .None }
+    if v.named {
+        // Something else may have the name without its `.md` there.
+        for short in [true, false] {
+            if v.with_name(path, picture, bare, short) is .Some(way) && v.same(v.leads(way, picture), goal) { return .Some(way) }
+        }
+    }
     // First as it is written, then by the way of the panel, then without links of the disk.
     let near = "${tidy(joined(v.was, path))}${if bare { ".md" } else { "" }}"
     if rest_of(v.from, near, v.loose) is .Some(rest) { near = in_folder(v.to, rest) }
@@ -257,6 +323,8 @@ struct Mend {
     /// What moved, and whether it is a folder.
     to: str = "",
     dir: bool = false,
+    /// Its old name, when it only took another one.
+    old: str = "",
     walk: Walk = Walk {},
     /// The links of the disk met on the way, and the next file to read.
     ways: Set<str> = Set.new<str>(),
@@ -286,12 +354,12 @@ struct Mend {
     word: str = "",
 }
 
-/// Looks for the links that broke as `from` became `to`. What another move left is given up.
+/// Looks for the links that broke as `from` became `to`, elsewhere or under another name. What another move left is given up.
 fn Editor.start_mend(mut e: Editor, from: str, to: str) needs { std.sys.Fs } {
     e.mend = Mend {}
     let root = e.side.folder.clone()
     let .Some(v) = Moved.new(from, to, root) else { return }
-    e.mend = Mend { step: .Listing, guide: .Some(Moved.guide(move v)), to: to.clone(), dir: is_folder(to), walk: Walk.start(root) }
+    e.mend = Mend { step: .Listing, guide: .Some(Moved.guide(move v)), to: to.clone(), dir: is_folder(to), old: if is_renamed(from, to) { parts_of(from).1 } else { "" }, walk: Walk.start(root) }
 }
 
 /// A key or the mouse was pressed: the question is not to come under it, and goes when it is there.
@@ -370,8 +438,9 @@ priv fn Moving.turn_to(mut g: Moving, folder: str, move only: Option<Set<str>>) 
 
 /// Opens a note to read, when it is one that may have something to put right.
 priv fn Editor.open_page(e: Editor, mut m: Mend, mut g: Moving, path: str) needs { std.sys.Fs } {
-    // The note that moved has its own right already. One that is a link is read where it is, when that is in the folder.
-    if path == m.to || m.ways.contains(path) { return }
+    // The note that moved has its own right already, unless it only took a name. One that is a link is read where it is,
+    // when that is in the folder.
+    if (path == m.to && m.old.is_empty()) || m.ways.contains(path) { return }
     let mine = e.is_mine(mut m, path)
     if !is_markdown(if mine { e.ext.clone() } else { ext_of(path) }) { return }
     let text = try { seek_text(path)? } catch {
@@ -440,9 +509,9 @@ fn Editor.mend_question(e: Editor, room: u64) -> str {
     let m = e.mend.clone()
     let name = std.path.file_name(m.to) catch { _ => m.to.clone() }
     let n = m.count()
-    let end = e.t(" a changé de place : corriger ${e.links_in(n, m.torn.len())} ? (o)ui, (n)on", " has moved: update ${e.links_in(n, m.torn.len())}? (y)es, (n)o")
-    if wide_of(name) + wide_of(end) < room { return "$name$end" }
     let short = e.t(" : corriger ${e.links_in(n, m.torn.len())} ? (o)ui, (n)on", ": update ${e.links_in(n, m.torn.len())}? (y)es, (n)o")
+    let whole = if m.old.is_empty() { "$name${e.t(" a changé de place", " has moved")}$short" } else { "${m.old}${e.t(" s'appelle maintenant ", " is now ")}$name$short" }
+    if wide_of(whole) < room { return whole }
     "${cut_to(name, room.saturating_sub(wide_of(short) + 1))}$short"
 }
 
@@ -451,8 +520,11 @@ fn Editor.mend_told(e: Editor, m: Mend) -> str {
     let name = std.path.file_name(m.to) catch { _ => m.to.clone() }
     let n = m.torn.len()
     let (start, end) = if m.inside {
-        (e.t("${many(n, "note a", "notes ont")} des liens à corriger depuis que ", "${many(n, "note has", "notes have")} links to update since "), e.t(" a changé de place", " moved"))
-    } else { (e.t("${many(n, "note mène", "notes mènent")} encore à l'ancienne place de ", "${many(n, "note still leads", "notes still lead")} to the old place of "), "") }
+        (e.t("${many(n, "note a", "notes ont")} des liens à corriger depuis que ", "${many(n, "note has", "notes have")} links to update since "), if m.old.is_empty() { e.t(" a changé de place", " moved") } else { e.t(" a changé de nom", " was renamed") })
+    } else {
+        let what = if m.old.is_empty() { e.t("à l'ancienne place de ", "to the old place of ") } else { e.t("à l'ancien nom de ", "to the old name of ") }
+        (e.t("${many(n, "note mène", "notes mènent")} encore $what", "${many(n, "note still leads", "notes still lead")} $what"), "")
+    }
     "$start${cut_to(name, std.num.max(e.cols.saturating_sub(wide_of(start) + wide_of(end) + 2), 8))}$end"
 }
 
@@ -472,7 +544,7 @@ fn Editor.mend_item(e: Editor) -> Option<Item> {
     if !(e.mend.step is .Ready | .Kept) { return .None }
     let start = if e.mend.inside { e.t("Corriger les liens de ", "Update the links of ") } else { e.t("Corriger les liens vers ", "Update the links to ") }
     .Some(Item {
-        name: "$start${cut_to(std.path.file_name(e.mend.to) catch { _ => "" }, MEND_WIDTH - 2 - wide_of(start))}", hint: "", words: "lien link corriger update deplacer move", act: .Mend,
+        name: "$start${cut_to(std.path.file_name(e.mend.to) catch { _ => "" }, MEND_WIDTH - 2 - wide_of(start))}", hint: "", words: "lien link corriger update deplacer move renommer rename", act: .Mend,
     })
 }
 
@@ -518,7 +590,7 @@ priv fn Editor.write_further(mut e: Editor, mut m: Mend) needs { std.sys.Fs } {
     e.mend_copies(mut m, mut g, true)
     let word = e.mend_done(m)
     // The menu keeps those that could not be written.
-    m = if m.failed.is_empty() { Mend { word } } else { Mend { step: .Kept, guide: .Some(g), to: m.to.clone(), dir: m.dir, torn: m.failed.clone(), inside: m.inside, word } }
+    m = if m.failed.is_empty() { Mend { word } } else { Mend { step: .Kept, guide: .Some(g), to: m.to.clone(), dir: m.dir, old: m.old.clone(), torn: m.failed.clone(), inside: m.inside, word } }
 }
 
 /// Puts the links of a note right, from what its file holds now. False when it could not be written.
@@ -570,7 +642,7 @@ priv fn Editor.mend_copies(e: Editor, mut m: Mend, mut g: Moving, write: bool) n
         // Another window still has it.
         let got = std.sys.Fs.try_lock_path(file) catch { _ => continue }
         if move got is .Some(lock) {
-            if read_copy(file) is .Some(c) && !c.path.is_empty() && is_markdown(c.ext) && c.path != m.to && real_at(c.path) is .Some(real) && is_under(root, real) {
+            if read_copy(file) is .Some(c) && !c.path.is_empty() && is_markdown(c.ext) && (c.path != m.to || !m.old.is_empty()) && real_at(c.path) is .Some(real) && is_under(root, real) {
                 let path = c.path.clone()
                 g.turn_to(above(path) catch { _ => "" }, .None)
                 let (text, n) = g.text(c.text)

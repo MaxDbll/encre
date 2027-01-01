@@ -119,7 +119,7 @@ fn Moving.address(mut m: Moving, src: str, picture: bool, angled: bool) -> Optio
     .None
 }
 
-/// Writes `way` in place of the path `old`. The names at its end that stay are left as they were written.
+/// Writes `way` in place of the path `old`. The names at its ends that stay are left as they were written.
 fn written_as(windows: bool, old: str, way: str, angled: bool) -> str {
     let raw: str = if windows { old.replace("\\", "/") } else { old.clone() }
     let end = raw.len()
@@ -135,12 +135,22 @@ fn written_as(windows: bool, old: str, way: str, angled: bool) -> str {
         from = at
         left -= 1
     }
+    let head: u64 = 0
+    let kept: u64 = 0
+    while kept < left {
+        let stop = head
+        while stop < from && raw.byte(stop) != '/' { stop += 1 }
+        if stop >= from || file_address_in(windows, raw[head..stop]) != names[kept] { break }
+        head = stop + 1
+        kept += 1
+    }
     let out: str = ""
-    for i in 0..left {
-        if i > 0 { out.push("/") }
+    out.push(raw[0..head])
+    for i in kept..left {
+        if i > kept { out.push("/") }
         out.push(name_address(names[i], angled))
     }
-    if left > 0 && from < end { out.push("/") }
+    if kept < left && from < end { out.push("/") }
     out.push(raw[from..raw.len()])
     // Without its folder, a name may look like `mailto:`.
     if has_scheme(out) { out.replace(":", "%3A") } else { out }

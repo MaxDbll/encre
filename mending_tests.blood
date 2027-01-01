@@ -104,7 +104,70 @@ test "a picture, a name to rewrite, and something else that takes the old place 
         assert m.text("[a](japon.md)").0 == "[a](voyages/japon.md)"
         // Another name, as for a rename.
         assert to_and_fro("/h/n/plan.md", "/h/n/projet.md", "/h/n", "[a](plan.md) [b](plan#x)") == ("[a](projet.md) [b](projet#x)", 2, "[a](plan.md) [b](plan#x)")
-        assert to_and_fro("/h/n/recettes", "/h/n/cuisine", "/h/n/recettes", "[a](../recettes/pain.md) [b](../plan.md)").0 == "[a](pain.md) [b](../plan.md)"
+        assert to_and_fro("/h/n/recettes", "/h/n/cuisine", "/h/n/recettes", "[a](../recettes/pain.md) [b](../plan.md)").0 == "[a](../cuisine/pain.md) [b](../plan.md)"
+    }
+}
+
+test "after another name only this name changes in an address, and it comes back with it" {
+    provide { std.sys.MemFs } {
+        shelf()
+        for (from, to, folder, was, now) in [
+            ("japon.md", "tokyo.md", "/h/n", "[japon.md](japon.md) [b](./japon) [c](<japon.md#japon> \"japon\") [d](japon#nara) ![e|40](voyages/../japon.md)", "[japon.md](tokyo.md) [b](./tokyo) [c](<tokyo.md#japon> \"japon\") [d](tokyo#nara) ![e|40](voyages/../tokyo.md)"),
+            ("japon.md", "tokyo.md", "/h/n/voyages", "[a](../japon.md) [b](%2E%2E/japon) [c](..//japon.md)\r", "[a](../tokyo.md) [b](%2E%2E/tokyo) [c](..//tokyo.md)\r"),
+            ("photo.png", "vue.png", "/h/n/voyages", "![a|300](../photo.png \"x\") [b](../photo.png)", "![a|300](../vue.png \"x\") [b](../vue.png)"),
+            ("recettes", "cuisine", "/h/n", "[a](recettes/pain.md) [b](recettes/sucre/tarte#fin) [c](recettes/) [d](./recettes)", "[a](cuisine/pain.md) [b](cuisine/sucre/tarte#fin) [c](cuisine/) [d](./cuisine)"),
+            ("recettes", "cuisine", "/h/n/recettes", "[a](../recettes/pain.md) [b](../plan.md) [c](sucre/tarte.md) ![d](../recettes/../recettes/pain.md)", "[a](../cuisine/pain.md) [b](../plan.md) [c](sucre/tarte.md) ![d](../cuisine/../cuisine/pain.md)"),
+            ("recettes", "cuisine", "/h/n/recettes/sucre", "[a](../../recettes/pain) [b](../pain.md)", "[a](../../cuisine/pain) [b](../pain.md)"),
+            ("voyages/2026", "voyages/en 27", "/h/n/recettes", "[a](../voyages/2026/mai.md) [b](<../voyages/2026/mai.md>)", "[a](../voyages/en%2027/mai.md) [b](<../voyages/en 27/mai.md>)"),
+            ("mon été.md", "l'hiver (2) #1, 100%: fin.md", "/h/n", "[a](mon%20%C3%A9t%C3%A9.md) [b](<mon été.md>)", "[a](l'hiver%20%282%29%20%231,%20100%25%3A%20fin.md) [b](<l'hiver %282%29 %231, 100%25%3A fin.md>)"),
+            ("japon.md", "Japon.md", "/h/n", "[a](japon.md) [b](japon#x)", "[a](Japon.md) [b](Japon#x)"),
+            ("recettes", "Recettes", "/h/n/recettes", "[a](../recettes/pain.md)", "[a](../Recettes/pain.md)"),
+        ] {
+            if on_windows() && to.contains(":") { continue }
+            let (new, _, old) = to_and_fro("/h/n/$from", "/h/n/$to", folder, was)
+            if new != now { dbg(new.clone()); dbg(now.clone()) }
+            assert new == now
+            // What is written in another way comes back with its usual letters.
+            let back = was.replace("%C3%A9", "é")
+            if old != back { dbg(old.clone()) }
+            assert old == back
+        }
+    }
+}
+
+test "after another name: another extension, and links that led nowhere or still lead there" {
+    provide { std.sys.MemFs } {
+        shelf()
+        assert to_and_fro("/h/n/japon.md", "/h/n/japon.txt", "/h/n", "[a](japon) [b](japon.md) [c](japon#x)") == ("[a](japon.txt) [b](japon.txt) [c](japon.txt#x)", 3, "[a](japon.md) [b](japon.md) [c](japon.md#x)")
+        // The new name was that of dead links.
+        for (from, to, same) in [
+            ("japon.md", "tokyo.md", "[a](tokyo.md) [b](tokyo) ![c](tokyo.md) [d](./tokyo.md#x)"), ("recettes", "cuisine", "[a](cuisine/pain.md) [b](cuisine) [c](cuisine/absent.md)"),
+            ("japon.md", "Japon.md", "[a](Japon.md) [b](Japon)"), ("japon.md", "tokyo.md", "`[a](japon.md)` [b](japon.txt) [c](/h/n/japon.md) [d](https://a.fr/japon.md) [e](#japon.md)"),
+        ] {
+            let (new, n, _) = to_and_fro("/h/n/$from", "/h/n/$to", "/h/n", same)
+            if new != same { dbg(new.clone()) }
+            assert new == same && n == 0
+        }
+        // `tokyo` is a folder: the note needs its `.md`.
+        put("/h/n/tokyo/a.md", "x")
+        assert to_and_fro("/h/n/japon.md", "/h/n/tokyo.md", "/h/n", "[a](japon) [b](tokyo)").0 == "[a](tokyo.md) [b](tokyo)"
+    }
+}
+
+test "an accent written in two ways is the same name, where the disk minds neither that nor capitals" {
+    for (a, b) in [("été.md", "e\u{301}te\u{301}.md"), ("ÉTÉ", "été"), ("Việt", "Vie\u{323}\u{302}t"), ("façade", "fac\u{327}ade"), ("ặ ộ ợ", "a\u{323}\u{306} o\u{323}\u{302} o\u{31b}\u{323}")] { assert is_same_name(a, b) && is_same_name(b, a) }
+    for (a, b) in [("été", "ete"), ("été", "èté"), ("a", "b"), ("ß", "ss")] { assert !is_same_name(a, b) }
+    for (_, whole, bare) in ACCENTS { assert [c for c in whole.chars()].len() == [c for c in bare.chars()].len() }
+    provide { std.sys.MemFs } {
+        shelf()
+        let m = gone("/h/n/mon été.md", "/h/n/mon hiver.md", "/h/n")
+        let .Some(v) = std.mem.take(mut m.after) else { assert false; return }
+        let other = "[a](mon%20e\u{301}te\u{301}.md)"
+        assert !v.is_it("/h/n", "mon e\u{301}te\u{301}.md")
+        v.loose = true
+        assert v.is_it("/h/n", "mon e\u{301}te\u{301}.md") == !on_windows() && v.may(other) && !v.is_it("/h/n", "mon hiver.md") && v.is_it("/h/n", "MON ÉTÉ.md")
+        m = Moved.guide(move v)
+        assert m.text("$other [b](mon%20hiver.md)").0 == (if on_windows() { "$other [b](mon%20hiver.md)" } else { "[a](mon%20hiver.md) [b](mon%20hiver.md)" })
     }
 }
 
