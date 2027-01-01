@@ -1,0 +1,150 @@
+namespace encre
+
+priv fn moving(note: str, into: str) -> Moving needs { std.sys.Fs } {
+    Moving.new(note, above(note) catch { _ => "/" }, into) ?? Moving { note: note.clone(), own: "", into: into.clone(), real_note: "", real_own: "", real_into: "" }
+}
+
+/// What a text becomes once its note goes from `/h/notes` to `into`, then back.
+priv fn there_and_back(text: str, into: str) -> (str, u64, str) needs { std.sys.Fs } {
+    let m = moving("/h/notes/note.md", into)
+    let (new, n) = m.text(text)
+    std.sys.Fs.rename("/h/notes/note.md", "$into/note.md") catch { _ => {} }
+    let b = moving("$into/note.md", "/h/notes")
+    let (old, _) = b.text(new)
+    std.sys.Fs.rename("$into/note.md", "/h/notes/note.md") catch { _ => {} }
+    (new, n, old)
+}
+
+priv fn tree() needs { std.sys.Fs } {
+    for path in ["/h/notes/note.md", "/h/notes/photo.png", "/h/notes/plan.md", "/h/notes/mon image.png", "/h/notes/a(1).png", "/h/notes/images/b.png", "/h/notes/projet/plan.md", "/h/notes/projet/plus/loin.md", "/h/haut.md", "/h/notes/été.md"] { put(path, "x") }
+}
+
+test "the links of a note lead where they led from its new folder, and back as they were" {
+    provide { std.sys.MemFs } {
+        tree()
+        for (was, now) in [
+            ("![a](photo.png)", "![a](../photo.png)"),
+            ("![a|400](photo.png \"titre (1)\") et [b]( plan.md 'x' ).", "![a|400](../photo.png \"titre (1)\") et [b]( ../plan.md 'x' )."),
+            ("[plan](plan) [plan](plan.md#la-suite) [plan](plan#un%20titre)", "[plan](../plan) [plan](../plan.md#la-suite) [plan](../plan#un%20titre)"),
+            ("![](mon%20image.png) ![](<mon image.png>) ![](mon image.png)", "![](../mon%20image.png) ![](<../mon image.png>) ![](../mon image.png)"),
+            ("![](a\\(1\\).png) ![](a(1).png) ![](a%281%29.png)", "![](a\\(1\\).png) ![](../a(1).png) ![](../a%281%29.png)"),
+            ("[dedans](projet/plan.md) [loin](projet/plus/loin.md) [dossier](images/) [le même](images)", "[dedans](plan.md) [loin](plus/loin.md) [dossier](../images/) [le même](../images)"),
+            ("[haut](../haut.md) [ét](%C3%A9t%C3%A9.md) [ét](été.md)", "[haut](../../haut.md) [ét](../%C3%A9t%C3%A9.md) [ét](../été.md)"),
+            ("[moi](note.md) [moi](note#fin) [moi](./note.md) [moi](#fin)", "[moi](note.md) [moi](note#fin) [moi](./note.md) [moi](#fin)"),
+            ("[![x](photo.png)](plan.md) [![x](photo.png)](https://a.fr)", "[![x](../photo.png)](../plan.md) [![x](../photo.png)](https://a.fr)"),
+            ("| a | [b](plan.md) |\r", "| a | [b](../plan.md) |\r"),
+        ] {
+            let (new, n, old) = there_and_back(was, "/h/notes/projet")
+            if new != now { dbg(new.clone()); dbg(now.clone()) }
+            assert new == now && (n > 0) == (was != now)
+            if old != was { dbg(old.clone()) }
+            assert old == was
+        }
+        // Each one, as it is counted.
+        assert there_and_back("[a](plan.md) ![b](photo.png)\n\n[c](plan.md)", "/h/notes/projet").1 == 3
+    }
+}
+
+test "what leads nowhere, elsewhere than in a file, or is code stays byte for byte" {
+    provide { std.sys.MemFs } {
+        tree()
+        for same in [
+            "[a](absent.md) ![b](absent.png) [c]() [d](<>) [e](../../../haut.md)",
+            "[a](/h/notes/plan.md) ![b](file:///h/notes/photo.png) [c](FILE:///h/notes/plan.md)",
+            "[a](https://a.fr/plan.md) [b](mailto:plan.md) ![c](http://a.fr/photo.png) [d](//plan.md) [e](sh:plan.md)",
+            "`[a](plan.md)` ``![b](photo.png) ` `` \\[c](plan.md) [d] (plan.md) [e][plan.md]",
+            "```\n[a](plan.md)\n```", "~~~md\n![a](photo.png)\n```\n[a](plan.md)\n~~~", "- x\n    ```\n    [a](plan.md)\n    ```", "\u{feff}```\n[a](plan.md)\n```\n",
+            "plan.md photo.png <plan.md>", "[a](plan.md", "[a](%00plan.md) [b](plan.md%00) [c](%)", "",
+        ] {
+            let (new, n, _) = there_and_back(same, "/h/notes/projet")
+            if new != same { dbg(new.clone()) }
+            assert new == same && n == 0
+        }
+        assert there_and_back("\u{feff}```\n[a](plan.md)\n```\r\n[a](plan.md)\n\n", "/h/notes/projet").0 == "\u{feff}```\n[a](plan.md)\n```\r\n[a](../plan.md)\n\n"
+        assert there_and_back("\u{feff}![a](photo.png)", "/h/notes/projet").0 == "\u{feff}![a](../photo.png)"
+        let long = "${std.text.repeat("x", LINK_LINE)}[a](plan.md)"
+        assert there_and_back(long, "/h/notes/projet").1 == 0
+    }
+}
+
+test "folders with odd names, a note that hides another and a folder that has its name" {
+    provide { std.sys.MemFs } {
+        tree()
+        put("/h/notes/a`b [c] (d) | 10:30 #5 100%/x.md", "x")
+        put("/h/notes/a`b [c] (d) | 10:30 #5 100%/y:z.md", "x")
+        let odd = "/h/notes/a`b [c] (d) | 10:30 #5 100%"
+        // Away from there, each of these signs is written so that encre reads it back.
+        put("$odd/note.md", "x")
+        let m = moving("$odd/note.md", "/h/notes/projet")
+        let (new, n) = m.text("un ` seul, [a](x.md), [![i](x.md)](./y:z.md) et [b](<x.md>)")
+        let way = "../a%60b%20%5Bc%5D%20%28d%29%20%7C%2010%3A30%20%235%20100%25"
+        assert n == 4 && new == "un ` seul, [a]($way/x.md), [![i]($way/x.md)]($way/y:z.md) et [b](<${way.replace("%20", " ")}/x.md>)"
+        for w in written_in(new) { assert real_at(tidy(joined("/h/notes/projet", path_of_address(new[w.from..w.to])))).is_some() }
+        // Back beside it, `y:z.md` is no scheme.
+        put("/h/notes/projet/retour.md", "x")
+        let b = moving("/h/notes/projet/retour.md", odd)
+        put("/h/notes/a b/mailto:z.md", "x")
+        let c = moving("/h/notes/projet/retour.md", "/h/notes/a b")
+        assert c.text("[a](../a%20b/mailto:z.md)").0 == "[a](mailto%3Az.md)"
+        assert b.text("[a](${way}/x.md)").0 == "[a](x.md)"
+        // In the new folder, `note` is a folder.
+        put("/h/notes/recettes/note/x.md", "x")
+        assert there_and_back("[moi](note#a) [moi](note.md)", "/h/notes/recettes").0 == "[moi](note.md#a) [moi](note.md)"
+        // A picture with a `#`, and a page of another.
+        put("/h/notes/a#b.png", "x")
+        put("/h/notes/doc.pdf", "x")
+        assert there_and_back("![](a#b.png) ![](doc.pdf#page=2) [x](a#b.png)", "/h/notes/projet").0 == "![](../a#b.png) ![](../doc.pdf#page=2) [x](a#b.png)"
+        // The folder it goes in, and the one it leaves.
+        assert there_and_back("[a](projet) [b](projet/) [c](.) [d](./) [e](..)", "/h/notes/projet").0 == "[a](.) [b](./) [c](..) [d](../) [e](../..)"
+    }
+}
+
+test "each address is asked once, and the same path is written as each one was" {
+    provide { std.sys.MemFs } {
+        tree()
+        let m = moving("/h/notes/note.md", "/h/notes/projet")
+        let _ = m.text("[a](plan.md) ![a](plan.md) [b](plan.md#x) [c](<plan.md>) [d](absent.md)\n[d](absent.md) [a](plan.md)")
+        assert m.ways.len() == 2
+    }
+}
+
+test "on Windows a path is written with `/`, and nothing leads to another drive" {
+    assert written_as(true, "images\\mon%20b.png", "../images/mon b.png", false) == "../images/mon%20b.png"
+    assert written_as(true, "..\\notes\\b.png", "b.png", false) == "b.png"
+    assert written_as(false, "a\\b.png", "../a\\b.png", false) == "../a\\b.png"
+    assert written_as(true, "sous\\", "../sous", false) == "../sous/"
+    assert is_rooted_in(true, between_in(true, "D:/notes/projet", "C:/notes/b.png"))
+    assert between_in(true, "c:/notes/projet", "C:/notes/b.png") == "../b.png"
+}
+
+test "through linked folders the new address leads to the same file, for encre and for the disk" {
+    if on_windows() { return }
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-liens")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let top = slashed(std.sys.Fs.resolve(temp.path())?)
+        for folder in ["notes/projet", "ailleurs/loin/fond", "notes/sous"] { std.sys.Fs.make_dir_all("$top/$folder")? }
+        for file in ["notes/note.md", "notes/photo.png", "notes/plan.md", "ailleurs/loin/c.png", "ailleurs/haut.png", "haut.png"] { std.sys.write_text("$top/$file", file)? }
+        std.sys.Fs.symlink("$top/ailleurs/loin/fond", "$top/notes/lien")?
+        std.sys.Fs.symlink("$top/notes", "$top/court")?
+        let text = "![a](photo.png)\n[b](plan)\n![c](lien/../c.png)\n![h](../haut.png)\n[m](note.md)"
+        // In a folder that is a link, from a folder that is one, and both.
+        for (from, into) in [("notes", "notes/lien"), ("court", "court/projet"), ("court", "court/lien"), ("court", "notes/projet"), ("notes", "notes/projet")] {
+            let m = moving("$top/$from/note.md", "$top/$into")
+            let (new, n) = m.text(text)
+            let (was, now) = (text.split("\n"), new.split("\n"))
+            for i in 0..4u64 {
+                let (a, b) = (written_in(was[i])[0], written_in(now[i])[0])
+                let (old, src) = (was[i][a.from..a.to].clone(), now[i][b.from..b.to].clone())
+                // As `load_picture` and `follow_link` do.
+                let (x, y) = if a.picture { (picture_path("$top/$from/note.md", old), picture_path("$top/$into/note.md", src)) } else { ("${tidy(joined("$top/$from", old))}.md", "${tidy(joined("$top/$into", src))}.md") }
+                if real_at(y).is_none() { dbg(into.clone()); dbg(src.clone()) }
+                assert real_at(y).is_some() && real_at(x) == real_at(y)
+            }
+            assert now[4] == was[4] && n == 4
+        }
+        // The open text by another way to its folder: the panel's own way makes the short address.
+        let m = Moving.new("$top/notes/note.md", "$top/court", "$top/notes/projet") ?? moving("", "")
+        assert m.text("![a](photo.png) [m](note)").0 == "![a](../photo.png) [m](note)"
+    }
+}

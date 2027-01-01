@@ -58,7 +58,7 @@ priv fn Editor.is_apart(e: Editor, line: u64) -> bool {
 
 /// Lays `line` out as it shows. A divider is a line with the marks shown too, and keeps the rows of
 /// its marks, so that the text below stays in place.
-priv fn Editor.lay_shown(mut e: Editor, line: u64) {
+fn Editor.lay_shown(mut e: Editor, line: u64) {
     e.lay(line, !e.formatted(line), true)
     if !e.prefs.marks || e.one_table_row || !e.is_apart(line) || e.paints.len() != 1 || e.paints[0].swap != .Rule { return }
     let p: Paint = e.paints[0]

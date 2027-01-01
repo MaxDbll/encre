@@ -556,47 +556,32 @@ priv fn PictureRename.address(r: PictureRename, full: str, src: str) -> Option<s
 
 /// Changes Markdown destinations in prose too. A code span stays as it was.
 priv fn PictureRename.line(r: PictureRename, full: str, line: str) -> str needs { std.sys.Fs } {
-    let s: [u8] = line
     let out: str = ""
     let from: u64 = 0
-    let i: u64 = 0
-    while i < s.len() {
-        let b = s[i]
-        if b == '\\' { i += 2; continue }
-        if b == '`' {
-            i = after_code(line, i).0
-            continue
+    for w in written_in(line) {
+        let .Some(address) = r.address(full, line[w.from..w.to]) else { continue }
+        if w.picture {
+            out.push(line[from..w.open + 1])
+            out.push(r.label(line[w.open + 1..w.middle].clone()))
+            from = w.middle
         }
-        if b != '[' { i += 1; continue }
-        let .Some((mid, end)) = link_from(line, i) else { i += 1; continue }
-        let (a, b_end) = address_range(line[mid + 2..end])
-        let first = mid + 2 + a
-        let last = mid + 2 + b_end
-        let label = line[i + 1..mid]
-        let image = i > 0 && s[i - 1] == '!'
-        let new_address = r.address(full, line[first..last])
-        let new_label = label.clone()
-        if image && new_address.is_some() {
-            let bar = label.rfind("|") catch { _ => label.len() }
-            let width = label[bar..label.len()]
-            let alt = if bar < label.len() && (std.num.parse_u64(width[1..width.len()]) ?? 0) > 0 { label[0..bar].clone() } else { label.clone() }
-            if alt == r.old_stem || alt == markdown_label(r.old_stem) {
-                new_label = "${markdown_label(r.new_stem)}${label[alt.len()..label.len()]}"
-            } else if alt == r.old_name || alt == markdown_label(r.old_name) {
-                new_label = "${markdown_label(r.new_name)}${label[alt.len()..label.len()]}"
-            }
-        } else if !image && label.contains("[") {
-            new_label = r.line(full, label)
-        }
-        out.push(line[from..i + 1])
-        out.push(new_label)
-        out.push(line[mid..first])
-        out.push(new_address ?? line[first..last].clone())
-        from = last
-        i = end + 1
+        out.push(line[from..w.from])
+        out.push(address)
+        from = w.to
     }
     out.push(line[from..line.len()])
     out
+}
+
+/// The name of a picture in the text, when it is the one of its file, follows it. Its width stays.
+priv fn PictureRename.label(r: PictureRename, label: str) -> str {
+    let bar = label.rfind("|") catch { _ => label.len() }
+    let width = label[bar..label.len()]
+    let alt = if bar < label.len() && (std.num.parse_u64(width[1..width.len()]) ?? 0) > 0 { label[0..bar].clone() } else { label.clone() }
+    let rest = label[alt.len()..label.len()]
+    if alt == r.old_stem || alt == markdown_label(r.old_stem) { "${markdown_label(r.new_stem)}$rest" }
+    else if alt == r.old_name || alt == markdown_label(r.old_name) { "${markdown_label(r.new_name)}$rest" }
+    else { label.clone() }
 }
 
 priv fn valid_picture_name(stem: str) -> bool {

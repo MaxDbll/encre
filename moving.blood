@@ -1,0 +1,261 @@
+/// The links of a note that goes to another folder: the addresses written from its folder get a new path, and
+/// still lead where they led. Nothing else of its text changes.
+namespace encre
+
+/// A note that goes to another folder.
+struct Moving {
+    /// The note, and the folder its addresses start from: the window may have another way to it.
+    note: str,
+    own: str,
+    /// The folder it goes in.
+    into: str,
+    /// The same, without links of the disk.
+    real_note: str,
+    real_own: str,
+    real_into: str,
+    /// The new way to each path met, so that the disk is asked once. `None` for one that stays.
+    ways: Map<str, Option<str>> = Map.new<str, Option<str>>(),
+}
+
+/// Where an address leads, and the same without links of the disk. A note may be named without its `.md`.
+priv struct Place { at: str, real: str, bare: bool }
+
+/// An address that changes: the bytes `from..to` of a line become `text`.
+struct Change { line: u64, from: u64, to: u64, text: str }
+
+/// What is really at `path`, `None` for nothing.
+priv fn real_at(path: str) -> Option<str> needs { std.sys.Fs } {
+    let real = std.sys.Fs.resolve(path) catch { _ => return .None }
+    // It answers for a name that is not there too.
+    let _ = std.sys.Fs.stat(real) catch { _ => return .None }
+    .Some(slashed(real))
+}
+
+fn Moving.new(note: str, own: str, into: str) -> Option<Moving> needs { std.sys.Fs } {
+    let .Some(real_note) = real_at(note) else { return .None }
+    let .Some(real_own) = real_at(own) else { return .None }
+    let .Some(real_into) = real_at(into) else { return .None }
+    .Some(Moving { note: note.clone(), own: own.clone(), into: into.clone(), real_note, real_own, real_into })
+}
+
+/// Where `path` leads from the folder of the note, as encre goes there: for a link the `..` are taken from the path
+/// as it is written, and for a picture by the disk.
+priv fn Moving.place(m: Moving, path: str, picture: bool) -> Option<Place> needs { std.sys.Fs } {
+    let holder = above(m.note) catch { _ => return .None }
+    let near = tidy(joined(holder, path))
+    let plain = tidy(joined(m.own, path))
+    for bare in [false, true] {
+        let end = if bare { ".md" } else { "" }
+        if "$near$end" == m.note || "$plain$end" == joined(m.own, std.path.file_name(m.note) catch { _ => "" }) { return .Some(Place { at: m.note.clone(), real: m.real_note.clone(), bare }) }
+    }
+    let tries: Vec<(str, bool)> = [(plain.clone(), false), ("$plain.md", true)]
+    if path.contains("..") {
+        let disk = (joined(m.own, path), false)
+        if picture { tries = [disk, (plain.clone(), false), ("$plain.md", true)] } else { tries.push(disk) }
+    }
+    for (path, bare) in tries {
+        let .Some(real) = real_at(path) else { continue }
+        // By the way of the panel first: it is the one to the new folder.
+        for at in [near.clone(), plain.clone()] {
+            let whole = if bare { "$at.md" } else { at.clone() }
+            if whole == path || real_at(whole) == .Some(real.clone()) { return .Some(Place { at: at.clone(), real, bare }) }
+        }
+        return .Some(Place { at: real.clone(), real, bare: false })
+    }
+    .None
+}
+
+/// The way to a place from the new folder. `None` when there is none, as to another drive.
+priv fn Moving.way_to(m: Moving, p: Place, picture: bool) -> Option<str> needs { std.sys.Fs } {
+    if p.real == m.real_note {
+        let name = std.path.file_name(m.note) catch { _ => return .None }
+        if !p.bare || !name.ends_with(".md") { return .Some(name) }
+        let stem = name[0..name.len() - 3].clone()
+        // Something else may have that name there.
+        return .Some(if real_at(joined(m.into, stem)).is_some() { name } else { stem })
+    }
+    let end = if p.bare { ".md" } else { "" }
+    let way = between(m.into, p.at)
+    if m.into != m.real_into && real_at("${joined(m.real_into, way)}$end") != .Some(p.real.clone()) {
+        // The new folder is a link: its `..` are not those of the path.
+        let other = between(m.real_into, p.real)
+        if picture || real_at(tidy(joined(m.into, other))) == .Some(p.real.clone()) { way = other }
+    }
+    if is_rooted(way) { .None } else { .Some(way) }
+}
+
+/// The new way to `path`, `None` when it stays as it is.
+priv fn Moving.way(mut m: Moving, path: str, picture: bool) -> Option<str> needs { std.sys.Fs } {
+    let key = if picture && (path.contains("..") || m.into != m.real_into) { "!$path" } else { ":$path" }
+    if m.ways.lookup(key) is .Some(way) { return way }
+    let way: Option<str> = .None
+    if m.place(path, picture) is .Some(p) { way = m.way_to(p, picture) }
+    if way == .Some(tidy(path)) { way = .None }
+    m.ways.insert(key, way.clone())
+    way
+}
+
+/// What an address of the note becomes, `None` when it stays as it is.
+fn Moving.address(mut m: Moving, src: str, picture: bool, angled: bool) -> Option<str> needs { std.sys.Fs } {
+    if has_scheme(src) { return .None }
+    let cut = src.find("#") catch { _ => src.len() }
+    // The name of a picture may have a `#`.
+    let ends: Vec<u64> = if picture && cut < src.len() { [src.len(), cut] } else { [cut] }
+    for end in ends {
+        let path = path_of_address(src[0..end])
+        if path.is_empty() || is_rooted(path) { continue }
+        if m.way(path, picture) is .Some(way) { return .Some("${written_as(on_windows(), src[0..end], way, angled)}${src[end..src.len()]}") }
+    }
+    .None
+}
+
+/// Writes `way` in place of the path `old`. The names at its end that stay are left as they were written.
+fn written_as(windows: bool, old: str, way: str, angled: bool) -> str {
+    let raw: str = if windows { old.replace("\\", "/") } else { old.clone() }
+    let end = raw.len()
+    while end > 0 && raw.byte(end - 1) == '/' { end -= 1 }
+    let names = way.split("/")
+    let left = names.len()
+    let from = end
+    while left > 0 && from > 0 {
+        let stop = if from == end { end } else { from - 1 }
+        let at = stop
+        while at > 0 && raw.byte(at - 1) != '/' { at -= 1 }
+        if file_address_in(windows, raw[at..stop]) != names[left - 1] { break }
+        from = at
+        left -= 1
+    }
+    let out: str = ""
+    for i in 0..left {
+        if i > 0 { out.push("/") }
+        out.push(name_address(names[i], angled))
+    }
+    if left > 0 && from < end { out.push("/") }
+    out.push(raw[from..raw.len()])
+    // Without its folder, a name may look like `mailto:`.
+    if has_scheme(out) { out.replace(":", "%3A") } else { out }
+}
+
+/// A name in an address, without what would end it, a row of a table or the text of a link around it.
+priv fn name_address(name: str, angled: bool) -> str {
+    let out = picture_address(name).replace(":", "%3A").replace("\\", "%5C").replace("`", "%60").replace("\"", "%22")
+        .replace("[", "%5B").replace("]", "%5D").replace("|", "%7C").replace("\n", "%0A").replace("\r", "%0D")
+    if angled { out.replace("%20", " ") } else { out }
+}
+
+/// The addresses of a text that change, in its order.
+fn Moving.changes(mut m: Moving, lines: Vec<str>) -> Vec<Change> needs { std.sys.Fs } {
+    let out: Vec<Change> = []
+    let (fence, len) = (0u8, 0u64)
+    for i in 0..lines.len() {
+        let line: view str = lines[i]
+        let was = fence
+        // The mark that may start a file hides no fence.
+        let (now, size) = fence_past(if i == 0 && line.starts_with("\u{feff}") { line[3..line.len()].clone() } else { line.to_owned() }, fence, len)
+        fence = now
+        len = size
+        if was != 0 || now != 0 || line.len() > LINK_LINE || !line.contains("](") { continue }
+        for w in written_in(line) {
+            let angled = w.from > 0 && line.byte(w.from - 1) == '<'
+            if m.address(line[w.from..w.to].clone(), w.picture, angled) is .Some(text) { out.push(Change { line: i, from: w.from, to: w.to, text }) }
+        }
+    }
+    out
+}
+
+/// The line `line` with its changes, which are among `changes` from `at` on. Where the next ones start.
+priv fn changed_line(line: str, changes: Vec<Change>, i: u64, at: u64) -> (str, u64) {
+    let out: str = ""
+    let from: u64 = 0
+    let k = at
+    while k < changes.len() && changes[k].line == i {
+        out.push(line[from..changes[k].from])
+        out.push(changes[k].text)
+        from = changes[k].to
+        k += 1
+    }
+    out.push(line[from..line.len()])
+    (out, k)
+}
+
+/// A whole text with its new addresses, and how many there are. The ends of its lines stay as they are.
+fn Moving.text(mut m: Moving, text: str) -> (str, u64) needs { std.sys.Fs } {
+    let lines = split_lines(text)
+    let changes = m.changes(lines)
+    if changes.is_empty() { return (text.clone(), 0) }
+    let out: str = ""
+    let k: u64 = 0
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        if k < changes.len() && changes[k].line == i {
+            let (line, next) = changed_line(lines[i], changes, i, k)
+            out.push(line)
+            k = next
+        } else { out.push(lines[i]) }
+    }
+    (out, changes.len())
+}
+
+/// Where a place of the text is after the changes. In an address, it stays as far from its end.
+priv fn place_after(changes: Vec<Change>, at: Pos) -> Pos {
+    let (more, less) = (0u64, 0u64)
+    for c in changes {
+        if c.line < at.line { continue }
+        if c.line > at.line || at.col <= c.from { break }
+        if at.col < c.to { return Pos { line: at.line, col: c.from + more - less + c.text.len().saturating_sub(c.to - at.col) } }
+        more += c.text.len()
+        less += c.to - c.from
+    }
+    Pos { line: at.line, col: at.col + more - less }
+}
+
+/// Gives the text its new addresses, as one change to undo. The cursor, what is selected and what shows stay on
+/// the same words, and the pictures that show are not read again.
+fn Editor.take_addresses(mut e: Editor, changes: Vec<Change>) {
+    if changes.is_empty() { return }
+    let (cur, anchor, want, skip, rolled) = (e.cur, e.anchor, e.want, e.skip, e.is_rolled())
+    let top = e.top
+    // What the first row starts with, when it is not the start of its line.
+    let (start, rows) = (0u64, 0u64)
+    if skip > 0 && e.wraps() && top < e.doc.lines.len() {
+        e.lay_shown(top)
+        rows = e.starts.len()
+        if skip < rows { start = e.cells[e.starts[skip]].at }
+    }
+    let first = changes[0].line
+    let last = changes[changes.len() - 1].line
+    let text: str = ""
+    let shown: Vec<(str, str)> = []
+    let k: u64 = 0
+    for i in first..=last {
+        if i > first { text.push("\n") }
+        let (line, next) = changed_line(e.doc.lines[i], changes, i, k)
+        if next > k && picture_in(e.doc.lines[i]) is .Some(old) && picture_in(line) is .Some(new) && old != new { shown.push((old, new)) }
+        text.push(line)
+        k = next
+    }
+    let hand = std.mem.take(mut e.table_hand)
+    let seen = e.table_seen == e.doc.changes
+    let end = e.doc.line_end(last)
+    e.change(Pos { line: first, col: 0 }, end, text, false)
+    e.backs.push((e.doc.undo.len(), Pos { line: first, col: 0 }, cur))
+    // The Markdown table at hand is where it was.
+    e.table_hand = move hand
+    e.table_lines = .None
+    if seen { e.table_seen = e.doc.changes }
+    for (old, new) in shown {
+        for i in 0..e.pics.len() { if e.pics[i].src == old { e.pics[i].src = new.clone() } }
+        for i in 0..e.tally.sizes.len() { if e.tally.sizes[i].src == old { e.tally.sizes[i].src = new.clone() } }
+    }
+    e.go(place_after(changes, cur), false)
+    if e.cur == cur { e.want = want }
+    if anchor is .Some(a) { e.anchor = .Some(e.doc.clamp(place_after(changes, a))) }
+    e.top = top
+    e.skip = skip
+    if rows > 0 {
+        e.lay_shown(top)
+        // Or it is in the picture under it.
+        e.skip = if skip < rows { e.spot(place_after(changes, Pos { line: top, col: start }).col).0 } else { skip - rows + e.starts.len() }
+    }
+    if rolled { e.rolled = .Some(e.cur) }
+}

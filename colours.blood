@@ -193,6 +193,17 @@ priv fn run_len(s: [u8], at: u64, b: u8) -> u64 {
     i - at
 }
 
+/// The open fence after `line`, its character and its length, when it was this one before. 0 for none.
+fn fence_past(line: str, fence: u8, len: u64) -> (u8, u64) {
+    let s: [u8] = line
+    let at = blank_len(line)
+    if at == s.len() || (s[at] != '`' && s[at] != '~') { return (fence, len) }
+    let run = run_len(s, at, s[at])
+    let rest = line[at + run..s.len()].trim()
+    if fence == 0 && run >= 3 && !rest.contains("`") { return (s[at], run) }
+    if fence == s[at] && run >= len && rest.is_empty() { (0, 0) } else { (fence, len) }
+}
+
 /// Paints a Markdown line, or answers false for code inside a fence.
 priv fn Colours.markdown_line(mut c: Colours, line: str, mut out: Vec<Paint>) -> bool {
     let s: [u8] = line
@@ -202,12 +213,12 @@ priv fn Colours.markdown_line(mut c: Colours, line: str, mut out: Vec<Paint>) ->
     let quoted = c.quote
     c.quote = c.fence == 0 && at < n && s[at] == '>'
     if !c.quote { c.alert = .None }
-    if at < n && (s[at] == '`' || s[at] == '~') {
-        let run = run_len(s, at, s[at])
-        let rest = line[at + run..n].trim()
-        if c.fence == 0 && run >= 3 && !rest.contains("`") {
-            c.fence = s[at]
-            c.fence_len = run
+    let (fence, run) = fence_past(line, c.fence, c.fence_len)
+    if fence != c.fence {
+        c.fence = fence
+        c.fence_len = run
+        if fence != 0 {
+            let rest = line[at + run..n].trim()
             let end = std.text.find_byte_in(rest, 0, rest.len(), ' ')
             let name: str = rest[0..end].clone()
             c.code = syntax.start(lang_of_ext(name))
@@ -216,11 +227,8 @@ priv fn Colours.markdown_line(mut c: Colours, line: str, mut out: Vec<Paint>) ->
             if at + run < n { out.push(Paint { start: at + run, end: n, style: faint }) }
             return true
         }
-        if c.fence == s[at] && run >= c.fence_len && rest.is_empty() {
-            c.fence = 0
-            out.push(Paint { start: 0, end: n, style: faint, swap: .Hide })
-            return true
-        }
+        out.push(Paint { start: 0, end: n, style: faint, swap: .Hide })
+        return true
     }
     if c.fence != 0 { return false }
     if at >= n { return true }

@@ -76,6 +76,33 @@ priv fn address_range(inside: str) -> (u64, u64) {
     (a, a + t.len())
 }
 
+/// A link or a picture of a line: where its `[` and its `]` are, and its address without its angle brackets.
+@derive(Copy)
+struct Written { open: u64, middle: u64, from: u64, to: u64, picture: bool }
+
+/// Those of a line, but for its code spans, in the order of their addresses: what is in the text of a link comes first.
+fn written_in(line: str) -> Vec<Written> {
+    let s: [u8] = line
+    let out: Vec<Written> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s[i]
+        if b == '\\' { i += 2; continue }
+        if b == '`' { i = after_code(line, i).0; continue }
+        if b != '[' { i += 1; continue }
+        let .Some((middle, end)) = link_from(line, i) else { i += 1; continue }
+        let picture = i > 0 && s[i - 1] == '!'
+        let at = i + 1
+        if !picture && line[at..middle].contains("[") {
+            for w in written_in(line[at..middle].clone()) { out.push(Written { open: w.open + at, middle: w.middle + at, from: w.from + at, to: w.to + at, picture: w.picture }) }
+        }
+        let (a, z) = address_range(line[middle + 2..end])
+        out.push(Written { open: i, middle, from: middle + 2 + a, to: middle + 2 + z, picture })
+        i = end + 1
+    }
+    out
+}
+
 priv fn address_in(inside: str) -> str {
     let (a, b) = address_range(inside)
     inside[a..b].clone()
