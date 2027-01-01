@@ -4,6 +4,10 @@ namespace encre
 /// A file opened lately, and where the cursor was in it.
 pub struct Recent { pub path: str, pub at: Pos }
 
+/// A folder worked in lately. A `base` was chosen, and the panel goes back to it for the files under it.
+@derive(Eq)
+struct RecentFolder { path: str, base: bool }
+
 /// What waits for the text to be saved or given up.
 pub enum Next {
     Quit,
@@ -532,7 +536,7 @@ fn Editor.list_recents(mut e: Editor) needs { std.sys.Fs } {
         if r.path == e.full || !is_there(r.path) { continue }
         list.push(Item { name: e.short(r.path), hint: "", words: "", act: .RecentFile, path: r.path.clone() })
     }
-    for path in e.recent_folders() {
+    for RecentFolder { path, .. } in e.recent_folders() {
         if (e.side.shown && path == e.side.folder) || !is_folder(path) { continue }
         let name = if path == e.home { "~" } else { e.short(path) }
         list.push(Item { name: if name.ends_with("/") { name } else { "$name/" }, hint: "", words: "", act: .Folder, path: path.clone() })
@@ -598,35 +602,67 @@ fn Editor.clear_recents(mut e: Editor) needs { std.sys.Fs } {
     if is_there(file) { write_list(file, "") }
 }
 
-/// The folders worked in lately, one path a line. They have their own file: an older encre would take them for files.
-fn Editor.recent_folders(e: Editor) -> Vec<str> needs { std.sys.Fs } {
-    let out: Vec<str> = []
+/// The folders worked in lately, one path a line, after a `* ` for a base. They have their own file: an older
+/// encre would take them for files.
+fn Editor.recent_folders(e: Editor) -> Vec<RecentFolder> needs { std.sys.Fs } {
+    let out: Vec<RecentFolder> = []
     let text = std.sys.Fs.read_text(e.beside_recents("folders")) catch { _ => return out }
     for l in text.split("\n") {
         if out.len() >= MOST_RECENT_FOLDERS { break }
-        if is_rooted(l) && !out.contains(l) { out.push(l.clone()) }
+        let base = l.starts_with("* ")
+        let path = if base { l[2..l.len()].clone() } else { l.clone() }
+        if is_rooted(path) && !out.any(|f| f.path == path) { out.push(RecentFolder { path, base }) }
     }
     out
 }
 
-/// Which folder to note: the one just chosen, whatever it is. Else, for the file just opened, the one the
-/// panel works in when the file is under it, or the file's own. The user's own folder and those above hold
-/// too much to work in: the file's own goes before them, and they are never noted for a file.
-fn Editor.folder_to_note(e: Editor) -> Option<str> {
-    if !e.chosen.is_empty() { return .Some(e.chosen.clone()) }
-    let top = e.side.folder.clone()
-    let folder = if !top.is_empty() && !e.is_wide(top) && is_under(top, e.full) { top } else { above(e.full) catch { _ => return .None } }
-    if e.is_wide(folder) { .None } else { .Some(folder) }
+/// The base that holds the open file: the one of the panel, else the deepest. The user's own folder and those
+/// above hold too much to be one. With `rows`, only one where the file has a row.
+fn Editor.base_of(e: Editor, rows: bool) -> Option<str> needs { std.sys.Fs } {
+    if e.path.is_empty() { return .None }
+    let list = e.recent_folders()
+    if !e.chosen.is_empty() { list.push(RecentFolder { path: e.chosen.clone(), base: true }) }
+    let best = ""
+    for f in list {
+        if !f.base || e.is_wide(f.path) || !is_under(f.path, e.full) || (rows && e.way_from(f.path) is .None) || !is_folder(f.path) { continue }
+        if f.path == e.side.folder { return .Some(f.path.clone()) }
+        if f.path.len() > best.len() { best = f.path.clone() }
+    }
+    if best.is_empty() { .None } else { .Some(best) }
 }
 
-/// Puts `folder` at the head of the recent ones.
-priv fn Editor.note_folder(e: Editor, folder: str) needs { std.sys.Fs } {
+/// Which folder to note: the one just chosen, whatever it is, as a base. Else, for the file just opened, its
+/// base. Without one, the folder the panel works in when the file is under it, or the file's own. The user's own
+/// folder and those above hold too much to work in: the file's own goes before them, and they are never noted
+/// for a file.
+fn Editor.folder_to_note(e: Editor) -> Option<RecentFolder> needs { std.sys.Fs } {
+    if !e.chosen.is_empty() { return .Some(RecentFolder { path: e.chosen.clone(), base: true }) }
+    if e.base_of(false) is .Some(path) { return .Some(RecentFolder { path, base: true }) }
+    let top = e.side.folder.clone()
+    let path = if !top.is_empty() && !e.is_wide(top) && is_under(top, e.full) { top } else { above(e.full) catch { _ => return .None } }
+    if e.is_wide(path) { .None } else { .Some(RecentFolder { path, base: false }) }
+}
+
+/// Puts `new` at the head of the recent folders. A base stands for those under it that were noted by themselves.
+priv fn Editor.note_folder(e: Editor, new: RecentFolder) needs { std.sys.Fs } {
+    if new.path.contains("\n") { return }
     // Another window may have changed the list.
     let was = e.recent_folders()
-    if folder.contains("\n") || (!was.is_empty() && was[0] == folder) { return }
-    let text = "$folder\n"
-    let count: u64 = 1
-    for path in was { if path != folder && count < MOST_RECENT_FOLDERS { text.push("$path\n"); count += 1 } }
+    let covers = new.base && !e.is_wide(new.path)
+    let list: Vec<RecentFolder> = [new.clone()]
+    for f in was {
+        if f.path == new.path { if f.base { list[0].base = true } }
+        else if f.base || !covers || !is_under(new.path, f.path) { list.push(f.clone()) }
+    }
+    if list.len() > MOST_RECENT_FOLDERS {
+        // The oldest noted by itself goes first, then the oldest base.
+        let out = list.len() - 1
+        for i in 1..list.len() { if !list[i].base { out = i } }
+        let _ = list.remove(out) catch { _ => return }
+    }
+    if list == was { return }
+    let text = ""
+    for f in list { text.push("${if f.base { "* " } else { "" }}${f.path}\n") }
     write_list(e.beside_recents("folders"), text)
 }
 

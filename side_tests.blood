@@ -327,12 +327,12 @@ test "a recent folder shows in the panel, and the text stays" {
         assert e.menu is .None && e.prompt is .None && e.path == "/h/notes/idees.md" && e.is_unsaved() && body(e).starts_with("neuf ")
         // The text, opened from elsewhere, does not take its place.
         e.remember()
-        assert folders_kept() == "/h/ailleurs\n/h/notes\n"
+        assert folders_kept() == "* /h/ailleurs\n/h/notes\n"
         // Chosen, the user's own folder is noted too.
         e.ask_folder()
         write_keys(mut e, "~\n")
         e.remember()
-        assert folders_kept() == "/h\n/h/ailleurs\n/h/notes\n"
+        assert folders_kept() == "* /h\n* /h/ailleurs\n/h/notes\n"
     }
 }
 
@@ -345,14 +345,14 @@ test "the folder noted is the one the panel works in" {
         e.start_side()
         assert folders_kept() == "none"
         e.remember()
-        assert folders_kept() == "/h/notes\n"
+        assert folders_kept() == "* /h/notes\n"
         // A file under it, then one elsewhere.
         open_from(mut e, "/h/notes/projet/plan.md")
         e.remember()
-        assert folders_kept() == "/h/notes\n"
+        assert folders_kept() == "* /h/notes\n"
         open_from(mut e, "/h/ailleurs/autre.md")
         e.remember()
-        assert folders_kept() == "/h/ailleurs\n/h/notes\n"
+        assert folders_kept() == "/h/ailleurs\n* /h/notes\n"
         // From the user's own folder or above, a file notes its own, and none when it is right there.
         put("/h/seul.md", "x")
         e.ask_folder()
@@ -372,6 +372,116 @@ test "the folder noted is the one the panel works in" {
         click(mut e, "autre.md")
         e.remember()
         assert e.side.folder == "/" && folders_kept() == "/h/ailleurs\n/h/notes\n"
+    }
+}
+
+test "a file under a base shows there, whatever way it opens" {
+    provide { std.sys.MemFs } {
+        let e = notes(100)
+        put("/h/notes/projet/plan.md", "[loin](plus/loin.md)")
+        put("/h/notes/.git/x/a.md", "x")
+        put("/h/state/recents", "0:0 /h/notes/projet/plus/loin.md\n")
+        put("/h/state/folders", "* /h/notes\n")
+        let deep = "~/notes ▾projet/ ▾plus/ [loin.md] plan.md ▸recettes/ Courses.md idees.md photo.png"
+        // Nothing is read for the panel until it shows.
+        e.leave(.Open { path: "/h/notes/projet/plus/loin.md", heading: "", recent: true })
+        assert e.side.folder.is_empty()
+        e.key(F4, 0)
+        assert shelf_text(e).replace(">", "") == deep
+        // From elsewhere: a recent one, then by the list of Open.
+        open_from(mut e, "/h/ailleurs/autre.md")
+        assert shelf_text(e) == "~/ailleurs [autre.md]"
+        e.key('r', CTRL)
+        write_keys(mut e, "loin\n")
+        assert shelf_text(e) == deep
+        open_from(mut e, "/h/ailleurs/autre.md")
+        e.key('o', CTRL)
+        e.paste_any("/h/notes/projet/plan.md")
+        e.key(terminal.KEY_ENTER, 0)
+        assert shelf_text(e) == "~/notes ▾projet/ ▸plus/ [plan.md] ▸recettes/ Courses.md idees.md photo.png"
+        // A link, then a click, also from the user's own folder.
+        e.follow_link("plus/loin.md")
+        assert shelf_text(e) == deep
+        click(mut e, "idees.md")
+        assert shelf_text(e) == "~/notes ▾projet/ ▾plus/ loin.md plan.md ▸recettes/ Courses.md [idees.md] photo.png"
+        e.side = SidePanel { shown: true, folder: "/h", open: ["/h/notes", "/h/notes/projet"] }
+        let _ = e.reread_side()
+        click(mut e, "plan.md")
+        assert shelf_text(e).starts_with("~/notes ▾projet/")
+        // Under a folder that has no row, as without a base. The base is noted all the same.
+        open_from(mut e, "/h/notes/.git/x/a.md")
+        assert shelf_text(e) == "~/notes/.git/x [a.md]"
+        e.remember()
+        assert folders_kept() == "* /h/notes\n"
+        // The window starts with a file.
+        let f = in_window("/h/notes/projet/plus/loin.md")
+        let _ = rows_of(mut f, 100, 24)
+        f.prefs.folder = true
+        f.start_side()
+        assert shelf_text(f) == deep
+    }
+}
+
+test "of two bases, the one that shows stays, else the deepest" {
+    provide { std.sys.MemFs } {
+        let e = notes(100)
+        put("/h/state/folders", "* /h/notes\n* /h\n* /h/notes/projet\n* /h/notes/projet/parti\n")
+        e.key(F4, 0)
+        assert e.side.folder == "/h/notes"
+        open_from(mut e, "/h/notes/projet/plus/loin.md")
+        assert e.side.folder == "/h/notes"
+        e.remember()
+        assert folders_kept().starts_with("* /h/notes\n")
+        open_from(mut e, "/h/ailleurs/autre.md")
+        // The user's own folder is no base to go to.
+        assert shelf_text(e) == "~/ailleurs [autre.md]"
+        e.remember()
+        open_from(mut e, "/h/notes/projet/plus/loin.md")
+        assert shelf_text(e) == "~/notes/projet ▾plus/ [loin.md] plan.md"
+        e.remember()
+        assert folders_kept().starts_with("* /h/notes/projet\n/h/ailleurs\n* /h/notes\n* /h\n")
+        open_from(mut e, "/h/notes/idees.md")
+        assert e.side.folder == "/h/notes"
+        // One that is gone counts for nothing.
+        std.sys.Fs.rename("/h/notes/projet", "/h/notes/autre")?
+        open_from(mut e, "/h/ailleurs/autre.md")
+        open_from(mut e, "/h/notes/autre/plan.md")
+        assert e.side.folder == "/h/notes"
+        let f = in_window("/h/notes/projet/neuf.md")
+        let _ = rows_of(mut f, 100, 24)
+        f.key(F4, 0)
+        assert f.side.folder == "/h/notes" && !f.side.lost
+    }
+}
+
+test "a base stands for the folders under it, and goes last from the list" {
+    provide { std.sys.MemFs } {
+        let _ = notes(100)
+        put("/h/state/folders", "/h/notes/projet\n* /h/notes/recettes\n/h/ailleurs\n/h/notesbis\n")
+        let e = in_window("/h/notes")
+        e.remember()
+        assert folders_kept() == "* /h/notes\n* /h/notes/recettes\n/h/ailleurs\n/h/notesbis\n"
+        // Another window opens a file there, and knows the base at once.
+        let f = in_window("/h/notes/projet/plus/loin.md")
+        f.remember()
+        assert folders_kept().starts_with("* /h/notes\n* /h/notes/recettes\n")
+        // The user's own folder leaves those under it.
+        let g = in_window("/h")
+        g.remember()
+        assert folders_kept() == "* /h\n* /h/notes\n* /h/notes/recettes\n/h/ailleurs\n/h/notesbis\n"
+        // The oldest noted by itself goes first, then the oldest base, never the one just noted.
+        let all: Vec<str> = []
+        for name in ["a", "b", "c", "d"] {
+            put("/$name/x.md", "x")
+            let w = in_window("/$name")
+            w.remember()
+            all.push(folders_kept())
+        }
+        assert all[0] == "* /a\n* /h\n* /h/notes\n* /h/notes/recettes\n/h/ailleurs\n"
+        assert all[1] == "* /b\n* /a\n* /h\n* /h/notes\n* /h/notes/recettes\n" && all[3] == "* /d\n* /c\n* /b\n* /a\n* /h\n"
+        let w = in_window("/h/ailleurs/autre.md")
+        w.remember()
+        assert folders_kept() == "/h/ailleurs\n* /d\n* /c\n* /b\n* /a\n"
     }
 }
 

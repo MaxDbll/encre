@@ -1703,10 +1703,12 @@ test "the folders of the files opened are noted, but for the user's own and thos
 test "a broken list of folders is no trouble, and Windows keeps its drives" {
     provide { std.sys.MemFs } {
         put("/h/b/a.md", "x")
-        put("/h/state/folders", "\nrien\n3:2 /h/b\n/h/b\n/h/b\nC:/Mes notes/été\n//serveur/part/n\n")
+        put("/h/state/folders", "\nrien\n3:2 /h/b\n/h/b\n/h/b\nC:/Mes notes/été\n* //serveur/part/n\n*/h/c\n* rien\n")
         let e = open_at("/h/b/a.md")
         let drive: Vec<str> = if on_windows() { ["/h/b", "C:/Mes notes/été", "//serveur/part/n"] } else { ["/h/b", "//serveur/part/n"] }
-        assert e.recent_folders() == drive
+        let read: Vec<str> = []
+        for f in e.recent_folders() { read.push(f.path.clone()); assert f.base == (f.path == "//serveur/part/n") }
+        assert read == drive
         let odd: [u8] = b"\xff\xfe/h\n"
         write_file("/h/state/folders", odd, 0o600)?
         e.key('r', CTRL)
@@ -1716,7 +1718,8 @@ test "a broken list of folders is no trouble, and Windows keeps its drives" {
         e.home = "C:/Users/Zoé"
         for (path, folder) in [("C:/a.md", ""), ("C:/Users/a.md", ""), ("C:/Users/Zoé/a.md", ""), ("C:/Users/Zoé/n/a.md", "C:/Users/Zoé/n"), ("D:/n/a.md", "D:/n")] {
             e.full = path.clone()
-            assert (e.folder_to_note() ?? "") == folder
+            let noted = if e.folder_to_note() is .Some(f) { f.path.clone() } else { "" }
+            assert noted == folder
         }
     }
 }
@@ -1753,7 +1756,7 @@ test "in a terminal, a recent folder opens the list of its files" {
         write_keys(mut e, "\n")
         assert e.menu is .Some(m) && m.kind == .Files && e.folder == "/h/mes notes" && e.path == "/h/a.md" && !e.side.shown
         e.remember()
-        assert folders_kept().starts_with("/h/mes notes\n/srv\n")
+        assert folders_kept().starts_with("* /h/mes notes\n/srv\n")
         write_keys(mut e, "\n")
         assert e.path == "/h/mes notes/été.md"
         e.remember()

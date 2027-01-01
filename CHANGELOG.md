@@ -6,7 +6,7 @@ What each version brings. The programs are on the [releases page](https://github
 
 - Search the folder from Edit or with Ctrl+F twice, then open a match on its line.
 - Type part of a file or folder name in Ctrl+O to find notes in subfolders.
-- Ctrl+R lists the last folders too, under the recent files.
+- Ctrl+R lists the last folders too, under the recent files. The panel goes back to the one you chose for every file under it.
 - **A file changed by another program** (a sync, git, another editor) shows its new text by itself. When you have unsaved changes, encre lets you choose between the two texts.
 
 ## 0.9.0 (2026-12-31)

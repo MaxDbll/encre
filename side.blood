@@ -82,7 +82,10 @@ priv fn Editor.add_rows(mut e: Editor, folder: str, deep: u64, mut out: Vec<Entr
 /// Reads the folder again, when the panel shows. Whether something changed.
 pub fn Editor.reread_side(mut e: Editor) -> bool needs { std.sys.Fs } {
     if !e.side.shown { return false }
-    if e.side.folder.is_empty() { e.side.folder = e.here() }
+    if e.side.folder.is_empty() {
+        e.side.folder = e.base_of(true) ?? e.here()
+        e.side.open = e.way_from(e.side.folder) ?? []
+    }
     let told = e.note.clone()
     let was = e.side.lost
     let rows: Vec<Entry> = []
@@ -198,30 +201,47 @@ fn Editor.go_folder(mut e: Editor, folder: str) needs { std.sys.Fs } {
 
 priv fn Editor.no_folder(e: Editor, path: str) -> str { e.t("Ce dossier n'existe pas : ${e.short(path)}", "No such folder: ${e.short(path)}") }
 
-/// The window has taken a file: the panel keeps its folder when the file is under it, else it shows
-/// the file's. The folders on the way unfold, but not from the user's own folder or above, which hold too
+/// The folders from `top` down to the open file. None when the name of one starts with a dot: it has no row there.
+fn Editor.way_from(e: Editor, top: str) -> Option<Vec<str>> {
+    let way: Vec<str> = []
+    let up = e.full.clone()
+    while !top.is_empty() && up != top && is_under(top, up) {
+        if (std.path.file_name(up) catch { _ => "" }).starts_with(".") && up != e.full { return .None }
+        up = above(up) catch { _ => break }
+        if up != top { way.push(up.clone()) }
+    }
+    .Some(way)
+}
+
+/// The window has taken a file: the panel goes to its base and unfolds down to it. Without a base, it
+/// keeps its folder when the file is under it, else it shows the file's. The folders on the way unfold, but not from the user's own folder or above, which hold too
 /// much to work in: the file's folder shows then too. So it does for a `recent` file that was not in the
 /// list already. Over the text, it has done its work.
 fn Editor.side_follows(mut e: Editor, recent: bool) needs { std.sys.Fs } {
     e.drop_name()
     e.side.keys = false
-    let top = e.side.folder.clone()
-    let way: Vec<str> = []
-    let up = e.full.clone()
-    // Up to the folder shown. One whose name starts with a dot has no row there.
-    let hidden = false
-    while !top.is_empty() && up != top && is_under(top, up) {
-        if (std.path.file_name(up) catch { _ => "" }).starts_with(".") && up != e.full { hidden = true }
-        up = above(up) catch { _ => break }
-        if up != top && !e.side.open.contains(up) { way.push(up.clone()) }
+    // Until it has a folder, it looks for one when it first shows.
+    let base: Option<str> = if e.side.folder.is_empty() { .None } else { e.base_of(true) }
+    let based = base.is_some()
+    let moved = false
+    if base is .Some(folder) && folder != e.side.folder {
+        e.side = SidePanel { shown: e.side.shown, folder }
+        moved = true
     }
-    let wide = e.is_wide(top)
-    let own = above(e.full) catch { _ => top_of(e.full) }
-    let leaves = !way.is_empty() || (recent && wide && own != top)
-    let moved = !top.is_empty() && (hidden || !is_under(top, e.full) || (leaves && (wide || recent)))
-    if moved { e.side = SidePanel { shown: e.side.shown, folder: own } }
+    let top = e.side.folder.clone()
+    let down = e.way_from(top)
+    let hidden = down is .None
+    let way: Vec<str> = []
+    for path in down ?? [] { if !e.side.open.contains(path) { way.push(path.clone()) } }
+    if !based {
+        let wide = e.is_wide(top)
+        let own = above(e.full) catch { _ => top_of(e.full) }
+        let leaves = !way.is_empty() || (recent && wide && own != top)
+        moved = !top.is_empty() && (hidden || !is_under(top, e.full) || (leaves && (wide || recent)))
+        if moved { e.side = SidePanel { shown: e.side.shown, folder: own } }
+    }
     if e.cols < SIDE_BESIDE { e.side.shown = false }
-    if !moved { e.side.open.append_cloned(way) }
+    if based || !moved { e.side.open.append_cloned(way) }
     if moved || !way.is_empty() { let _ = e.reread_side() }
     e.find_open()
 }

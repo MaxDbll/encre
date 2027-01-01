@@ -327,7 +327,7 @@ updates = tell
 - `language`: `en` or `fr`
 - `updates`: `tell`, `install` or `off`
 
-The last 10 files, with the place of the cursor, are kept in `~/.local/state/encre/recents` (on Windows, `%LOCALAPPDATA%\encre\recents`). The last 5 folders are in `folders`, beside it. Ctrl+R lists them under the files: choosing one shows it in the folder panel, or lists its files in a terminal. "Clear this list" there empties both.
+The last 10 files, with the place of the cursor, are kept in `~/.local/state/encre/recents` (on Windows, `%LOCALAPPDATA%\encre\recents`). The last 5 folders are in `folders`, beside it. Ctrl+R lists them under the files: choosing one shows it in the folder panel, or lists its files in a terminal. The panel goes back to a folder you chose, other than your home folder, for every file under it, subfolders too. "Clear this list" there empties both.
 
 The colours of `encre-window` are in `window/kitty.conf`, after blood-lang.org. In any other terminal, encre uses the colours of that terminal.
 
