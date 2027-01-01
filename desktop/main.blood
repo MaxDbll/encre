@@ -498,6 +498,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let tip_was = tip_shown(face.tip)
         for index in 0..count {
             let event = sized(events[index], std.os.target())
+            mouse.hear_ctrl(event, std.os.macos())
             tip_event(mut face, editor, mouse, event, now)
             if mouse.on_rail(mut editor, mut face, event, now) { continue }
             if event.kind == ui.engine.EV_DOWN && by_titles(editor, face, event.a.to_f32() / 16.0, event.b.to_f32() / 16.0) && face.typing.must_settle(event) {
@@ -655,7 +656,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let fades = light != face.rail.light || was_on != face.rail.on
         face.rail.light = light
         let veils = face.titles.step(now, editor.prefs.glide)
-        set_pointer(mut mouse, editor, face, mut window)
+        set_pointer(mut mouse, mut editor, face, mut window)
         let edged = mouse.cursor == .ResizeEW
         let lines = edged != face.edged
         face.edged = edged

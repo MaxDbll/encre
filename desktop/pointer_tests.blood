@@ -71,6 +71,63 @@ test "the pointer is a hand over a box, for as far as a press ticks it" {
     }
 }
 
+test "with Ctrl the pointer is a hand over a link, for as far as a press opens it" {
+    provide { std.sys.MemFs } {
+        for marks in [false, true] {
+            let face = pointer_face()
+            let text = "# Titre\n\nVoir [ce lien](#titre) ici.\n\n| a | b |\n|---|---|\n| [x](#titre) | y |\n\nfin"
+            let e = encre.Editor.new(text, "a.md", 80, 30)
+            e.in_window = true
+            e.prefs.width = 0
+            e.prefs.marks = marks
+            e.draw(mut face.screen.grid)
+            let m = face.pane.metrics
+            let mouse = Mouse {}
+            let seen: u64 = 0
+            for row in 1..12u64 {
+                for col in 0..60u64 {
+                    mouse.x = m.pad_x + (col.to_f32() + 0.5) * m.cell_w
+                    mouse.y = m.pad_y + (row.to_f32() + 0.5) * m.cell_h
+                    mouse.ctrl = false
+                    let bare = pointer_of(mouse, mut e, face)
+                    assert bare == pointer_at(e, face, mouse.x, mouse.y) && bare != .Pointer
+                    mouse.ctrl = true
+                    let hand = pointer_of(mouse, mut e, face) == .Pointer
+                    if bare != .Text { assert !hand; continue }
+                    // A link leads to the title, and any other press to the line under the mouse.
+                    e.key(terminal.KEY_END, terminal.MOD_CTRL)
+                    e.mouse(terminal.MOUSE_PRESS, col, row, terminal.MOD_CTRL, 0)
+                    e.mouse(terminal.MOUSE_RELEASE, col, row, terminal.MOD_CTRL, 0)
+                    assert hand == (e.cur.line == 0 && row > 1)
+                    if hand { seen += 1 }
+                    e.key(terminal.KEY_END, terminal.MOD_CTRL)
+                    e.draw(mut face.screen.grid)
+                }
+            }
+            assert seen >= 8
+            // Not while something is asked or one selects.
+            mouse.selecting = true
+            assert pointer_of(mouse, mut e, face) == .Text
+        }
+    }
+}
+
+test "Ctrl is followed while the mouse rests" {
+    let mouse = Mouse {}
+    let event = ui.engine.HostEvent { kind: ui.engine.EV_MODS, mods: 0, a: 0, b: 0, t_ns: 0 }
+    // 1 is Ctrl, or Cmd on macOS, where 8 is Ctrl. 2 is Shift.
+    for (bits, mac, on) in [(1u32, false, true), (1, true, true), (8, true, true), (2, false, false), (0, false, false)] {
+        mouse.ctrl = !on
+        mouse.hear_ctrl(ui.engine.HostEvent { mods: bits, ..event }, mac)
+        assert mouse.ctrl == on
+    }
+    mouse.hear_ctrl(ui.engine.HostEvent { mods: 1, ..event }, false)
+    mouse.hear_ctrl(ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, ..event }, false)
+    assert mouse.ctrl
+    mouse.hear_ctrl(ui.engine.HostEvent { kind: ui.engine.EV_BLUR, ..event }, false)
+    assert !mouse.ctrl
+}
+
 test "the pointer over a prompt and a typing menu" {
     provide { std.sys.MemFs } {
         let face = pointer_face()

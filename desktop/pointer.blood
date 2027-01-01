@@ -6,12 +6,23 @@ priv fn selection_press(editor: encre.Editor, face: Face, event: ui.engine.HostE
         pointer_at(editor, face, event.a.to_f32() / 16.0, event.b.to_f32() / 16.0) == .Text
 }
 
-priv fn set_pointer(mut mouse: Mouse, editor: encre.Editor, face: Face, mut window: ui.Window) needs { ui.WindowHost } {
-    let kind = if mouse.edge.is_some() { ui.PointerCursor.ResizeEW } else if face.rail.held.is_some() { ui.PointerCursor.Default } else if mouse.selecting { ui.PointerCursor.Text } else { pointer_at(editor, face, mouse.x, mouse.y) }
+priv fn set_pointer(mut mouse: Mouse, mut editor: encre.Editor, face: Face, mut window: ui.Window) needs { ui.WindowHost } {
+    let kind = pointer_of(mouse, mut editor, face)
     if kind != mouse.cursor {
         mouse.cursor = kind
         let _ = window.set_cursor(kind)
     }
+}
+
+/// The pointer for what the mouse does, or else for what is under it.
+priv fn pointer_of(mouse: Mouse, mut editor: encre.Editor, face: Face) -> ui.PointerCursor {
+    if mouse.edge.is_some() { return .ResizeEW }
+    if face.rail.held.is_some() { return .Default }
+    if mouse.selecting { return .Text }
+    let kind = pointer_at(editor, face, mouse.x, mouse.y)
+    if kind != .Text || !mouse.ctrl { return kind }
+    let (col, row) = face.pane.metrics.hit_cell(mouse.x, mouse.y + face.lift(), vt.GridSize.new(face.screen.grid.rows, face.screen.grid.cols))
+    if editor.link_under(col, row) { .Pointer } else { .Text }
 }
 
 /// The kind of pointer that belongs at a point of the window.

@@ -1099,6 +1099,15 @@ priv fn Editor.at_cell(mut e: Editor, col: u64, row: u64) -> Pos {
     e.under(std.num.min(row - e.head(), e.text_rows() - 1), e.left + if col > gut { col - gut } else { 0u64 })
 }
 
+/// Whether Ctrl and a press would open a link at a cell of the text.
+pub fn Editor.link_under(mut e: Editor, col: u64, row: u64) -> bool {
+    if !(e.prompt is .None) || e.is_open() || row < e.head() || row + e.foot() >= e.rows || e.on_side(col, row) { return false }
+    let on_pic = e.on_pic
+    let p = e.at_cell(col, row)
+    e.on_pic = on_pic
+    link_at(e.doc.lines[p.line], p.col).is_some()
+}
+
 /// Drops the table display held by a press.
 pub fn Editor.end_mouse(mut e: Editor) {
     e.mouse_hold = .None

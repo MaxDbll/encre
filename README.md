@@ -265,7 +265,7 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | Ctrl+Space then Enter in a table, or a right click | add, delete, move or align its rows and columns, or format it |
 | Alt+←/→ (Option on a Mac) on a picture | make it smaller or larger; the width is kept in the text, as `![name\|400](photo.png)` |
 | A click under a web picture | load it |
-| Ctrl+click on a link, or Alt+Enter in it | open it: a website in your browser, a note or a heading in encre |
+| Ctrl+click on a link, or Alt+Enter in it | open it: a website in your browser, a note or a heading in encre. In the window, the pointer is a hand over a link while Ctrl is down |
 | Ctrl+E | show or hide the marks, as `**` and `>`. The `#` of titles stay |
 
 ### A table of contents
