@@ -5,7 +5,7 @@ What each version brings. The programs are on the [releases page](https://github
 ## Next
 
 - **Less empty room at the bottom of the window**: one more line of text and of the folder panel shows as soon as it fits.
-- **A thin chevron before the folders** of the folder panel, in place of the small triangle. It points down when the folder is open, and turns there smoothly.
+- **A larger triangle before the folders** of the folder panel. It turns smoothly as a folder opens or closes.
 
 ## 0.11.0 (2027-01-01)
 

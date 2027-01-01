@@ -102,7 +102,7 @@ priv fn draw_shelf(face: Face, shelf: encre.Shelf, mut view: ui.View<u8>) {
     draw_into(face, shelf, coat, ground, place.w, mut view)
     if face.edged { let _ = view.paint_rect(ui.PaintRect { at: edge_line(face, shelf), fill: coat.edge }) }
     let dots: Vec<Dot> = []
-    let signs: Vec<Chevron> = []
+    let signs: Vec<Arrow> = []
     for r in 0..shelf.lines.len() {
         let y = m.pad_y + (shelf.top + r).to_f32() * h
         let on = shelf.lines[r].on
@@ -122,7 +122,7 @@ priv fn draw_shelf(face: Face, shelf: encre.Shelf, mut view: ui.View<u8>) {
         }
         for bit in shelf.lines[r].bits {
             if bit.ink == .Faint && (bit.text == "▸" || bit.text == "▾") {
-                signs.push(chevron(m, face.size.to_f32(), m.pad_x + bit.col.to_f32() * w, y, face.turned(shelf, r, bit.text == "▾")))
+                signs.push(arrow(m, face.size.to_f32(), m.pad_x + bit.col.to_f32() * w, y, face.turned(shelf, r, bit.text == "▾")))
                 continue
             }
             let color = if on { coat.on } else if bit.ink == .Faint { coat.faint } else { coat.text }
@@ -131,20 +131,20 @@ priv fn draw_shelf(face: Face, shelf: encre.Shelf, mut view: ui.View<u8>) {
     }
     if field_place(m, .Some(shelf.clone())) is .Some(at) { let _ = view.paint_rect(ui.PaintRect { at, fill: of(face.pane.theme.cursor) }) }
     if plus_rect(m, shelf) is .Some(at) { draw_plus(face, coat, mut view, at) }
-    draw_chevrons(mut view, signs, coat.faint, std.num.max(face.size.to_f32() * 0.095, 1.0), place.w, place.y + place.h)
+    draw_arrows(mut view, signs, coat.faint, face.size.to_f32() * 0.12, place.w, place.y + place.h)
     draw_dots(dots, true, mut view)
 }
 
-/// The sign of a folder: its two ends and its tip, which points at the name, or down when the folder is open.
+/// The sign of a folder, a full triangle: the two ends of its base and its tip, which points at the name, or down when the folder is open.
 @derive(Copy)
-priv struct Chevron { from: ui.canvas.Pt, tip: ui.canvas.Pt, to: ui.canvas.Pt }
+priv struct Arrow { from: ui.canvas.Pt, tip: ui.canvas.Pt, to: ui.canvas.Pt }
 
 /// The one of the cell at `x`, `y`, in its middle, for a text of `size` points. `turn` goes from 0, closed, to 1, open.
-priv fn chevron(m: ui.terminal.CellMetrics, size: f32, x: f32, y: f32, turn: f32) -> Chevron {
-    let (arm, deep) = (size * 0.27, size * 0.135)
+priv fn arrow(m: ui.terminal.CellMetrics, size: f32, x: f32, y: f32, turn: f32) -> Arrow {
+    let (arm, deep) = (size * 0.24, size * 0.17)
     let (sin, cos) = ((turn * std.f32.PI / 2.0).sin(), (turn * std.f32.PI / 2.0).cos())
     let (cx, cy) = (x + m.cell_w / 2.0, y + m.cell_h / 2.0)
-    Chevron {
+    Arrow {
         from: ui.canvas.Pt.new(cx - deep * cos + arm * sin, cy - deep * sin - arm * cos),
         tip: ui.canvas.Pt.new(cx + deep * cos, cy + deep * sin),
         to: ui.canvas.Pt.new(cx - deep * cos - arm * sin, cy - deep * sin + arm * cos),
@@ -192,18 +192,23 @@ fn Face.turn_on(mut face: Face, now: u64) -> bool {
     true
 }
 
-priv fn draw_chevrons(mut view: ui.View<u8>, signs: Vec<Chevron>, ink: ui.Color, width: f32, wide: f32, tall: f32) {
-    // A canvas has room for two strokes per sign.
-    let room = ui.canvas.CTX_STROKES / 2
+/// Draws them in `ink`, with edges `width` thick.
+priv fn draw_arrows(mut view: ui.View<u8>, signs: Vec<Arrow>, ink: ui.Color, width: f32, wide: f32, tall: f32) {
+    // A canvas has room for three strokes and a triangle per sign.
+    let room = ui.canvas.CTX_STROKES / 3
     let pass: u64 = 0
     while pass * room < signs.len() {
         let first = pass * room
         let end = std.num.min(first + room, signs.len())
-        view.canvas_static("chevrons$pass", ui.Size { w: wide, h: tall }) { mut c =>
+        view.canvas_static("arrows$pass", ui.Size { w: wide, h: tall }) { mut c =>
             let st = ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND }
             for i in first..end {
-                c.line(signs[i].from, signs[i].tip, st)
-                c.line(signs[i].tip, signs[i].to, st)
+                let s = signs[i]
+                c.tri_solid(s.from, s.tip, s.to, ink, 0)
+                // Its edges round the corners, and have no steps.
+                c.line(s.from, s.tip, st)
+                c.line(s.tip, s.to, st)
+                c.line(s.to, s.from, st)
             }
         }
         pass += 1
