@@ -213,10 +213,10 @@ fn Editor.way_from(e: Editor, top: str) -> Option<Vec<str>> {
     .Some(way)
 }
 
-/// The window has taken a file: the panel goes to its base and unfolds down to it. Without a base, it
-/// keeps its folder when the file is under it, else it shows the file's. The folders on the way unfold, but not from the user's own folder or above, which hold too
-/// much to work in: the file's folder shows then too. So it does for a `recent` file that was not in the
-/// list already. Over the text, it has done its work.
+/// The window has taken a file: the panel goes to its base and unfolds down to it. Without a base, it keeps its
+/// folder when the file is under it, else it shows the file's. The folders on the way unfold, but not from the
+/// user's own folder or above, which hold too much to work in: the file's folder shows then too. So it does for
+/// a `recent` file that was not in the list already. Over the text, it has done its work.
 fn Editor.side_follows(mut e: Editor, recent: bool) needs { std.sys.Fs } {
     e.drop_name()
     e.side.keys = false
