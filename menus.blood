@@ -908,7 +908,9 @@ fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Frame {
     let head = e.head()
     let bottom = head + e.text_rows()
     let width = if m.kind is .Files | .Pictures | .Recents | .Outline | .SaveTo | .ToFolder | .Commands | .Seek { FILES_WIDTH }
-        else if bar_of(m.kind) == .Some(1) { 42u64 } else { MENU_WIDTH }
+        else if bar_of(m.kind) == .Some(1) { 42u64 }
+        // The name of what moved is in it.
+        else if m.kind == .Insert && !m.list.is_empty() && m.list[0].act is .Mend { MEND_WIDTH } else { MENU_WIDTH }
     let wide = std.num.min(width, e.cols)
     let most = e.cols - wide
     let room = bottom - head

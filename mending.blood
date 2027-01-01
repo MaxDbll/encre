@@ -230,6 +230,8 @@ const MEND_SLICE: u64 = 4_000_000
 const MEND_LINES: u64 = 64
 /// How long the question shows before a letter answers it: one may already be typing when it comes.
 const MEND_PAUSE: u64 = 600_000_000
+/// The width of the insert menu with the row for it.
+const MEND_WIDTH: u64 = 50
 
 enum MendStep {
     Idle,
@@ -469,10 +471,9 @@ fn Editor.answer_mend(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sy
 /// The row of the menu for it, as long as it is to be done.
 fn Editor.mend_item(e: Editor) -> Option<Item> {
     if !(e.mend.step is .Ready | .Kept) { return .None }
-    let name = cut_to(std.path.file_name(e.mend.to) catch { _ => "" }, 24)
+    let start = if e.mend.inside { e.t("Corriger les liens de ", "Update the links of ") } else { e.t("Corriger les liens vers ", "Update the links to ") }
     .Some(Item {
-        name: if e.mend.inside { e.t("Corriger les liens de $name", "Update the links of $name") } else { e.t("Corriger les liens vers $name", "Update the links to $name") },
-        hint: "${e.mend.count()}", words: "lien link corriger update deplacer move", act: .Mend,
+        name: "$start${cut_to(std.path.file_name(e.mend.to) catch { _ => "" }, MEND_WIDTH - 2 - wide_of(start))}", hint: "", words: "lien link corriger update deplacer move", act: .Mend,
     })
 }
 

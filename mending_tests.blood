@@ -235,7 +235,7 @@ test "the question never comes under the hand: a key, a click or a paste since t
             assert e.note.starts_with("3 notes") && body(e).contains("o") && e.prompt is .None
             e.key(' ', CTRL)
             let items: Vec<Item> = if e.menu is .Some(m) { m.items() } else { [] }
-            assert items[0].name == "Corriger les liens vers japon.md" && items[0].hint == "4"
+            assert items[0].name == "Corriger les liens vers japon.md"
             e.key(terminal.KEY_ESCAPE, 0)
             // Until something else moves.
             drag(mut e, "Courses.md", "recettes/")
@@ -304,7 +304,7 @@ test "for a folder the words tell of its own notes too, and a name that is long 
         e.prefs.english = true
         assert e.mend_told(e.mend) == "1 note has links to update since recettes moved"
         e.mend.to = "/h/${std.text.repeat("long ", 40)}.md"
-        assert wide_of(e.mend_told(e.mend)) < 100 && wide_of(e.mend_question(100)) < 100
+        assert e.mend_item() is .Some(row) && wide_of(row.name) == MEND_WIDTH - 2 && wide_of(e.mend_told(e.mend)) < 100 && wide_of(e.mend_question(100)) < 100
     }
 }
 
@@ -422,7 +422,7 @@ test "a note that cannot be written is told by its name, the others are done, an
         e.key('o', 0)
         provide { std.sys.Fs.Trouble(false, "/h/notes/projet/b.md", "") } { mends(mut e, 3) }
         assert e.note == "3 liens corrigés dans 2 notes, b.md n'a pas pu être écrit" && held("/h/notes/projet/b.md") == "![j](../japon.md)" && held("/h/notes/recettes/c.md") == "[j](japon) [p](crepes.md)"
-        assert std.sys.Fs.list("/h/notes/projet")?.len() == 3 && e.mend_item() is .Some(it) && it.hint == "1"
+        assert std.sys.Fs.list("/h/notes/projet")?.len() == 3 && e.mend_item().is_some() && e.mend.torn.len() == 1
         e.key(' ', CTRL)
         e.key(terminal.KEY_ENTER, 0)
         mends(mut e, 4)
