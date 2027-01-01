@@ -2,7 +2,7 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
-## Next
+## 0.11.0 (2027-01-01)
 
 - **A table of contents** in a note: Ctrl+Space or the Insert menu writes links to its titles, and encre keeps them right at each save. Ctrl+Z takes back the list alone. The links work on GitHub too.
 - **A link to the second of two titles with the same words**, as `#notes-1`, now goes to that one. Links to titles follow the names GitHub gives them.
