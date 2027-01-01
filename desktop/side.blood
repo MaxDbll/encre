@@ -131,7 +131,7 @@ priv fn draw_shelf(face: Face, shelf: encre.Shelf, mut view: ui.View<u8>) {
     }
     if field_place(m, .Some(shelf.clone())) is .Some(at) { let _ = view.paint_rect(ui.PaintRect { at, fill: of(face.pane.theme.cursor) }) }
     if plus_rect(m, shelf) is .Some(at) { draw_plus(face, coat, mut view, at) }
-    draw_arrows(mut view, signs, coat.faint, face.size.to_f32() * 0.12, place.w, place.y + place.h)
+    draw_arrows(mut view, signs, coat.faint, face.size.to_f32() * 0.11, place.w, place.y + place.h)
     draw_dots(dots, true, mut view)
 }
 
@@ -141,7 +141,7 @@ priv struct Arrow { from: ui.canvas.Pt, tip: ui.canvas.Pt, to: ui.canvas.Pt }
 
 /// The one of the cell at `x`, `y`, in its middle, for a text of `size` points. `turn` goes from 0, closed, to 1, open.
 priv fn arrow(m: ui.terminal.CellMetrics, size: f32, x: f32, y: f32, turn: f32) -> Arrow {
-    let (arm, deep) = (size * 0.24, size * 0.17)
+    let (arm, deep) = (size * 0.21, size * 0.15)
     let (sin, cos) = ((turn * std.f32.PI / 2.0).sin(), (turn * std.f32.PI / 2.0).cos())
     let (cx, cy) = (x + m.cell_w / 2.0, y + m.cell_h / 2.0)
     Arrow {
