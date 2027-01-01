@@ -353,16 +353,25 @@ test "the folder noted is the one the panel works in" {
         open_from(mut e, "/h/ailleurs/autre.md")
         e.remember()
         assert folders_kept() == "/h/ailleurs\n/h/notes\n"
-        // In the user's own folder, a file notes none.
+        // From the user's own folder or above, a file notes its own, and none when it is right there.
+        put("/h/seul.md", "x")
         e.ask_folder()
         write_keys(mut e, "~\n")
         e.side.open = ["/h/notes"]
         let _ = e.reread_side()
         put("/h/state/folders", "")
         e.chosen = ""
+        click(mut e, "seul.md")
+        e.remember()
+        assert e.side.folder == "/h" && e.path == "/h/seul.md" && folders_kept() == ""
         click(mut e, "idees.md")
         e.remember()
-        assert e.side.folder == "/h" && e.path == "/h/notes/idees.md" && folders_kept() == ""
+        assert e.side.folder == "/h" && e.path == "/h/notes/idees.md" && folders_kept() == "/h/notes\n"
+        e.side = SidePanel { shown: true, folder: "/", open: ["/h", "/h/ailleurs"] }
+        let _ = e.reread_side()
+        click(mut e, "autre.md")
+        e.remember()
+        assert e.side.folder == "/" && folders_kept() == "/h/ailleurs\n/h/notes\n"
     }
 }
 

@@ -60,6 +60,9 @@ struct SidePanel {
 /// Whether `path` is somewhere in `folder`.
 fn is_under(folder: str, path: str) -> bool { path.starts_with(if folder.ends_with("/") { folder.clone() } else { "$folder/" }) }
 
+/// Whether `folder` is the user's own or one above it.
+fn Editor.is_wide(e: Editor, folder: str) -> bool { folder == e.home || is_under(folder, e.home) }
+
 /// Adds what `folder` holds, and what the unfolded ones in it hold. False when it cannot be read.
 priv fn Editor.add_rows(mut e: Editor, folder: str, deep: u64, mut out: Vec<Entry>) -> bool needs { std.sys.Fs } {
     let .Some((folders, files)) = e.read_folder(folder) else { return false }
@@ -212,7 +215,7 @@ fn Editor.side_follows(mut e: Editor, recent: bool) needs { std.sys.Fs } {
         up = above(up) catch { _ => break }
         if up != top && !e.side.open.contains(up) { way.push(up.clone()) }
     }
-    let wide = top == e.home || is_under(top, e.home)
+    let wide = e.is_wide(top)
     let own = above(e.full) catch { _ => top_of(e.full) }
     let leaves = !way.is_empty() || (recent && wide && own != top)
     let moved = !top.is_empty() && (hidden || !is_under(top, e.full) || (leaves && (wide || recent)))

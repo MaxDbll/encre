@@ -610,12 +610,13 @@ fn Editor.recent_folders(e: Editor) -> Vec<str> needs { std.sys.Fs } {
 }
 
 /// Which folder to note: the one just chosen, whatever it is. Else, for the file just opened, the one the
-/// panel works in when the file is under it, or the file's own, but never the user's own folder nor one above.
+/// panel works in when the file is under it, or the file's own. The user's own folder and those above hold
+/// too much to work in: the file's own goes before them, and they are never noted for a file.
 fn Editor.folder_to_note(e: Editor) -> Option<str> {
     if !e.chosen.is_empty() { return .Some(e.chosen.clone()) }
     let top = e.side.folder.clone()
-    let folder = if !top.is_empty() && is_under(top, e.full) { top } else { above(e.full) catch { _ => return .None } }
-    if folder == e.home || is_under(folder, e.home) { .None } else { .Some(folder) }
+    let folder = if !top.is_empty() && !e.is_wide(top) && is_under(top, e.full) { top } else { above(e.full) catch { _ => return .None } }
+    if e.is_wide(folder) { .None } else { .Some(folder) }
 }
 
 /// Puts `folder` at the head of the recent ones.
