@@ -147,7 +147,7 @@ priv fn Face.set_faces(mut face: Face, fonts: Faces) {
 }
 
 fn Face.new(metrics: ui.terminal.CellMetrics, points: u64, system_bold: u8, fonts: Faces, capped: bool) -> Face {
-    let seen = below_band(metrics).grid_for(WIDTH, HEIGHT)
+    let (seen, _) = fit_in(below_band(metrics), WIDTH, HEIGHT)
     let size = vt.GridSize.new(seen.rows + SPARE, seen.cols)
     let row = vt.GridSize.new(1, size.cols)
     let face = Face {
@@ -187,7 +187,8 @@ priv fn Face.set_metrics(mut face: Face, metrics: ui.terminal.CellMetrics) {
 /// Fits the rows and columns to the window and to the size of the text.
 priv fn Face.fit(mut face: Face, window: ui.Window, now: u64, mut actions: Vec<ui.terminal.PaneAction>) needs { ui.WindowHost } {
     face.set_metrics(measure(window, false, face.size, face.spacing, face.pane.mono_face))
-    face.pane.handle_input(.Resize { width_pt: face.width, height_pt: face.height + SPARE.to_f32() * face.pane.metrics.cell_h }, now, mut actions)
+    let (_, tall) = fit_in(face.pane.metrics, face.width, face.height)
+    face.pane.handle_input(.Resize { width_pt: face.width, height_pt: tall + SPARE.to_f32() * face.pane.metrics.cell_h }, now, mut actions)
     face.top.handle_input(.Resize { width_pt: face.width, height_pt: band_of(face.pane.metrics) }, now, mut actions)
 }
 

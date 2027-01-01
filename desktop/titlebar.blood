@@ -6,6 +6,8 @@ namespace encre_desktop
 /// The least height of the band, and the width of the three buttons, in points.
 priv const BAND: f32 = 40.0
 priv const BUTTONS: f32 = 138.0
+/// The least room under the last row, in points.
+priv const FOOT: f32 = 6.0
 /// The height the buttons are in the middle of, on Windows and macOS.
 priv const LEVEL: f32 = 32.0
 /// Where the three round buttons of macOS end, in points. The system draws them over the top row.
@@ -32,6 +34,13 @@ priv fn band_of(metrics: ui.terminal.CellMetrics) -> f32 { std.num.max(BAND, met
 priv fn below_band(move metrics: ui.terminal.CellMetrics) -> ui.terminal.CellMetrics {
     metrics.pad_y = band_of(metrics) - metrics.cell_h
     metrics
+}
+
+/// How many rows and columns fit in a window of this size, with the `metrics` of `below_band`, and the
+/// height that gives the pane as many rows. Alone, it would leave as much room under the last row as over the first.
+priv fn fit_in(metrics: ui.terminal.CellMetrics, width: f32, height: f32) -> (vt.GridSize, f32) {
+    let tall = height + metrics.pad_y - FOOT
+    (metrics.grid_for(width, tall), tall)
 }
 
 /// `metrics` for the only row of the band: in its middle, or level with the buttons `beside` it.

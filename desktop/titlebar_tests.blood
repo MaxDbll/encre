@@ -26,6 +26,20 @@ test "the text starts under the band, and the band is row 0 for the mouse" {
     assert top.pad_y == 10.0 && top.grid_for(880.0, 40.0) == vt.GridSize.new(1, size.cols)
 }
 
+test "the rows go down to the least room at the foot, whatever the size of the window and of the text" {
+    for cell_h in [14.0f32, 20.0, 25.0, 44.0] {
+        let metrics = below_band(ui.terminal.CellMetrics { cell_w: 8.0, cell_h, ..ui.terminal.CellMetrics.default_mono() })
+        for more in 0..60 {
+            let height = 400.0 + more.to_f32()
+            let (size, tall) = fit_in(metrics, 880.0, height)
+            let foot = height - metrics.pad_y - size.rows.to_f32() * cell_h
+            assert foot >= FOOT - 0.01 && foot < FOOT + cell_h + 0.01
+            // With the height it is given, the pane counts the same rows, and its spare one.
+            assert metrics.grid_for(880.0, tall + cell_h) == vt.GridSize.new(size.rows + 1, size.cols)
+        }
+    }
+}
+
 test "the band grows with the text" {
     let large = ui.terminal.CellMetrics { cell_w: 20.0, cell_h: 44.0, ..ui.terminal.CellMetrics.default_mono() }
     assert band_of(cells()) == 40.0 && band_of(large) == 56.0
