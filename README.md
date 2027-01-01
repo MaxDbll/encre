@@ -117,7 +117,7 @@ The installer checks each download against its SHA-256 sum. The programs are not
 
 ### The window
 
-`encreui` is the same editor without a terminal: same keys, same menus, same settings, and pictures everywhere. It has no title bar, only the buttons of your system; drag its top row to move it. Ctrl++ and Ctrl+- change the size of its text, and so does Ctrl with the wheel; Ctrl+0 goes back to the usual size. The wheel and the touchpad move the text smoothly, and it always stops on a whole row.
+`encreui` is the same editor without a terminal: same keys, same menus, same settings, and pictures everywhere. It has no title bar, only the buttons of your system; drag its top row to move it. Ctrl++ and Ctrl+- change the size of its text, and so does Ctrl with the wheel; Ctrl+0 goes back to the usual size. The wheel and the touchpad move the text smoothly, and it always stops on a whole row. The bar at the right of the text shows when the mouse comes to it: drag it, or click above or below it, to go through a long text.
 
 In the window on macOS, Cmd does what Ctrl does here, and encre writes its shortcuts the Mac way, as `⇧⌘S`; a few keep the Control key, as `⌃H` and `⌃Space`. Cmd+click opens a link.
 

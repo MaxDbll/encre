@@ -2,6 +2,10 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
+## Next
+
+- **Drag the scroll bar** at the right of the text, in the window, to go through a long note fast. It shows when the mouse comes to it, and a click above or below it brings it there.
+
 ## 0.10.0 (2027-01-01)
 
 - Search the folder from Edit or with Ctrl+F twice, then open a match on its line.
