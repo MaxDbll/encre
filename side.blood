@@ -1070,7 +1070,12 @@ pub struct Shelf {
     pub field: Option<ShelfField> = .None,
     /// The first and the last line of the folder that would take what one drags.
     pub into: Option<(u64, u64)> = .None,
+    /// The folders among its lines, from the top.
+    pub folders: Vec<ShelfFolder> = [],
 }
+
+/// The folder on line `line`, and whether it shows what is in it.
+pub struct ShelfFolder { pub line: u64, pub path: str, pub open: bool }
 
 /// The name that is typed in line `line`, `wide` columns from `col`: its cursor and its selection, counted from there.
 /// `live` while the keys go there, and not to a question about it.
@@ -1094,6 +1099,7 @@ pub fn Editor.shelf(e: Editor) -> Option<Shelf> {
     let first = e.side_first()
     let last = std.num.min(first + e.side_room(), e.side.rows.len())
     for i in first..last {
+        if e.side.rows[i].folder { shelf.folders.push(ShelfFolder { line: shelf.lines.len(), path: e.side.rows[i].path.clone(), open: e.side.rows[i].open }) }
         if e.side.field is .Some(f) && f.path == e.side.rows[i].path {
             let (col, room, from) = f.spot(e.side.rows[i].deep, wide)
             let (start, (a, b)) = (x_of(f.text, from), f.range())

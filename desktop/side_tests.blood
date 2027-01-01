@@ -3,13 +3,64 @@ namespace encre_desktop
 test "the sign of a folder is in the middle of its cell, and points down when it is open" {
     for (size, cell_w, cell_h) in [(8.0f32, 4.8f32, 14.0f32), (14.0, 8.4, 25.0), (32.0, 19.2, 50.0)] {
         let m = ui.terminal.CellMetrics { cell_w, cell_h, ..ui.terminal.CellMetrics.default_mono() }
-        let shut = chevron(m, size, 20.0, 100.0, false)
-        let open = chevron(m, size, 20.0, 100.0, true)
-        assert shut.tip.x > shut.from.x && shut.from.x == shut.to.x && shut.from.y < shut.tip.y && shut.tip.y < shut.to.y
-        assert open.tip.y > open.from.y && open.from.y == open.to.y && open.from.x < open.tip.x && open.tip.x < open.to.x
+        let shut = chevron(m, size, 20.0, 100.0, 0.0)
+        let open = chevron(m, size, 20.0, 100.0, 1.0)
+        assert shut.tip.x > shut.from.x && close_to(shut.from.x, shut.to.x) && shut.from.y < shut.tip.y && shut.tip.y < shut.to.y
+        assert open.tip.y > open.from.y && close_to(open.from.y, open.to.y) && open.to.x < open.tip.x && open.tip.x < open.from.x
         for c in [shut, open] {
             for p in [c.from, c.tip, c.to] { assert p.x >= 20.0 && p.x <= 20.0 + cell_w && p.y > 100.0 && p.y < 100.0 + cell_h }
         }
         assert close_to((shut.from.x + shut.tip.x) / 2.0, 20.0 + cell_w / 2.0) && close_to((open.from.y + open.tip.y) / 2.0, 100.0 + cell_h / 2.0)
+    }
+}
+
+/// The panel of `face` with its folder `i` open or closed, as the editor would give it.
+priv fn with_open(face: Face, i: u64, open: bool) -> Option<encre.Shelf> {
+    let .Some(shelf) = face.shelf.clone() else { return .None }
+    shelf.folders[i].open = open
+    .Some(shelf)
+}
+
+priv fn turn_of(face: Face, i: u64, open: bool) -> f32 { if face.shelf is .Some(s) { face.turned(s, s.folders[i].line, open) } else { -1.0 } }
+
+test "the sign of a folder turns as it opens, comes back from where it is, and the others stay" {
+    provide { std.sys.MemFs } {
+        let (face, e) = drag_face(0)
+        let .Some(shelf) = e.shelf() else { assert false; return }
+        assert shelf.folders.len() == 2 && shelf.folders[0].path == "/n/x" && shelf.folders[1].path == "/n/z" && shelf.folders.all(|f| !f.open)
+        let half = SLIDE_NS / 2
+        let now: u64 = 1_000_000_000
+        // Nothing opened.
+        face.take_shelf(e.shelf(), true, now)
+        assert face.turns.is_empty() && !face.turn_on(now)
+        face.take_shelf(with_open(face, 0, true), true, now)
+        assert face.turns.len() == 1 && turn_of(face, 0, true) == 0.0 && turn_of(face, 1, false) == 0.0
+        assert face.turn_on(now + half)
+        let way = turn_of(face, 0, true)
+        assert way > 0.5 && way < 1.0
+        // It closes on its way: no jump.
+        face.take_shelf(with_open(face, 0, false), true, now + half)
+        assert face.turns.len() == 1 && close_to(turn_of(face, 0, false), way)
+        assert face.turn_on(now + half * 2) && turn_of(face, 0, false) < way
+        // The last frame puts it in its place, then the window rests.
+        assert face.turn_on(now + half + SLIDE_NS) && face.turns.is_empty() && turn_of(face, 0, false) == 0.0
+        assert !face.turn_on(now + half + SLIDE_NS * 2)
+    }
+}
+
+test "a sign follows its folder to another line, and changes at once without smooth motion" {
+    provide { std.sys.MemFs } {
+        let (face, _) = drag_face(0)
+        // The first folder goes away as the second one opens.
+        let .Some(next) = with_open(face, 1, true) else { assert false; return }
+        next.folders.retain(|f| f.path != "/n/x")
+        face.take_shelf(.Some(next), true, 1)
+        assert face.turns.len() == 1 && face.turns[0].path == "/n/z"
+        // A panel that comes back turns nothing.
+        face.take_shelf(.None, true, 2)
+        assert face.turns.is_empty()
+        let (still, _) = drag_face(0)
+        still.take_shelf(with_open(still, 0, true), false, 1)
+        assert still.turns.is_empty() && turn_of(still, 0, true) == 1.0
     }
 }

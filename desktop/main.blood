@@ -51,6 +51,8 @@ struct Face {
     /// The last panel drawing, while it goes out.
     leaving: Option<encre.Shelf> = .None,
     slide: Option<Slide> = .None,
+    /// The signs of its folders that turn.
+    turns: Vec<Turn> = [],
     /// The row of the panel that one drags.
     drag: Option<Drag> = .None,
     roll: Roll = Roll {},
@@ -327,7 +329,7 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     show(mut face.pane, mut face.screen, now, mut actions)
     face.sheets = editor.sheets()
     face.words = editor.top_words()
-    face.shelf = editor.shelf()
+    face.take_shelf(editor.shelf(), editor.prefs.glide, now)
     face.tell_titles(mut editor)
     face.find_sheet_letters()
     face.rail.tell(editor.part(), now)
@@ -493,7 +495,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         if face.lit != 0 { wait = std.num.min(wait, (face.lit.saturating_sub(now) + 999_999) / 1_000_000) }
         if face.letters.wait(asking) is .Some(ms) { wait = std.num.min(wait, ms) }
         if face.letters.colors.wait(drawing.is_some()) is .Some(ms) { wait = std.num.min(wait, ms) }
-        if face.moving.is_some() || face.slide.is_some() { wait = std.num.min(wait, GLIDE_FRAME) }
+        if face.moving.is_some() || face.slide.is_some() || !face.turns.is_empty() { wait = std.num.min(wait, GLIDE_FRAME) }
         if face.roll.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
         if counted || editor.has_to_count() || editor.has_seek_work() || editor.has_mend_work() { wait = 0 }
         if face.rail.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
@@ -647,6 +649,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                 true
             } else { face.move_on(s, now) }
         } else { false }
+        let turns = face.turn_on(now)
         let glides = face.moving.is_some()
         face.roll_on(mut editor, now)
         let rolls = std.mem.take(mut face.roll.moved)
@@ -678,7 +681,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let lines = edged != face.edged
         face.edged = edged
         tip_tick(mut face.tip, now)
-        if redraw || changed || tip_was != tip_shown(face.tip) || glides || slides || rolls || lists || drags || recount || fades || veils || lines || face.pane.dirty || face.pane.has_pending_media_sync() {
+        if redraw || changed || tip_was != tip_shown(face.tip) || glides || slides || turns || rolls || lists || drags || recount || fades || veils || lines || face.pane.dirty || face.pane.has_pending_media_sync() {
             render(mut face, editor, mut scene, mut window, false)
         }
         if editor.has_to_count() {

@@ -122,7 +122,7 @@ priv fn draw_shelf(face: Face, shelf: encre.Shelf, mut view: ui.View<u8>) {
         }
         for bit in shelf.lines[r].bits {
             if bit.ink == .Faint && (bit.text == "▸" || bit.text == "▾") {
-                signs.push(chevron(m, face.size.to_f32(), m.pad_x + bit.col.to_f32() * w, y, bit.text == "▾"))
+                signs.push(chevron(m, face.size.to_f32(), m.pad_x + bit.col.to_f32() * w, y, face.turned(shelf, r, bit.text == "▾")))
                 continue
             }
             let color = if on { coat.on } else if bit.ink == .Faint { coat.faint } else { coat.text }
@@ -139,12 +139,57 @@ priv fn draw_shelf(face: Face, shelf: encre.Shelf, mut view: ui.View<u8>) {
 @derive(Copy)
 priv struct Chevron { from: ui.canvas.Pt, tip: ui.canvas.Pt, to: ui.canvas.Pt }
 
-/// The one of the cell at `x`, `y`, in its middle, for a text of `size` points.
-priv fn chevron(m: ui.terminal.CellMetrics, size: f32, x: f32, y: f32, open: bool) -> Chevron {
-    let (cx, cy) = (x + m.cell_w / 2.0, y + m.cell_h / 2.0)
+/// The one of the cell at `x`, `y`, in its middle, for a text of `size` points. `turn` goes from 0, closed, to 1, open.
+priv fn chevron(m: ui.terminal.CellMetrics, size: f32, x: f32, y: f32, turn: f32) -> Chevron {
     let (arm, deep) = (size * 0.27, size * 0.135)
-    if open { Chevron { from: ui.canvas.Pt.new(cx - arm, cy - deep), tip: ui.canvas.Pt.new(cx, cy + deep), to: ui.canvas.Pt.new(cx + arm, cy - deep) } }
-    else { Chevron { from: ui.canvas.Pt.new(cx - deep, cy - arm), tip: ui.canvas.Pt.new(cx + deep, cy), to: ui.canvas.Pt.new(cx - deep, cy + arm) } }
+    let (sin, cos) = ((turn * std.f32.PI / 2.0).sin(), (turn * std.f32.PI / 2.0).cos())
+    let (cx, cy) = (x + m.cell_w / 2.0, y + m.cell_h / 2.0)
+    Chevron {
+        from: ui.canvas.Pt.new(cx - deep * cos + arm * sin, cy - deep * sin - arm * cos),
+        tip: ui.canvas.Pt.new(cx + deep * cos, cy + deep * sin),
+        to: ui.canvas.Pt.new(cx - deep * cos - arm * sin, cy - deep * sin + arm * cos),
+    }
+}
+
+/// The sign of a folder that turns, as the folder has just opened or closed: `at` is where it was last drawn.
+struct Turn { path: str, slide: Slide, at: f32 }
+
+/// How far the sign on line `line` has turned.
+fn Face.turned(face: Face, shelf: encre.Shelf, line: u64, open: bool) -> f32 {
+    if !face.turns.is_empty() {
+        for f in shelf.folders {
+            if f.line != line { continue }
+            for t in face.turns { if t.path == f.path { return t.at } }
+        }
+    }
+    if open { 1.0 } else { 0.0 }
+}
+
+/// Takes the panel as it is now, and turns the signs of the folders that opened or closed since it was last drawn.
+fn Face.take_shelf(mut face: Face, move shelf: Option<encre.Shelf>, glide: bool, now: u64) {
+    if !glide || shelf is .None { face.turns.clear() }
+    else if face.shelf is .Some(was) && shelf is .Some(new) {
+        for i in 0..new.folders.len() {
+            let f: view encre.ShelfFolder = new.folders[i]
+            // Most often nothing moved, and it is where it was.
+            let at: Option<u64> = if i < was.folders.len() && was.folders[i].path == f.path { .Some(i) } else { was.folders.find_index(|o| o.path == f.path) }
+            let .Some(k) = at else { continue }
+            if was.folders[k].open == f.open { continue }
+            let old = face.turns.find_index(|t| t.path == f.path)
+            let slide = slide_turn(if old is .Some(o) { .Some(face.turns[o].slide) } else { .None }, f.open, now)
+            face.turns.retain(|t| t.path != f.path)
+            if slide is .Some(s) { face.turns.push(Turn { path: f.path.clone(), slide: s, at: s.at(now) }) }
+        }
+    }
+    face.shelf = move shelf
+}
+
+/// Brings the signs that turn to `now`. Whether one moved.
+fn Face.turn_on(mut face: Face, now: u64) -> bool {
+    if face.turns.is_empty() { return false }
+    for i in 0..face.turns.len() { face.turns[i].at = face.turns[i].slide.at(now) }
+    face.turns.retain(|t| !t.slide.ended(now))
+    true
 }
 
 priv fn draw_chevrons(mut view: ui.View<u8>, signs: Vec<Chevron>, ink: ui.Color, width: f32, wide: f32, tall: f32) {
