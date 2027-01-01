@@ -78,6 +78,32 @@ priv fn silent(c: u32) -> bool {
     c == 0x200C || c == 0x200D || (c >= 0xFE00 && c < 0xFE10) || (c >= 0xE0000 && c < 0xE0080)
 }
 
+/// Whether the library may take the letter for an emoji.
+priv fn emoji_like(c: u32) -> bool {
+    (c >= 0x2300 && c < 0x2400) || (c >= 0x2600 && c < 0x27C0) || (c >= 0x2B00 && c < 0x2C00) || (c >= 0x1F000 && c < 0x1FB00)
+        || c == 0x203C || c == 0x2049 || c == 0x2122 || c == 0x2139 || c == 0x3030 || c == 0x303D || c == 0x3297 || c == 0x3299
+}
+
+/// `text` as the library draws it in one colour. On Linux it looks for an emoji in the colour font first, and
+/// leaves it blank when that font is of the kind it cannot read, as the one of Fedora: what asks for plain
+/// text, U+FE0E, keeps it from that.
+fn flat(text: str) -> str {
+    let marked = false
+    for c in text.chars() { if c == 0xFE0F || c == 0x20E3 || emoji_like(c) { marked = true; break } }
+    if !marked || std.os.target() != .Linux { return text.clone() }
+    let out = ""
+    let last: u32 = 0
+    for letter in text.chars() {
+        let c: u32 = letter
+        let bare = c != 0xFE0E && c != 0xFE0F
+        if bare && (emoji_like(last) || (c == 0x20E3 && last < 0x80)) { out.push("\u{FE0E}") }
+        out.push(if c == 0xFE0F { "\u{FE0E}" } else { std.text.from_scalar(c) })
+        last = c
+    }
+    if emoji_like(last) { out.push("\u{FE0E}") }
+    out
+}
+
 /// Whether the window draws it by itself: lines, blocks, and the places of the pictures.
 priv fn drawn_apart(c: u32) -> bool { ui.terminal.is_cell_art(c) || c == ui.tokens.KITTY_PLACEHOLDER }
 
@@ -208,7 +234,15 @@ fn Letters.take(mut l: Letters, mut g: terminal.Grid, theme: ui.terminal.Theme) 
             if text.starts_with("\u{10EEEE}") { continue }
             let style = terminal.cell_style(g, col, row)
             let bold = terminal.attr_has(style.attr, terminal.ATTR_BOLD)
-            if !l.takes(text, bold) { continue }
+            if !l.takes(text, bold) {
+                let plain = flat(text)
+                if plain != text {
+                    let link = terminal.cell_link(a)
+                    terminal.put_grapheme(mut g, col, row, plain, style)
+                    if link != 0 { terminal.set_link(mut g, col, row, cells, link) }
+                }
+                continue
+            }
             let link = terminal.cell_link(a)
             for k in 0..cells { terminal.put_grapheme(mut g, col + k, row, " ", style) }
             if link != 0 { terminal.set_link(mut g, col, row, cells, link) }
@@ -470,7 +504,7 @@ priv fn paint_sign(face: Face, mut view: ui.View<u8>, text: str, bold: bool, x: 
     let points = size * fit
     base -= size * (1.0 - fit) * 0.35
     let high = points * 2.1
-    let _ = view.paint_text(sign.text, ui.PaintText {
+    let _ = view.paint_text(flat(sign.text), ui.PaintText {
         at: ui.Rect.new(x - room, base - (high + (sign.ascent - sign.descent) * points) / 2.0, room * 3.0, high),
         color, font: ui.Font { size_pt: points, face: slot, align: .Center, explicit_face: true },
     })

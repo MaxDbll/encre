@@ -144,3 +144,13 @@ test "the slot of the font used the longest ago goes to the next" {
     assert l.free_slot() == .Some(FIRST_SLOT + 3) && l.fonts[3].slot == 0 && l.fonts[5].slot != 0
     assert l.free_slot() == .Some(FIRST_SLOT + 3)
 }
+
+test "what the library would take for an emoji asks for plain text" {
+    if std.os.target() != .Linux { assert flat("☑") == "☑"; return }
+    assert flat("☑") == "☑\u{FE0E}" && flat("☑\u{FE0E}") == "☑\u{FE0E}" && flat("❤\u{FE0F}") == "❤\u{FE0E}"
+    assert flat("1\u{FE0F}\u{20E3}") == "1\u{FE0E}\u{20E3}" && flat("1\u{20E3}") == "1\u{FE0E}\u{20E3}"
+    assert flat("🇫🇷") == "🇫\u{FE0E}🇷\u{FE0E}"
+    for plain in ["", "a # 1 é", "□ → ○ 漢"] { assert flat(plain) == plain }
+    // The cells keep their width.
+    for sign in ["☑", "⌚", "✅", "🎉"] { assert flat(sign).cluster_at(0).width == sign.cluster_at(0).width && flat(sign).cluster_at(0).end == flat(sign).len() }
+}

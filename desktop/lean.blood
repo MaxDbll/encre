@@ -251,7 +251,7 @@ priv fn draw_lean(face: Face, mut view: ui.View<u8>) {
             view.col_ix(key, ui.Box { style: cut, h: .Fixed { pt: (end - y).to_f32() / dots } }) { mut view =>
                 for i in from..to {
                     let p = all[i]
-                    let _ = view.paint_text(p.text, ui.PaintText {
+                    let _ = view.paint_text(flat(p.text), ui.PaintText {
                         at: ui.Rect.new(m.pad_x + p.col.to_f32() * m.cell_w + shift.to_f32() / (4.0 * dots), ((base - y).to_f32() - half) / dots, (p.cells + 4).to_f32() * m.cell_w, m.cell_h),
                         color: of(p.ink), font: ui.Font { size_pt: size, face: if p.bold { face.pane.bold_face } else { face.pane.mono_face }, explicit_face: true },
                     })
