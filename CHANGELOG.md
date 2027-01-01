@@ -2,7 +2,7 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
-## Next
+## 0.12.0 (2027-01-01)
 
 - **Right-click the text** in the window or terminal for editing actions. A selection offers Cut and Copy and, in Markdown, Bold, Italic and Link. Right-click a link to open it or copy its address. Tables and pictures from another folder still offer their own actions.
 - **Less empty room at the bottom of the window**: one more line of text and of the folder panel shows as soon as it fits.
