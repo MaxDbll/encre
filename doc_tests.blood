@@ -74,3 +74,21 @@ test "random edits all undo" (seed: u64, mut random: std.Tape) {
     while steps > 0 { let _ = d.redo_step(); steps -= 1 }
     assert d.redo_step() is .None
 }
+
+test "reverse clusters agree with forward clusters" {
+    let long: str = "e"
+    for _i in 0..128u64 { long.push("\u{301}") }
+    for s in ["", "Bonjour, Léa !", "a\r\nb", "e\u{301}e\u{308}", long,
+              "🇫🇷🇧🇪", "🇫🇷🇧🇪🇨", "a🇫🇷🇧🇪🇨z", "👨‍👩‍👧‍👦", "a👍🏽👍🏻",
+              "한글", "é한한", "\u{600}a\u{301}", "x\u{600}a", "क्‍ष"] {
+        assert prev_cluster(s, 0) == 0
+        let at: u64 = 0
+        while at < s.len() {
+            let end = next_cluster(s, at)
+            for col in at + 1..=end {
+                if s.is_char_boundary(col) { assert prev_cluster(s, col) == at }
+            }
+            at = end
+        }
+    }
+}

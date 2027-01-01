@@ -297,19 +297,7 @@ fn Doc.as_saved(d: Doc) -> Option<Doc> {
 
 /// The character boundary before `col`, one whole grapheme cluster back.
 pub fn prev_cluster(s: str, col: u64) -> u64 {
-    // Clusters only read forwards: start again from a nearby ASCII byte, or from the start.
-    let from = col
-    while from > 0 {
-        from -= 1
-        if from + 1 < col && s.byte(from) < 128 { break }
-    }
-    let at = from
-    while at < col {
-        let end = s.cluster_at(at).end
-        if end >= col { break }
-        at = end
-    }
-    at
+    if col == 0 { 0 } else { std.text.prev_grapheme(s, col) }
 }
 
 pub fn next_cluster(s: str, col: u64) -> u64 {
