@@ -1,0 +1,115 @@
+/// The bar at the right of the text under the mouse: one drags it to go through a long text.
+namespace encre_desktop
+
+/// How far from the right edge of the window the bar is caught.
+priv const CATCH: f32 = 16.0
+
+/// The bar while one drags it: how far from its start it was caught, and where it starts in its track.
+/// `past` are the rows the text had gone further than the bar tells, once its last row shows.
+@derive(Copy)
+struct Hold { off: f32, at: f32, past: u64 }
+
+/// Tells it whether the mouse is in its place, and on it. Once left, it goes as after a movement of the text.
+fn Rail.hover(mut r: Rail, near: bool, on: bool, now: u64) {
+    if r.near && !near { r.since = std.num.max(now, 1) }
+    r.near = near
+    r.on = on
+}
+
+/// Whether a point is in the place where the bar is caught. What is open over the text keeps the mouse to itself, and a
+/// letter in the last column too.
+priv fn by_rail(editor: encre.Editor, face: Face, x: f32, y: f32) -> bool {
+    if face.rail.part is .None || editor.is_open() || editor.asks_letter() { return false }
+    let m = face.pane.metrics
+    if x < face.width - CATCH || x >= face.width || y < band_of(m) || y >= face.height { return false }
+    let g = face.screen.grid
+    if x >= m.pad_x + g.cols.to_f32() * m.cell_w { return true }
+    let (col, row) = m.hit_cell(x, y + face.lift(), vt.GridSize.new(g.rows, g.cols))
+    terminal.cell_text(g, col, row) == " " && !face.letters.text.any(|p| p.row == row && col >= p.col && col < p.col + p.cells)
+}
+
+/// Whether the bar itself is at the height `y`.
+priv fn on_bar(face: Face, y: f32) -> bool { rail_place(face) is .Some(at) && y >= at.y && y < at.y + at.h }
+
+/// What the mouse does to the bar: false when the event is not for it.
+fn Mouse.on_rail(mut mouse: Mouse, mut editor: encre.Editor, mut face: Face, event: ui.engine.HostEvent, now: u64) -> bool {
+    let kind = event.kind
+    let down = kind == ui.engine.EV_DOWN
+    let left = ui.engine.button_from_mods(event.mods) == .Left
+    if face.rail.held.is_some() {
+        if kind == ui.engine.EV_MOVE {
+            mouse.locate(event)
+            // So the system tells that the mouse has left the window, which it does not while the button is down.
+            if mouse.x == -1.0 && mouse.y == -1.0 { face.drop_rail(now) } else { face.drag_rail(mut editor, mouse.y) }
+            return true
+        }
+        if kind == ui.engine.EV_UP {
+            mouse.locate(event)
+            if left { face.drop_rail(now) }
+            return true
+        }
+        if kind == ui.engine.EV_SCROLL || (down && !left) { return true }
+        // The release may have been missed.
+        if down { face.drop_rail(now) }
+    }
+    if !down || !by_rail(editor, face, event.a.to_f32() / 16.0, event.b.to_f32() / 16.0) { return false }
+    mouse.end_drag()
+    mouse.locate(event)
+    editor.end_mouse()
+    if left {
+        let m = face.pane.metrics
+        let (col, row) = m.hit_cell(mouse.x, mouse.y, vt.GridSize.new(editor.rows, editor.cols))
+        let _ = editor.wheel_text(col, row)
+        face.catch_rail(mut editor, mouse.y)
+    }
+    true
+}
+
+/// Catches the bar at the height `y`, or brings its middle there. The text waits where it is, even between two rows.
+priv fn Face.catch_rail(mut face: Face, mut editor: encre.Editor, y: f32) {
+    let .Some(at) = rail_place(face) else { return }
+    face.stop_slide()
+    face.roll.on = true
+    face.roll.left = 0.0
+    face.roll.fingers = .Down
+    face.roll.deaf = true
+    face.roll.turned = true
+    editor.rolling = true
+    let start = at.y - rail_track(face).0
+    if on_bar(face, y) {
+        let (above, last) = editor.way()
+        face.rail.held = .Some(Hold { off: y - at.y, at: start, past: above.saturating_sub(last) })
+        return
+    }
+    face.rail.held = .Some(Hold { off: at.h / 2.0, at: start, past: 0 })
+    face.drag_rail(mut editor, y)
+    // Near an end, the middle of the bar cannot come to the mouse.
+    if face.rail.held is .Some(h) { face.rail.held = .Some(Hold { off: y - rail_track(face).0 - h.at, ..h }) }
+}
+
+/// Brings the bar under the mouse at the height `y`, and the text where it tells: by whole rows without smooth motion.
+priv fn Face.drag_rail(mut face: Face, mut editor: encre.Editor, y: f32) {
+    let (.Some(hold), .Some(part)) = (face.rail.held, face.rail.part) else { return }
+    let (top, tall) = rail_track(face)
+    let (_, long) = along(part, tall)
+    let room = tall - long
+    let at = std.num.clamp(y - top - hold.off, 0.0, std.num.max(room, 0.0))
+    if at == hold.at || room <= 0.0 { return }
+    face.rail.held = .Some(Hold { at, ..hold })
+    // What is past the end goes away over the length of the bar, or the text would jump as it leaves.
+    let past = hold.past.to_f32() * std.num.max(1.0 - (room - at) / std.num.min(long, room), 0.0)
+    let rows = at / room * editor.way().1.to_f32() + past
+    if !editor.prefs.glide { rows = rows.round() }
+    let whole = rows.floor()
+    if editor.roll_to(whole.to_u64()) { face.roll.turned = true }
+    face.roll.part = if rows > whole && editor.can_roll() { rows - whole } else { 0.0 }
+    face.roll.moved = true
+}
+
+/// Lets go of the bar. The text settles on the nearest row, where the cursor joins it.
+fn Face.drop_rail(mut face: Face, now: u64) {
+    if face.rail.held.is_none() { return }
+    face.rail.held = .None
+    face.rail.since = std.num.max(now, 1)
+    face.roll.settle(now)
+}

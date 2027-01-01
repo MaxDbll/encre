@@ -32,7 +32,11 @@ test "the pointer follows the text area, including blanks" {
     face.rail = Rail { part: .Some((0.2, 0.5)), light: 1.0 }
     let at = rail_place(face) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
     assert pointer_at(e, face, at.x + 1.0, at.y + 1.0) == .Default
+    // Once faded too, but not on a letter.
     face.rail.light = 0.0
+    assert pointer_at(e, face, at.x + 1.0, at.y + 1.0) == .Default
+    let (col, row) = face.pane.metrics.hit_cell(at.x + 1.0, at.y + 1.0, vt.GridSize.new(face.screen.grid.rows, face.screen.grid.cols))
+    terminal.put_grapheme(mut face.screen.grid, col, row, "a", terminal.default_style())
     assert pointer_at(e, face, at.x + 1.0, at.y + 1.0) == .Text
 }
 

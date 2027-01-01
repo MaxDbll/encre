@@ -14,9 +14,18 @@ priv const BAR_WIDTH: f32 = 6.0
 priv const BAR_LEAST: f32 = 28.0
 
 /// The bar at the right of the text: the part it tells, when that last changed, and what one row counts for.
-struct Rail { part: Option<(f32, f32)> = .None, since: u64 = 0, light: f32 = 0.0, row: f32 = 0.0 }
+struct Rail {
+    part: Option<(f32, f32)> = .None,
+    since: u64 = 0,
+    light: f32 = 0.0,
+    row: f32 = 0.0,
+    /// Whether the mouse is in its place, and on it, and how it is held.
+    near: bool = false,
+    on: bool = false,
+    held: Option<Hold> = .None,
+}
 
-/// Tells it the part of the text on the screen. It shows only once the text moves.
+/// Tells it the part of the text on the screen. It shows only once the text moves, or under the mouse.
 fn Rail.tell(mut r: Rail, part: Option<(f32, f32)>, now: u64) {
     if part is .Some((at, _)) && r.part is .Some((was, _)) && at != was { r.since = std.num.max(now, 1) }
     r.part = part
@@ -25,14 +34,16 @@ fn Rail.tell(mut r: Rail, part: Option<(f32, f32)>, now: u64) {
 
 /// How much it shows, from 0 to 1.
 fn Rail.at(r: Rail, now: u64) -> f32 {
-    if r.since == 0 || r.part is .None { return 0.0 }
+    if r.part is .None { return 0.0 }
+    if r.near || r.held.is_some() { return 1.0 }
+    if r.since == 0 { return 0.0 }
     let gone = now.saturating_sub(r.since)
     if gone <= BAR_NS { 1.0 } else if gone >= BAR_NS + FADE_NS { 0.0 } else { 1.0 - (gone - BAR_NS).to_f32() / FADE_NS.to_f32() }
 }
 
 /// In how many milliseconds it changes, `None` at rest.
 fn Rail.wait(r: Rail, now: u64) -> Option<u64> {
-    if r.light <= 0.0 { return .None }
+    if r.light <= 0.0 || r.near || r.held.is_some() { return .None }
     let full = r.since + BAR_NS
     .Some(if now < full { (full - now) / 1_000_000 + 1 } else { FADE_FRAME })
 }
@@ -199,11 +210,18 @@ priv fn draw_words(face: Face, coat: Coat, mut view: ui.View<u8>) {
     draw_dots(dots, true, mut view)
 }
 
+/// Where the bar goes up and down: the top of it, and its length.
+priv fn rail_track(face: Face) -> (f32, f32) {
+    let from = band_of(face.pane.metrics) + 2.0
+    (from, std.num.max(face.height - from - 4.0, 1.0))
+}
+
 priv fn rail_place(face: Face) -> Option<ui.Rect> {
     let .Some(part) = face.rail.part else { return .None }
-    let from = band_of(face.pane.metrics) + 2.0
-    // It goes with the text between two rows.
-    let (at, long) = along((part.0 + face.roll.part * face.rail.row, part.1), std.num.max(face.height - from - 4.0, 1.0))
+    let (from, tall) = rail_track(face)
+    // It goes with the text between two rows, or with the mouse that holds it.
+    let (at, long) = along((part.0 + face.roll.part * face.rail.row, part.1), tall)
+    if face.rail.held is .Some(h) { at = std.num.min(h.at, tall - long) }
     .Some(ui.Rect.new(face.width - BAR_WIDTH - 3.0, from + at, BAR_WIDTH, long))
 }
 
@@ -211,7 +229,7 @@ priv fn draw_rail(face: Face, mut view: ui.View<u8>) {
     let .Some(at) = rail_place(face) else { return }
     let _ = view.paint_rect(ui.PaintRect {
         at, radius: BAR_WIDTH / 2.0,
-        fill: ui.terminal.srgb_to_ui(face.pane.theme.fg, 0.35 * face.rail.light),
+        fill: ui.terminal.srgb_to_ui(face.pane.theme.fg, if face.rail.on { 0.55 } else { 0.35 * face.rail.light }),
     })
 }
 

@@ -845,7 +845,7 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool, alt
 }
 
 /// Whether the question wants a letter for an answer, rather than a text.
-fn Editor.asks_letter(e: Editor) -> bool { e.prompt is .Leave | .Bin { .. } | .Elsewhere { .. } }
+pub fn Editor.asks_letter(e: Editor) -> bool { e.prompt is .Leave | .Bin { .. } | .Elsewhere { .. } }
 
 /// `s` without its last character.
 fn shorter(s: str) -> str { s[0..prev_cluster(s, s.len())].clone() }
@@ -1243,9 +1243,39 @@ pub fn Editor.roll(mut e: Editor, down: bool) -> bool {
     true
 }
 
+/// Moves the view until `row` rows of the text are above it, as `part` counts them. Whether it moved.
+pub fn Editor.roll_to(mut e: Editor, row: u64) -> bool {
+    let (top, skip) = (e.top, e.skip)
+    let last = e.way().1
+    if !e.wraps() {
+        e.top = std.num.min(row, e.doc.lines.len() - 1)
+        return e.top != top
+    }
+    let (at, own) = e.tally_at(row)
+    e.top = at
+    e.skip = own
+    if row == last {
+        // The line of the cursor may have more rows than it counts for: the last one of the text shows all the same.
+        let line = e.doc.lines.len() - 1
+        let tall = e.height(line)
+        while tall < e.text_rows() && line > 0 {
+            line -= 1
+            tall += e.height(line)
+        }
+        let over = tall.saturating_sub(e.text_rows())
+        if line > e.top || (line == e.top && over > e.skip) {
+            e.top = line
+            e.skip = over
+        }
+    }
+    e.top != top || e.skip != skip
+}
+
 /// Ends the movement of the window.
 pub fn Editor.land(mut e: Editor) {
     e.rolling = false
+    // A picture the view starts in may not be there yet.
+    if e.wraps() { e.skip = std.num.min(e.skip, e.height(e.top) - 1) }
     e.bring_cursor()
     e.leave_table()
 }

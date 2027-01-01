@@ -74,7 +74,7 @@ priv fn tip_event(mut face: Face, editor: encre.Editor, mouse: Mouse, event: ui.
             tip_dismiss(mut face.tip)
             if over is .Some(button) && button_rect(face, button) is .Some(at) { face.tip = .Pressed(at) }
         } else {
-            tip_hover(mut face.tip, if mouse.held || mouse.edge.is_some() { .None } else { over }, x, y, now)
+            tip_hover(mut face.tip, if mouse.held || mouse.edge.is_some() || face.rail.held.is_some() { .None } else { over }, x, y, now)
         }
     } else if kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT || kind == ui.engine.EV_COMMIT ||
         kind == ui.engine.EV_PREEDIT || kind == ui.engine.EV_SCROLL || kind == ui.engine.EV_BLUR {

@@ -156,6 +156,7 @@ priv fn Face.land(mut face: Face, mut editor: encre.Editor) {
     face.roll.left = 0.0
     face.roll.fingers = .Gone
     face.roll.turned = true
+    face.rail.held = .None
     editor.land()
 }
 

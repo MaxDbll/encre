@@ -1,0 +1,212 @@
+namespace encre_desktop
+
+/// The text of `roll_face` in a window of its size, with the bar as it is told after a draw.
+priv fn rail_face(lines: u64) -> (Face, encre.Editor) {
+    let (face, editor) = roll_face(lines)
+    let m = face.pane.metrics
+    face.width = 2.0 * m.pad_x + 60.0 * m.cell_w
+    face.height = m.pad_y + 20.0 * m.cell_h + 3.0
+    let _ = editor.part()
+    while editor.count_rows(1000) {}
+    rail_draw(mut face, mut editor)
+    (face, editor)
+}
+
+priv fn rail_draw(mut face: Face, mut editor: encre.Editor) {
+    roll_draw(mut face, mut editor)
+    face.rail.tell(editor.part(), START)
+    face.rail.row = editor.row_part()
+}
+
+priv fn bar(face: Face) -> ui.Rect { rail_place(face) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+
+/// Sends an event of the mouse at the height `y`, in the place of the bar.
+priv fn rail_mouse(mut mouse: Mouse, mut face: Face, mut editor: encre.Editor, kind: u32, y: f32, now: u64) -> bool {
+    let done = mouse.on_rail(mut editor, mut face, at_point(kind, face.width - 5.0, y), now)
+    rail_draw(mut face, mut editor)
+    done
+}
+
+priv fn close_to(a: f32, b: f32) -> bool { (a - b).abs() < 0.07 }
+
+test "the bar is caught from a little further than it is drawn, up to the edge of the window" {
+    provide { std.sys.MemFs } {
+        let (face, editor) = rail_face(60)
+        let (top, foot) = (band_of(face.pane.metrics), face.height)
+        for y in [top, 200.0, foot - 0.1] {
+            assert by_rail(editor, face, face.width - 0.1, y) && by_rail(editor, face, face.width - CATCH, y)
+            assert !by_rail(editor, face, face.width, y) && !by_rail(editor, face, face.width - CATCH - 0.1, y)
+        }
+        assert !by_rail(editor, face, face.width - 5.0, top - 0.1) && !by_rail(editor, face, face.width - 5.0, foot)
+        assert CATCH > BAR_WIDTH + 3.0
+        // A letter in the last column keeps its press, and the bar still has all it is drawn on.
+        terminal.put_grapheme(mut face.screen.grid, 59, 5, "a", terminal.default_style())
+        let y = face.pane.metrics.pad_y + 5.5 * face.pane.metrics.cell_h
+        assert !by_rail(editor, face, face.width - CATCH, y) && by_rail(editor, face, face.width - BAR_WIDTH - 3.0, y)
+        // What is open over the text keeps the mouse, what one types at the bottom does not.
+        let down = at_point(ui.engine.EV_DOWN, face.width - 5.0, 200.0)
+        let mouse = Mouse {}
+        let (settings, find): (u32, u32) = (',', 'f')
+        for (key, mods, open) in [(terminal.KEY_F1 + 1, 0u8, true), (terminal.KEY_F1, 0u8, true), (settings, terminal.MOD_CTRL, true), (find, terminal.MOD_CTRL, false)] {
+            editor.key(key, mods)
+            assert by_rail(editor, face, face.width - 5.0, 200.0) != open
+            if open { assert !mouse.on_rail(mut editor, mut face, down, START) && face.rail.held.is_none() }
+            editor.key(terminal.KEY_ESCAPE, 0)
+        }
+        editor.prompt = .Leave
+        assert !by_rail(editor, face, face.width - 5.0, 200.0)
+        // All of this text is on the screen.
+        let (short, e) = rail_face(5)
+        assert !by_rail(e, short, short.width - 5.0, 200.0) && !mouse.on_rail(mut e, mut short, down, START)
+    }
+}
+
+test "the bar shows under the mouse and wakes nothing, then goes as after a movement" {
+    let (face, _) = rail_face(60)
+    let r = Rail { part: face.rail.part }
+    assert r.at(START) == 0.0
+    r.hover(true, false, START)
+    r.light = r.at(START)
+    assert r.light == 1.0 && r.wait(START) is .None && r.at(START + 60_000 * MS) == 1.0
+    r.hover(false, false, START + 60_000 * MS)
+    assert r.at(START + 60_000 * MS) == 1.0 && r.wait(START + 60_000 * MS) is .Some(_)
+    assert r.at(START + 60_000 * MS + BAR_NS + FADE_NS) == 0.0
+    // Never when the whole text is on the screen.
+    r.part = .None
+    r.hover(true, true, START)
+    assert r.at(START) == 0.0
+}
+
+test "the bar stays where it was caught under the mouse, and reaches both ends" {
+    provide { std.sys.MemFs } {
+        for glide in [true, false] {
+            let (face, editor) = rail_face(200)
+            editor.prefs.glide = glide
+            let mouse = Mouse {}
+            let (cur, last) = (editor.cur, editor.way().1)
+            let at = bar(face)
+            let y = at.y + 9.0
+            assert rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_DOWN, y, START)
+            // Nothing jumps, nor when the mouse only goes sideways.
+            assert bar(face) == at && height_at(face, mut editor) == 0.0 && !mouse.held
+            assert mouse.on_rail(mut editor, mut face, at_point(ui.engine.EV_MOVE, -300.0, y), START) && height_at(face, mut editor) == 0.0
+            assert face.roll.wait(START) is .None
+            let was: f32 = 0.0
+            for i in 1..120u64 {
+                let to = y + i.to_f32()
+                assert rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_MOVE, to, START + i * MS)
+                assert close_to(bar(face).y, at.y + i.to_f32())
+                let now = editor.way().0.to_f32() + face.roll.part
+                assert now >= was && (glide || face.roll.part == 0.0)
+                // The text is where the bar tells, or on the nearest row.
+                let told = (bar(face).y - at.y) / (rail_track(face).1 - at.h) * last.to_f32()
+                assert (now - told).abs() <= if glide { 0.05 } else { 0.55 }
+                was = now
+            }
+            // No letter is selected, and the cursor waits.
+            assert was > 20.0 && editor.cur == cur && editor.anchor is .None
+            assert rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_MOVE, 5000.0, START)
+            assert editor.way().0 == last && face.roll.part == 0.0 && close_to(bar(face).y + at.h, face.height - 4.0)
+            assert rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_MOVE, -500.0, START) && height_at(face, mut editor) == 0.0 && bar(face).y == at.y
+            assert rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_MOVE, y + 60.3, START)
+            let there = editor.way().0.to_f32() + face.roll.part
+            assert rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_UP, y + 60.3, START) && face.rail.held is .None
+            face.roll_on(mut editor, START + 1000 * MS)
+            rail_draw(mut face, mut editor)
+            // The cursor joins it, as after the wheel.
+            assert !face.roll.on && !editor.rolling && (editor.way().0.to_f32() - there).abs() <= 0.5 && editor.cur != cur && editor.anchor is .None
+            assert !rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_MOVE, y, START)
+        }
+    }
+}
+
+test "a press above or below the bar brings its middle there, and drags on" {
+    provide { std.sys.MemFs } {
+        let (face, editor) = rail_face(200)
+        let mouse = Mouse {}
+        let long = bar(face).h
+        for y in [200.0f32, 120.0, 300.0] {
+            assert rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_DOWN, y, START)
+            assert close_to(bar(face).y + long / 2.0, y)
+            assert rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_MOVE, y + 7.0, START) && close_to(bar(face).y + long / 2.0, y + 7.0)
+            assert rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_UP, y + 7.0, START)
+            face.roll_on(mut editor, START + 1000 * MS)
+            rail_draw(mut face, mut editor)
+        }
+        // At the very end, it is caught where it can come.
+        let end = face.height - 1.0
+        assert rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_DOWN, end, START) && editor.way().0 == editor.way().1
+        let at = bar(face).y
+        assert rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_MOVE, end - 3.0, START) && close_to(bar(face).y, at - 3.0)
+    }
+}
+
+test "the bar caught with the last line alone on the screen brings the text back little by little" {
+    provide { std.sys.MemFs } {
+        let (face, editor) = rail_face(40)
+        let mouse = Mouse {}
+        while editor.roll(true) {}
+        editor.land()
+        rail_draw(mut face, mut editor)
+        let (above, last) = editor.way()
+        assert above > last + 10
+        let y = bar(face).y + 20.0
+        assert rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_DOWN, y, START) && editor.way().0 == above
+        let was = above.to_f32()
+        for i in 1..400u64 {
+            assert rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_MOVE, y - i.to_f32(), START)
+            let now = editor.way().0.to_f32() + face.roll.part
+            assert now <= was && was - now < 1.5
+            was = now
+        }
+        assert was == 0.0
+    }
+}
+
+test "the bar is caught while the text still moves, where it is" {
+    provide { std.sys.MemFs } {
+        let (face, editor) = rail_face(60)
+        let mouse = Mouse {}
+        turn(mut face, mut editor, true, START)
+        face.roll_on(mut editor, START + 30 * MS)
+        rail_draw(mut face, mut editor)
+        let (at, rows) = (bar(face), height_at(face, mut editor))
+        assert face.roll.part > 0.0 && rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_DOWN, at.y + 5.0, START + 31 * MS)
+        face.roll_on(mut editor, START + 500 * MS)
+        assert bar(face).y == at.y && height_at(face, mut editor) == rows
+        assert rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_MOVE, at.y + 6.0, START + 501 * MS)
+        assert close_to(bar(face).y, at.y + 1.0) && height_at(face, mut editor) > rows
+    }
+}
+
+test "what ends a drag of the bar, and what does not" {
+    provide { std.sys.MemFs } {
+        for i in 0..4u64 {
+            let (face, editor) = rail_face(200)
+            let mouse = Mouse {}
+            let y = bar(face).y + 9.0
+            let _ = rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_DOWN, y, START)
+            let _ = rail_mouse(mut mouse, mut face, mut editor, ui.engine.EV_MOVE, y + 50.0, START)
+            let rows = editor.way().0
+            // The wheel and the other buttons wait.
+            assert mouse.on_rail(mut editor, mut face, scroll_event(-384, 0), START)
+            let right = ui.engine.HostEvent { mods: 1u32 << ui.engine.BUTTON_SHIFT, ..at_point(ui.engine.EV_DOWN, face.width - 5.0, 100.0) }
+            assert ui.engine.button_from_mods(right.mods) == .Right && mouse.on_rail(mut editor, mut face, right, START)
+            assert face.rail.held.is_some() && editor.way().0 == rows
+            if i == 0 {
+                // A key ends the movement before it is dealt with.
+                let key = ui.engine.HostEvent { kind: ui.engine.EV_KEY, ..scroll_event(0, 0) }
+                assert !mouse.on_rail(mut editor, mut face, key, START) && ends_roll(key)
+                face.end_roll(mut editor)
+            } else if i == 1 { face.drop_rail(START) }
+            // A press in the text after a release that was missed.
+            else if i == 2 { assert !mouse.on_rail(mut editor, mut face, at_point(ui.engine.EV_DOWN, 200.0, 200.0), START); face.end_roll(mut editor) }
+            // The mouse has left the window without its button.
+            else { assert mouse.on_rail(mut editor, mut face, at_point(ui.engine.EV_MOVE, -1.0, -1.0), START) }
+            face.roll_on(mut editor, START + 1000 * MS)
+            assert face.rail.held is .None && !face.roll.on && !editor.rolling
+            assert editor.way().0 >= rows && editor.way().0 <= rows + 1
+            assert !mouse.on_rail(mut editor, mut face, at_point(ui.engine.EV_MOVE, face.width - 5.0, y), START)
+        }
+    }
+}

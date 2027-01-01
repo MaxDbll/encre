@@ -491,6 +491,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         for index in 0..count {
             let event = sized(events[index], std.os.target())
             tip_event(mut face, editor, mouse, event, now)
+            if mouse.on_rail(mut editor, mut face, event, now) { continue }
             if ends_roll(event) {
                 face.roll.deaf = true
                 face.end_roll(mut editor)
@@ -508,6 +509,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                 if event.kind == ui.engine.EV_BLUR {
                     mouse.end_drag()
                     mouse.drop_edge(mut editor)
+                    face.drop_rail(now)
                     editor.end_mouse()
                     if face.roll.fingers == .Down { face.roll.fingers = .Loose }
                     redraw = true
@@ -597,9 +599,9 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let sun = daylight.pump(editor.prefs.look, now)
         if sun != 0 && (back == 0 || sun < back) { back = sun }
         if editor.pump_seek() { changed = true }
-        // Not under letters still being composed, nor while the edge of the panel is dragged. The window wakes
+        // Not under letters still being composed, nor while the edge of the panel or the bar is dragged. The window wakes
         // often enough by itself: to wake for this too would only draw it once more.
-        let other = face.typing.text.is_empty() && mouse.edge.is_none() && editor.pump_disk(now).0
+        let other = face.typing.text.is_empty() && mouse.edge.is_none() && face.rail.held.is_none() && editor.pump_disk(now).0
         if editor.pump_words() || told || found || other { changed = true }
         if pump_letters(mut face.letters, mut asking, 0) { changed = true }
         if face.open_italics(mut window) { changed = true }
@@ -629,8 +631,12 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                 (tips_closed(editor, face) || button_at(editor, face, mouse.x, mouse.y) != .Some(button)) { tip_dismiss(mut face.tip) }
         } else if glides { face.moving = face.glide.at(now) }
         let recount = std.mem.take(mut counted)
+        let was_on = face.rail.on
+        // Not when it only passes there with something else.
+        let near = face.rail.held.is_some() || (!mouse.held && mouse.edge.is_none() && by_rail(editor, face, mouse.x, mouse.y))
+        face.rail.hover(near, near && (face.rail.held.is_some() || on_bar(face, mouse.y)), now)
         let light = face.rail.at(now)
-        let fades = light != face.rail.light
+        let fades = light != face.rail.light || was_on != face.rail.on
         face.rail.light = light
         set_pointer(mut mouse, editor, face, mut window)
         let edged = mouse.cursor == .ResizeEW

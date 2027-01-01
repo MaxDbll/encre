@@ -1026,6 +1026,72 @@ test "the bar at the right keeps its size and goes evenly past pictures and long
     }
 }
 
+test "the window goes at once to any row, where as many steps lead" {
+    provide { std.sys.MemFs } {
+        for marks in [true, false] {
+            let (e, other) = (note_to_count(marks), note_to_count(marks))
+            for f in [0u64, 1] {
+                // Code does not wrap.
+                if f == 1 {
+                    let text = e.doc.text_range(Pos { line: 0, col: 0 }, e.doc.end())
+                    e = Editor.new(text, "a.txt", 80, 24)
+                    other = Editor.new(text, "a.txt", 80, 24)
+                }
+                let _ = rows_of(mut e, 80, 24)
+                count_all(mut e)
+                let last = e.way().1
+                e.rolling = true
+                other.rolling = true
+                assert last > 100 && !e.roll_to(0)
+                for row in 1..=last {
+                    assert other.roll(true)
+                    // From the end, from the start, and from beside.
+                    let _ = e.roll_to(if row % 3 == 0 { last } else if row % 3 == 1 { 0 } else { row - 1 })
+                    assert e.roll_to(row) && e.top == other.top && e.skip == other.skip && e.way() == (row, last)
+                }
+            }
+        }
+    }
+}
+
+test "the end of the text shows even when the line of the cursor has more rows than it counts for" {
+    provide { std.sys.MemFs } {
+        let text = ""
+        for i in 0..60u64 { text.push("ligne $i\n") }
+        for _k in 0..12u64 { text.push("**gras** et `code` ") }
+        let e = Editor.new(text, "a.md", 40, 12)
+        e.prefs.marks = false
+        e.key(terminal.KEY_END, terminal.MOD_CTRL)
+        let _ = rows_of(mut e, 40, 12)
+        count_all(mut e)
+        let line = e.cur.line
+        assert e.height(line) > e.tally.rows[line]
+        e.rolling = true
+        assert e.roll_to(0) && e.roll_to(e.way().1) && e.screen_row() == .Some(e.text_rows() - 1)
+    }
+}
+
+test "the view may end in a picture that is not there yet" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/tall.jpg", white_jpeg(300, 420, b"")?)?
+        let text = "ligne\n"
+        for _k in 0..20u64 { text.push("ligne\n\n![](tall.jpg)\n\n") }
+        let e = Editor.new(text, "/n.md", 80, 24)
+        e.cell_w = 10
+        e.cell_h = 20
+        let _ = rows_of(mut e, 80, 24)
+        count_all(mut e)
+        for row in 0..=e.way().1 {
+            e.pics.clear()
+            e.rolling = true
+            let _ = e.roll_to(row)
+            e.land()
+            let _ = rows_of(mut e, 80, 24)
+            assert e.skip < e.height(e.top)
+        }
+    }
+}
+
 fn flat(w: u32, h: u32) -> image.Image { image.Image { w, h, pixels: Vec.filled<u8>(w.to_u64() * h.to_u64() * 4, 255) } }
 
 /// The file of a white JPEG, `start` being what comes after the first two bytes.
