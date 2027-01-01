@@ -5,9 +5,9 @@ priv struct Tick { at: ui.Rect, ink: ui.Color }
 
 priv fn box_rect(m: ui.terminal.CellMetrics, size: f32, x: f32, y: f32, room: f32) -> ui.Rect {
     let scale = m.scale_factor
-    let left = (x * scale).ceil() / scale
-    let right = ((x + room) * scale).floor() / scale
-    let edge = std.num.min(snap(scale, size * 8.0 / 7.0), std.num.min(right - left, m.cell_h))
+    let left = snap(scale, x)
+    // The same wherever the box falls between two dots of the screen.
+    let edge = std.num.min(snap(scale, size * 8.0 / 7.0), std.num.min((room * scale - 0.5).floor() / scale, m.cell_h))
     let middle = (m.cell_h + m.ascent - m.descent) / 2.0 - size * 0.35
     let top = std.num.clamp(middle - edge / 2.0, 0.0, m.cell_h - edge)
     ui.Rect.new(left, snap(scale, y + top), edge, edge)
@@ -57,7 +57,7 @@ priv fn draw_note_boxes(face: Face, mut view: ui.View<u8>) {
     draw_ticks(mut view, ticks, face.width, face.height + m.cell_h)
 }
 
-test "checkboxes stay inside their cells at each scale" {
+test "the boxes have one size and stay in their cells at each scale" {
     let m = ui.terminal.CellMetrics.default_mono()
     for scale in [1.0f32, 1.25, 2.0] {
         m.scale_factor = scale
@@ -66,15 +66,18 @@ test "checkboxes stay inside their cells at each scale" {
             m.cell_h = snap(scale, size * 1.4)
             m.ascent = size * 0.95
             m.descent = size * 0.25
-            let x = 9.0 + m.cell_w * 5.0
             let y = snap(scale, 12.0)
-            let at = box_rect(m, size, x, y, m.cell_w * 2.0)
-            assert at.x >= x && at.right() <= x + m.cell_w * 2.0 + 0.001
-            assert at.y >= y && at.bottom() <= y + m.cell_h
-            assert at.w == at.h && at.w >= size
-            if size == 14.0 {
-                assert at.w >= 15.0 && at.w <= 16.0
-                assert x + m.cell_w * 3.0 - at.right() >= 6.0
+            let usual = box_rect(m, size, 0.0, y, m.cell_w * 2.0).w
+            for col in 0..12u64 {
+                let x = 9.0 + m.cell_w * col.to_f32()
+                let at = box_rect(m, size, x, y, m.cell_w * 2.0)
+                assert at.x >= x - 0.5 / scale - 0.001 && at.right() <= x + m.cell_w * 2.0 + 0.001
+                assert at.y >= y && at.bottom() <= y + m.cell_h
+                assert at.w == usual && at.w == at.h && at.w >= size
+                if size == 14.0 {
+                    assert at.w >= 15.9 && at.w <= 16.1
+                    assert x + m.cell_w * 3.0 - at.right() >= 6.0
+                }
             }
         }
     }
