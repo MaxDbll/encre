@@ -170,6 +170,8 @@ priv fn list_under(doc: Doc, line: u64) -> (u64, u64) {
 priv fn Editor.contents_marks(mut e: Editor) -> Vec<u64> {
     let out: Vec<u64> = []
     for i in 0..e.doc.lines.len() {
+        // The first byte is enough for nearly all of them: a long text is not slower to save.
+        if e.doc.lines[i].len() < CONTENTS.len() || e.doc.lines[i].byte(0) != '<' { continue }
         if !e.doc.lines[i].starts_with(CONTENTS) || e.doc.lines[i].trim_end().len() != CONTENTS.len() { continue }
         if !e.state_at(i, true).in_fence() { out.push(i) }
     }
