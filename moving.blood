@@ -15,6 +15,8 @@ struct Moving {
     real_into: str,
     /// The new way to each path met, so that the disk is asked once. `None` for one that stays.
     ways: Map<str, Option<str>> = Map.new<str, Option<str>>(),
+    /// For the other notes, once something has moved: what it was. What is above then says nothing.
+    after: Option<Moved> = .None,
 }
 
 /// Where an address leads, and the same without links of the disk. A note may be named without its `.md`.
@@ -86,6 +88,14 @@ priv fn Moving.way_to(m: Moving, p: Place, picture: bool) -> Option<str> needs {
 
 /// The new way to `path`, `None` when it stays as it is.
 priv fn Moving.way(mut m: Moving, path: str, picture: bool) -> Option<str> needs { std.sys.Fs } {
+    if std.mem.take(mut m.after) is .Some(v) {
+        let key = "${if picture { "!" } else { ":" }}$path"
+        if !m.ways.contains(key) { m.ways.insert(key.clone(), v.way(path, picture)) }
+        let way = m.ways.lookup(key) ?? .None
+        if way.is_some() { let _ = v.met.insert(path.clone()) }
+        m.after = .Some(v)
+        return way
+    }
     let key = if picture && (path.contains("..") || m.into != m.real_into) { "!$path" } else { ":$path" }
     if m.ways.lookup(key) is .Some(way) { return way }
     let way: Option<str> = .None
@@ -143,23 +153,29 @@ priv fn name_address(name: str, angled: bool) -> str {
     if angled { out.replace("%20", " ") } else { out }
 }
 
+/// The block of code around a line: its mark and its length, 0 for none.
+@derive(Copy)
+struct Fence { mark: u8 = 0, len: u64 = 0 }
+
+/// Adds the addresses of line `i` that change, in their order.
+fn Moving.read_line(mut m: Moving, i: u64, line: str, mut f: Fence, mut out: Vec<Change>) needs { std.sys.Fs } {
+    let was = f.mark
+    // The mark that may start a file hides no fence.
+    let (mark, len) = fence_past(if i == 0 && line.starts_with("\u{feff}") { line[3..line.len()].clone() } else { line.clone() }, f.mark, f.len)
+    f = Fence { mark, len }
+    if was != 0 || mark != 0 || line.len() > LINK_LINE || !line.contains("](") { return }
+    if m.after is .Some(v) && !v.may(line) { return }
+    for w in written_in(line) {
+        let angled = w.from > 0 && line.byte(w.from - 1) == '<'
+        if m.address(line[w.from..w.to].clone(), w.picture, angled) is .Some(text) { out.push(Change { line: i, from: w.from, to: w.to, text }) }
+    }
+}
+
 /// The addresses of a text that change, in its order.
 fn Moving.changes(mut m: Moving, lines: Vec<str>) -> Vec<Change> needs { std.sys.Fs } {
     let out: Vec<Change> = []
-    let (fence, len) = (0u8, 0u64)
-    for i in 0..lines.len() {
-        let line: view str = lines[i]
-        let was = fence
-        // The mark that may start a file hides no fence.
-        let (now, size) = fence_past(if i == 0 && line.starts_with("\u{feff}") { line[3..line.len()].clone() } else { line.to_owned() }, fence, len)
-        fence = now
-        len = size
-        if was != 0 || now != 0 || line.len() > LINK_LINE || !line.contains("](") { continue }
-        for w in written_in(line) {
-            let angled = w.from > 0 && line.byte(w.from - 1) == '<'
-            if m.address(line[w.from..w.to].clone(), w.picture, angled) is .Some(text) { out.push(Change { line: i, from: w.from, to: w.to, text }) }
-        }
-    }
+    let f = Fence {}
+    for i in 0..lines.len() { m.read_line(i, lines[i], mut f, mut out) }
     out
 }
 
@@ -318,19 +334,22 @@ fn Editor.move_links(mut e: Editor, links: Relink, from: str, to: str, mut told:
     }
     if l.count > 0 { l.now = std.sys.Fs.stat(to) catch { _ => l.was } }
     e.file_moved(from, to, .Some(l.clone()))
-    if l.mine {
-        let saved = !e.doc.is_dirty()
-        e.take_addresses(l.changes)
-        if l.count > 0 {
-            e.know_disk(l.now)
-            // No step of the undo is the text of the file any more.
-            if saved { e.doc.mark_saved() } else { e.doc.saved = .None }
-        }
-        e.look_again_for_pictures()
-    }
+    if l.mine { e.take_links(l.changes, if l.count > 0 { .Some(l.now) } else { .None }) }
     let n = if l.changes.is_empty() { l.count } else { l.changes.len() }
     if n > 0 { told = "$told, ${if n == 1 { e.t("1 lien corrigé", "1 link updated") } else { e.t("$n liens corrigés", "$n links updated") }}" }
     true
+}
+
+/// Gives the open text its new addresses, its file being now `file` when it was written with its own.
+fn Editor.take_links(mut e: Editor, changes: Vec<Change>, file: Option<std.sys.Stat>) {
+    let saved = !e.doc.is_dirty()
+    e.take_addresses(changes)
+    if file is .Some(now) {
+        e.know_disk(now)
+        // No step of the undo is the text of the file any more.
+        if saved { e.doc.mark_saved() } else { e.doc.saved = .None }
+    }
+    e.look_again_for_pictures()
 }
 
 /// Has a copy of an unsaved text, left by a crash, follow its note: its links, and the file it knows.

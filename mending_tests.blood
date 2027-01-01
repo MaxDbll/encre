@@ -1,0 +1,156 @@
+namespace encre
+
+/// The notes of a folder, as they are before anything moves.
+priv fn shelf() needs { std.sys.Fs } {
+    for (path, text) in [
+        ("/h/n/japon.md", "x"), ("/h/n/photo.png", "x"), ("/h/n/plan.md", "x"), ("/h/n/voyages/rome.md", "x"), ("/h/n/voyages/2026/mai.md", "x"),
+        ("/h/n/recettes/pain.md", "x"), ("/h/n/recettes/sucre/tarte.md", "x"), ("/h/haut.md", "x"), ("/h/n/mon été.md", "x"),
+    ] { put(path, text) }
+}
+
+/// Moves `from` to `to`, and answers what puts the links of the notes of `folder` right.
+priv fn gone(from: str, to: str, folder: str) -> Moving needs { std.sys.Fs } {
+    std.sys.Fs.rename(from, to) catch { _ => assert false }
+    at_folder(from, to, folder)
+}
+
+priv fn at_folder(from: str, to: str, folder: str) -> Moving needs { std.sys.Fs } {
+    let .Some(v) = Moved.new(from, to, "/h/n") else { assert false; return moving("", "") }
+    v.enter(folder)
+    Moved.guide(move v)
+}
+
+/// What a text of the notes of `folder` becomes once `from` is `to`, and then once it is back.
+priv fn to_and_fro(from: str, to: str, folder: str, text: str) -> (str, u64, str) needs { std.sys.Fs } {
+    let m = gone(from, to, folder)
+    let (new, n) = m.text(text)
+    let here = moved_path(from, to, folder) ?? folder.clone()
+    if here != folder { m = at_folder(from, to, here); let (a, b) = m.text(text); new = a; n = b }
+    let b = gone(to, from, folder)
+    (new, n, b.text(new).0)
+}
+
+test "the links of the other notes follow a note that moved, and come back with it" {
+    provide { std.sys.MemFs } {
+        shelf()
+        for (folder, was, now) in [
+            ("/h/n", "[a](japon.md) [b](japon) [c](japon.md#nara) [d](japon#nara \"Le titre\")", "[a](voyages/japon.md) [b](voyages/japon) [c](voyages/japon.md#nara) [d](voyages/japon#nara \"Le titre\")"),
+            ("/h/n", "[a](<japon.md>) [b](./japon.md) ![c|400](japon.md) [d](%6Aapon.md)\r", "[a](<voyages/japon.md>) [b](voyages/japon.md) ![c|400](voyages/japon.md) [d](voyages/%6Aapon.md)\r"),
+            ("/h/n/voyages", "[a](../japon.md) [b](../japon)", "[a](japon.md) [b](japon)"),
+            ("/h/n/voyages/2026", "[a](../../japon.md)", "[a](../japon.md)"),
+            ("/h/n/recettes", "- [a](../japon.md), [b](pain.md)", "- [a](../voyages/japon.md), [b](pain.md)"),
+        ] {
+            let (new, n, old) = to_and_fro("/h/n/japon.md", "/h/n/voyages/japon.md", folder, was)
+            if new != now { dbg(new.clone()); dbg(now.clone()) }
+            assert new == now && n > 0
+            // A detour is not written again.
+            assert old == was.replace("(./", "(")
+        }
+    }
+}
+
+test "what leads elsewhere, nowhere, or is code stays byte for byte" {
+    provide { std.sys.MemFs } {
+        shelf()
+        put("/h/n/recettes/japon.md", "un autre")
+        for (folder, same) in [
+            ("/h/n", "[a](plan.md) [b](recettes/japon.md) [c](voyages/rome.md) [d](photo.png)"),
+            ("/h/n/recettes", "[a](japon.md) [b](japon) [c](sucre/japon.md) [d](../../japon.md)"),
+            ("/h/n", "[a](/h/n/japon.md) [b](file:///h/n/japon.md) [c](https://a.fr/japon.md) [d](mailto:japon.md) [e](#japon)"),
+            ("/h/n", "`[a](japon.md)` \\[b](japon.md) [c] (japon.md) japon.md <japon.md> [d][japon.md]"),
+            ("/h/n", "```\n[a](japon.md)\n```\n~~~\n![a](japon.md)\n~~~"),
+            ("/h/n", "[a](Japon.md) [b](japon.txt) [c](japon.md.md) [d](japon.png)"),
+        ] {
+            let (new, n, _) = to_and_fro("/h/n/japon.md", "/h/n/voyages/japon.md", folder, same)
+            if new != same { dbg(new.clone()) }
+            assert new == same && n == 0
+        }
+    }
+}
+
+test "a folder that moved: the links to what is in it, and those of its notes to what is not" {
+    provide { std.sys.MemFs } {
+        shelf()
+        for (folder, was, now) in [
+            ("/h/n", "[a](recettes/pain.md) [b](recettes/sucre/tarte#fin) [c](recettes/) [d](recettes)", "[a](voyages/recettes/pain.md) [b](voyages/recettes/sucre/tarte#fin) [c](voyages/recettes/) [d](voyages/recettes)"),
+            ("/h/n/voyages", "[a](../recettes/pain.md) [b](rome.md) [c](../recettes/absent.md)", "[a](recettes/pain.md) [b](rome.md) [c](../recettes/absent.md)"),
+            ("/h/n/recettes", "[a](../plan.md) ![b](../photo.png) [c](sucre/tarte.md) [d](../recettes/pain.md) [e](..) [f](../voyages/rome.md)", "[a](../../plan.md) ![b](../../photo.png) [c](sucre/tarte.md) [d](../recettes/pain.md) [e](../..) [f](../rome.md)"),
+            ("/h/n/recettes/sucre", "[a](../pain.md) [b](../../plan) [c](../../../haut.md) [d](../../absent.md) [e](%2E%2E/%2E%2E/plan.md)", "[a](../pain.md) [b](../../../plan) [c](../../../../haut.md) [d](../../absent.md) [e](../%2E%2E/%2E%2E/plan.md)"),
+        ] {
+            let (new, _, old) = to_and_fro("/h/n/recettes", "/h/n/voyages/recettes", folder, was)
+            if new != now { dbg(new.clone()); dbg(now.clone()) }
+            assert new == now
+            if old != was { dbg(old.clone()) }
+            assert old == was
+        }
+    }
+}
+
+test "a picture, a name to rewrite, and something else that takes the old place or the name without .md" {
+    provide { std.sys.MemFs } {
+        shelf()
+        assert to_and_fro("/h/n/photo.png", "/h/n/voyages/photo.png", "/h/n", "![a|300](photo.png \"x\") [b](photo.png)") == ("![a|300](voyages/photo.png \"x\") [b](voyages/photo.png)", 2, "![a|300](photo.png \"x\") [b](photo.png)")
+        let was = "[a](mon%20%C3%A9t%C3%A9.md) [b](<mon été.md>) [c](mon été)"
+        assert to_and_fro("/h/n/mon été.md", "/h/n/voyages/mon été.md", "/h/n", was).0 == "[a](voyages/mon%20%C3%A9t%C3%A9.md) [b](<voyages/mon été.md>) [c](voyages/mon été)"
+        // `recettes` was the folder, and would now be the note beside it.
+        put("/h/n/recettes.md", "x")
+        assert to_and_fro("/h/n/recettes", "/h/n/voyages/recettes", "/h/n", "[a](recettes) [b](recettes.md)").0 == "[a](voyages/recettes) [b](recettes.md)"
+        // In the new folder `japon` is a folder.
+        put("/h/n/voyages/japon/a.md", "x")
+        assert to_and_fro("/h/n/japon.md", "/h/n/voyages/japon.md", "/h/n", "[a](japon#x)").0 == "[a](voyages/japon.md#x)"
+        // Written by another program where it was.
+        let m = gone("/h/n/japon.md", "/h/n/voyages/japon.md", "/h/n")
+        put("/h/n/japon.md", "un autre")
+        assert m.text("[a](japon.md)").0 == "[a](voyages/japon.md)"
+        // Another name, as for a rename.
+        assert to_and_fro("/h/n/plan.md", "/h/n/projet.md", "/h/n", "[a](plan.md) [b](plan#x)") == ("[a](projet.md) [b](projet#x)", 2, "[a](plan.md) [b](plan#x)")
+        assert to_and_fro("/h/n/recettes", "/h/n/cuisine", "/h/n/recettes", "[a](../recettes/pain.md) [b](../plan.md)").0 == "[a](pain.md) [b](../plan.md)"
+    }
+}
+
+test "on a disk that does not tell capitals apart, a link in other letters follows too" {
+    provide { std.sys.MemFs } {
+        shelf()
+        let m = gone("/h/n/japon.md", "/h/n/voyages/japon.md", "/h/n")
+        let .Some(v) = std.mem.take(mut m.after) else { assert false; return }
+        assert !v.loose && !v.may("[a](JAPON.md)")
+        v.loose = true
+        assert v.may("[a](JAPON.md)") && v.may("[a](%4A%41PON.md)") && !v.may("[a](plan.md)")
+        m = Moved.guide(move v)
+        assert m.text("[a](Japon.md) [b](JAPON#x)").0 == "[a](voyages/japon.md) [b](voyages/japon#x)"
+        assert rest_of("/H/n", "/h/N/a.md", true) == .Some("a.md") && rest_of("/H/n", "/h/N/a.md", false) is .None && rest_of("/h/n", "/h/nord", true) is .None && rest_of("/", "/h", false) == .Some("h")
+    }
+}
+
+test "each path is asked once, and a text without the name is not read further" {
+    provide { std.sys.MemFs } {
+        shelf()
+        let m = gone("/h/n/japon.md", "/h/n/voyages/japon.md", "/h/n")
+        let _ = m.text("[a](japon.md) [b](japon.md#x) [c](plan.md)\n[a](japon.md) [d](absent.md)")
+        // The folders on the way, then the note.
+        assert m.after is .Some(v) && v.then.len() == 3 && v.met.contains("japon.md") && v.met.len() == 1 && !v.may("[c](plan.md) ../100%") && v.may("[c](%6a%61pon)")
+    }
+}
+
+test "folders that are links: a way through one, and one that led to what moved" {
+    provide { std.sys.MemFs } {
+        shelf()
+        put("/h/loin/a.md", "x")
+        std.sys.Fs.symlink("/h/n", "/h/court")?
+        std.sys.Fs.symlink("/h/n/recettes", "/h/n/cuisine")?
+        std.sys.Fs.symlink("../../loin", "/h/n/recettes/loin")?
+        let m = gone("/h/n/recettes", "/h/n/voyages/recettes", "/h/n")
+        let .Some(v) = std.mem.take(mut m.after) else { assert false; return }
+        v.seek_link("/h/n/cuisine")
+        v.seek_link("/h/n/voyages/recettes/loin")
+        assert v.names == ["recettes", "cuisine", "loin"]
+        v.enter("/h/n")
+        m = Moved.guide(move v)
+        assert m.text("[a](../court/recettes/pain.md) [b](cuisine/pain.md) [c](cuisine) [d](recettes/loin/a.md)").0 == "[a](voyages/recettes/pain.md) [b](voyages/recettes/pain.md) [c](voyages/recettes) [d](../loin/a.md)"
+        // The panel by the other way.
+        let .Some(w) = Moved.new("/h/court/recettes", "/h/court/voyages/recettes", "/h/court") else { assert false; return }
+        w.enter("/h/court")
+        m = Moved.guide(move w)
+        assert m.text("[a](recettes/pain.md) [b](../n/recettes/pain)").0 == "[a](voyages/recettes/pain.md) [b](voyages/recettes/pain)"
+    }
+}
