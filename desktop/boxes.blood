@@ -46,6 +46,14 @@ priv fn draw_ticks(mut view: ui.View<u8>, ticks: Vec<Tick>, wide: f32, tall: f32
     }
 }
 
+/// Whether a press at a point ticks a box of the note.
+priv fn on_box(face: Face, x: f32, y: f32) -> bool {
+    if face.boxes.is_empty() { return false }
+    let m = face.pane.metrics
+    let (col, row) = m.hit_cell(x, y + face.lift(), vt.GridSize.new(face.screen.grid.rows, face.screen.grid.cols))
+    face.boxes.any(|b| b.row == row && col >= b.col && col < b.col + b.cells)
+}
+
 priv fn draw_note_boxes(face: Face, mut view: ui.View<u8>) {
     let m = face.pane.metrics
     let theme = face.pane.theme

@@ -39,6 +39,7 @@ priv fn pointer_at(editor: encre.Editor, face: Face, x: f32, y: f32) -> ui.Point
     let g = face.screen.grid
     if x < metrics.pad_x || x >= metrics.pad_x + g.cols.to_f32() * metrics.cell_w ||
         y >= metrics.pad_y + g.rows.to_f32() * metrics.cell_h { return .Default }
+    if !editor.asks_letter() && on_box(face, x, y) { return .Pointer }
     let (col, row) = metrics.hit_cell(x, y, vt.GridSize.new(g.rows, g.cols))
     if editor.text_cell(g, col, row) { .Text } else { .Default }
 }

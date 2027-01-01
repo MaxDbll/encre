@@ -40,6 +40,37 @@ test "the pointer follows the text area, including blanks" {
     assert pointer_at(e, face, at.x + 1.0, at.y + 1.0) == .Text
 }
 
+test "the pointer is a hand over a box, for as far as a press ticks it" {
+    provide { std.sys.MemFs } {
+        for marks in [false, true] {
+            let face = pointer_face()
+            let e = encre.Editor.new("Titre\n\n- [ ] pain\n  - [x] sel", "a.md", 80, 30)
+            e.in_window = true
+            e.prefs.width = 0
+            e.prefs.marks = marks
+            e.draw(mut face.screen.grid)
+            face.boxes = e.take_boxes()
+            assert face.boxes.len() == if marks { 0 } else { 2 }
+            for b in face.boxes {
+                let text = e.doc.lines[b.row - 1].clone()
+                for col in b.col - 1..b.col + 4 {
+                    let on = col >= b.col && col < b.col + b.cells
+                    assert (pointer_cell(e, face, col, b.row) == .Pointer) == on
+                    e.mouse(terminal.MOUSE_PRESS, col, b.row, 0, 0)
+                    e.mouse(terminal.MOUSE_RELEASE, col, b.row, 0, 0)
+                    assert (e.doc.lines[b.row - 1] != text) == on
+                    if on { e.mouse(terminal.MOUSE_PRESS, col, b.row, 0, 0); e.mouse(terminal.MOUSE_RELEASE, col, b.row, 0, 0) }
+                    e.key(terminal.KEY_HOME, terminal.MOD_CTRL)
+                }
+                // Not while something is asked that only a letter answers.
+                e.prompt = .Leave
+                assert pointer_cell(e, face, b.col, b.row) != .Pointer
+                e.prompt = .None
+            }
+        }
+    }
+}
+
 test "the pointer over a prompt and a typing menu" {
     provide { std.sys.MemFs } {
         let face = pointer_face()
