@@ -16,7 +16,9 @@ Package {
             "WideCharToMultiByte", "GetUserDefaultUILanguage", "Sleep",
             "IsClipboardFormatAvailable", "RegisterClipboardFormatA", "GlobalSize", "memcpy",
         ]
-        windows: Link { libs: ["user32"] }
+        links: [
+            Link { target: "windows", libs: ["user32"] }
+        ]
     }
     deps: [Dep { name: "syntax", source: .Blood }, Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }, Dep { name: "image", source: .Blood }, Dep { name: "ui.tokens", source: .Blood }]
 }

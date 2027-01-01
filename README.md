@@ -163,7 +163,7 @@ Your settings stay.
 
 ### From the source
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.26.
+You need [Blood](https://github.com/anomalyco/blood) 0.0.29.
 
 ```sh
 git clone https://github.com/MaxDbll/encre

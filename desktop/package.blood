@@ -40,6 +40,12 @@ Package {
             "NSUserDefaults", "NSNumber", "standardUserDefaults", "registerDefaults:", "numberWithBool:", "dictionaryWithObject:forKey:",
             "isFileURL", "path", "dataUsingEncoding:", "appendData:", "increaseLengthBy:", "mainBundle", "executablePath",
         ]
-        windows: Link { libs: ["gdi32", "user32", "ole32", "shell32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        links: [
+            Link {
+                target: "windows"
+                libs: ["gdi32", "user32", "ole32", "shell32"]
+                ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+            }
+        ]
     }
 }
