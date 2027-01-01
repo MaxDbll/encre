@@ -440,10 +440,9 @@ fn Editor.mend_question(e: Editor, room: u64) -> str {
     let m = e.mend.clone()
     let name = std.path.file_name(m.to) catch { _ => m.to.clone() }
     let n = m.count()
-    let end = e.t(" a changé de place : corriger ${e.links_in(n, m.torn.len())} ? (o)ui, Échap pour laisser", " has moved: update ${e.links_in(n, m.torn.len())}? (y)es, Escape to leave them")
-    if n == 1 { end = e.t(end, " has moved: update ${e.links_in(n, 1)}? (y)es, Escape to leave it") }
+    let end = e.t(" a changé de place : corriger ${e.links_in(n, m.torn.len())} ? (o)ui, (n)on", " has moved: update ${e.links_in(n, m.torn.len())}? (y)es, (n)o")
     if wide_of(name) + wide_of(end) < room { return "$name$end" }
-    let short = e.t(" : corriger ${e.links_in(n, m.torn.len())} ? (o)ui, Échap", ": update ${e.links_in(n, m.torn.len())}? (y)es, Escape")
+    let short = e.t(" : corriger ${e.links_in(n, m.torn.len())} ? (o)ui, (n)on", ": update ${e.links_in(n, m.torn.len())}? (y)es, (n)o")
     "${cut_to(name, room.saturating_sub(wide_of(short) + 1))}$short"
 }
 
@@ -459,10 +458,10 @@ fn Editor.mend_told(e: Editor, m: Mend) -> str {
 
 /// A key while it is asked. False when it was no answer: the question goes, and the key does its usual work.
 fn Editor.answer_mend(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.Fs } {
-    let ripe = e.mend.ripe
+    let ripe = e.mend.ripe && mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0
     e.prompt = .None
-    if code == terminal.KEY_ESCAPE { e.mend = Mend {}; return true }
-    if ripe && mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0 && is_either(code, if e.prefs.english { 'y' } else { 'o' }) { e.mend_now(); return true }
+    if code == terminal.KEY_ESCAPE || (ripe && is_either(code, 'n')) { e.mend = Mend {}; return true }
+    if ripe && is_either(code, if e.prefs.english { 'y' } else { 'o' }) { e.mend_now(); return true }
     // What it asked is told, and the menu keeps it.
     e.mend.step = .Ready
     false

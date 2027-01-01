@@ -192,11 +192,12 @@ test "encre asks once it has looked, in both languages, and nothing is written b
         assert e.note == "japon.md est dans recettes" && e.prompt is .None && e.has_mend_work()
         mends(mut e, 1)
         assert e.prompt is .Mend && !e.has_mend_work() && all_notes() == was
-        assert asked_in(mut e, 100) == "japon.md a changé de place : corriger 4 liens dans 3 notes ? (o)ui, Échap pour laisser"
-        assert asked_in(mut e, 60) == "japon.md : corriger 4 liens dans 3 notes ? (o)ui, Échap"
-        assert asked_in(mut e, 52).contains("… : corriger 4 liens dans 3 notes ? (o)ui, Échap")
+        assert asked_in(mut e, 100) == "japon.md a changé de place : corriger 4 liens dans 3 notes ? (o)ui, (n)on"
+        assert asked_in(mut e, 60) == "japon.md : corriger 4 liens dans 3 notes ? (o)ui, (n)on"
+        assert asked_in(mut e, 52).contains("… : corriger 4 liens dans 3 notes ? (o)ui, (n)on")
         e.prefs.english = true
-        assert asked_in(mut e, 100) == "japon.md has moved: update 4 links in 3 notes? (y)es, Escape to leave them"
+        assert asked_in(mut e, 100) == "japon.md has moved: update 4 links in 3 notes? (y)es, (n)o"
+        assert asked_in(mut e, 56) == "japon.md: update 4 links in 3 notes? (y)es, (n)o"
         // No row of a menu, and Escape leaves all as it is.
         mends(mut e, 2)
         e.key(terminal.KEY_ESCAPE, 0)
@@ -206,14 +207,54 @@ test "encre asks once it has looked, in both languages, and nothing is written b
     }
 }
 
+test "n is a no as Escape is, in both languages, once there was time to read; before, or with Ctrl or Alt, it is none" {
+    provide { std.sys.MemFs } {
+        for english in [false, true] {
+            for (code, mods) in [(110u32, 0u8), (78u32, 0u8), (78u32, terminal.MOD_SHIFT)] {
+                let e = with_notes(LINKED)
+                e.prefs.english = english
+                drag(mut e, "japon.md", "recettes/")
+                let was = all_notes()
+                mends(mut e, 1)
+                mends(mut e, 2)
+                e.key(code, mods)
+                assert e.prompt is .None && e.note == "" && e.mend_item() is .None && !e.has_mend_work()
+                mends(mut e, 3)
+                assert e.prompt is .None && e.note == "" && all_notes() == was && body(e) == "# Idées\n\nun texte" && !e.is_unsaved()
+                // The next one is a letter.
+                e.key(code, mods)
+                assert body(e).starts_with(if code == 78 { "N#" } else { "n#" })
+                std.sys.Fs.remove_tree("/h")?
+            }
+            let e = with_notes(LINKED)
+            e.prefs.english = english
+            drag(mut e, "japon.md", "recettes/")
+            mends(mut e, 1)
+            e.key('n', 0)
+            assert e.prompt is .None && body(e).starts_with("n#") && e.mend_item().is_some()
+            std.sys.Fs.remove_tree("/h")?
+            for mods in [CTRL, terminal.MOD_ALT] {
+                let f = with_notes(LINKED)
+                f.prefs.english = english
+                drag(mut f, "japon.md", "recettes/")
+                mends(mut f, 1)
+                mends(mut f, 2)
+                let _ = f.answer_mend('n', mods)
+                assert f.prompt is .None && f.mend_item().is_some()
+                std.sys.Fs.remove_tree("/h")?
+            }
+        }
+    }
+}
+
 test "one link is asked about in the singular, and none is not" {
     provide { std.sys.MemFs } {
         let e = with_notes([("japon.md", "[i](idees.md)"), ("a.md", "[j](japon.md)")])
         drag(mut e, "japon.md", "recettes/")
         mends(mut e, 1)
-        assert asked_in(mut e, 100) == "japon.md a changé de place : corriger 1 lien dans 1 note ? (o)ui, Échap pour laisser"
+        assert asked_in(mut e, 100) == "japon.md a changé de place : corriger 1 lien dans 1 note ? (o)ui, (n)on"
         e.prefs.english = true
-        assert asked_in(mut e, 100) == "japon.md has moved: update 1 link in 1 note? (y)es, Escape to leave it"
+        assert asked_in(mut e, 100) == "japon.md has moved: update 1 link in 1 note? (y)es, (n)o"
         e.key(terminal.KEY_ESCAPE, 0)
         drag(mut e, "Courses.md", "recettes/")
         mends(mut e, 2)
@@ -297,7 +338,7 @@ test "for a folder the words tell of its own notes too, and a name that is long 
         let e = with_notes([("recettes/c.md", "[i](../idees.md)"), ("projet/b.md", "rien")])
         drag(mut e, "recettes/", "projet/")
         mends(mut e, 1)
-        assert asked_in(mut e, 100) == "recettes a changé de place : corriger 1 lien dans 1 note ? (o)ui, Échap pour laisser"
+        assert asked_in(mut e, 100) == "recettes a changé de place : corriger 1 lien dans 1 note ? (o)ui, (n)on"
         e.key('b', 0)
         mends(mut e, 2)
         assert e.note == "1 note a des liens à corriger depuis que recettes a changé de place" && e.mend_item() is .Some(it) && it.name == "Corriger les liens de recettes"
