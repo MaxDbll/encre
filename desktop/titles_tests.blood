@@ -89,9 +89,9 @@ test "the list comes under the mouse, stays over it and goes when it leaves" {
         let (face, editor) = titles_face(12)
         let mouse = Mouse {}
         // Nothing of the list is there before.
-        assert face.titles.rows.is_empty() && face.titles.wait() is .None
+        assert face.titles.rows.is_empty() && face.titles.wait(START) is .None
         open_list(mut mouse, mut face, mut editor)
-        assert face.titles.open && face.titles.light == 1.0 && face.titles.wait() is .None && face.titles.rows.len() == 12
+        assert face.titles.open && face.titles.light == 1.0 && face.titles.wait(START) is .None && face.titles.rows.len() == 12
         for i in 0..12u64 {
             let (x, y) = on_title(face, i)
             assert !titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_MOVE, x, y), START)
@@ -107,10 +107,10 @@ test "the list comes under the mouse, stays over it and goes when it leaves" {
             face.titles.light = 0.0
             open_list(mut mouse, mut face, mut editor)
             assert face.titles.open && !titles_event(mut mouse, mut face, mut editor, event, START)
-            assert !face.titles.open && face.titles.wait() == .Some(FADE_FRAME)
+            assert !face.titles.open && face.titles.wait(START) == .Some(FADE_FRAME)
             // Half of it is gone in half of the time, and at the end nothing wakes.
             assert face.titles.step(START + VEIL_NS / 2, true) && (face.titles.light - 0.5).abs() < 0.01
-            assert face.titles.step(START + VEIL_NS, true) && face.titles.light == 0.0 && face.titles.wait() is .None
+            assert face.titles.step(START + VEIL_NS, true) && face.titles.light == 0.0 && face.titles.wait(START) is .None
             titles_draw(mut face, mut editor)
             assert face.titles.rows.is_empty()
         }
@@ -191,11 +191,12 @@ test "a click goes to the heading and leaves the list open, and selects nothing"
 test "a list too long opens around where one is, and the wheel over it moves it alone" {
     provide { std.sys.MemFs } {
         let (face, editor) = titles_face(200)
+        editor.prefs.glide = false
         let mouse = Mouse {}
         editor.take_heading(100)
         titles_draw(mut face, mut editor)
         open_list(mut mouse, mut face, mut editor)
-        let n = face.titles.rows.len()
+        let n = face.titles.shown
         assert n == titles_fit(face) && n < 200 && face.titles.first == 100 - n / 2
         assert list_rect(face).h <= titles_room(face).1 && list_rect(face).w <= face.width / 3.0
         let (x, y) = on_title(face, 3)
@@ -237,6 +238,167 @@ test "the rows are cut at a third of the window, and follow a text that changes"
         editor.key('a', terminal.MOD_CTRL)
         editor.key(terminal.KEY_DELETE, 0)
         titles_draw(mut face, mut editor)
-        assert face.titles.all == 0 && !face.titles.open && face.titles.wait() is .None && editor.kept() == 3
+        assert face.titles.all == 0 && !face.titles.open && face.titles.wait(START) is .None && editor.kept() == 3
     }
+}
+
+/// Lets the list move until `now`, as the window does.
+priv fn list_on(mut face: Face, mut editor: encre.Editor, now: u64) {
+    face.titles_on(mut editor, now)
+    titles_draw(mut face, mut editor)
+}
+
+/// The rows above the first one of the list, with the part of it that is hidden.
+priv fn list_at(face: Face) -> f32 { face.titles.first.to_f32() + face.titles.roll.part }
+
+/// A long list under the mouse, which is over its row `row`.
+priv fn long_list(row: u64) -> (Face, encre.Editor, Mouse) needs { std.sys.Fs } {
+    let (face, editor) = titles_face(200)
+    editor.prefs.glide = true
+    let mouse = Mouse {}
+    editor.take_heading(100)
+    titles_draw(mut face, mut editor)
+    open_list(mut mouse, mut face, mut editor)
+    let (x, y) = on_title(face, row)
+    let _ = titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_MOVE, x, y), START)
+    mouse.locate(at_point(ui.engine.EV_MOVE, x, y))
+    (face, editor, mouse)
+}
+
+test "with smooth motion, the list moves as the text and rests on a whole row" {
+    provide { std.sys.MemFs } {
+        let (face, editor, mouse) = long_list(3)
+        let (first, shown, top) = (face.titles.first, face.titles.shown, editor.view() ?? encre.View {})
+        assert face.titles.wait(START) is .None
+        let t = START + 1000 * MS
+        assert titles_event(mut mouse, mut face, mut editor, scroll_event(-384, 0), t)
+        let was = first.to_f32()
+        for i in 1..12u64 {
+            list_on(mut face, mut editor, t + i * 10 * MS)
+            let at = list_at(face)
+            assert at > was && face.titles.wait(t) == .Some(GLIDE_FRAME)
+            was = at
+            // Cut at both ends, its place does not move, and the title in colour is the one under the mouse.
+            assert face.titles.rows.len() == shown + 1 && list_rect(face).h == shown.to_f32() * title_tall(face)
+            let under = (mouse.y - list_rect(face).y + titles_lift(face)) / title_tall(face)
+            assert face.titles.over == .Some(under.to_u64()) && face.titles.stands_out(under.to_u64())
+        }
+        list_on(mut face, mut editor, t + 121 * MS)
+        assert list_at(face) == (first + 3).to_f32() && !face.titles.roll.on && face.titles.over == .Some(3) && face.titles.wait(t) is .None
+        // Steps that come fast are added, the other way it turns back at once.
+        t += 1000 * MS
+        for i in 0..3u64 { assert titles_event(mut mouse, mut face, mut editor, scroll_event(-384, 0), t + i * 20 * MS) }
+        list_on(mut face, mut editor, t + 161 * MS)
+        assert face.titles.first == first + 12 && !face.titles.roll.on
+        t += 1000 * MS
+        assert titles_event(mut mouse, mut face, mut editor, scroll_event(384, 0), t)
+        list_on(mut face, mut editor, t + 60 * MS)
+        assert list_at(face) < (first + 12).to_f32() && list_at(face) > (first + 9).to_f32()
+        list_on(mut face, mut editor, t + 121 * MS)
+        assert list_at(face) == (first + 9).to_f32() && (editor.view() ?? encre.View {}) == top && !face.roll.on
+    }
+}
+
+test "the list stops at both ends, and leaves them again" {
+    provide { std.sys.MemFs } {
+        let (face, editor, mouse) = long_list(3)
+        let last = 200 - face.titles.shown
+        let t = START
+        for (down, end, back) in [(true, last, last - 3), (false, 0u64, 3u64)] {
+            for _k in 0..70u64 {
+                t += 30 * MS
+                assert titles_event(mut mouse, mut face, mut editor, scroll_event(if down { -384 } else { 384 }, 0), t)
+                list_on(mut face, mut editor, t + 15 * MS)
+                assert list_at(face) >= 0.0 && list_at(face) <= last.to_f32()
+            }
+            list_on(mut face, mut editor, t + 200 * MS)
+            assert list_at(face) == end.to_f32() && !face.titles.roll.on && face.titles.wait(t) is .None
+            t += 1000 * MS
+            assert titles_event(mut mouse, mut face, mut editor, scroll_event(if down { 384 } else { -384 }, 0), t)
+            for i in 1..13u64 { list_on(mut face, mut editor, t + i * 11 * MS) }
+            assert list_at(face) == back.to_f32() && !face.titles.roll.on
+            t += 1000 * MS
+        }
+    }
+}
+
+test "a touchpad moves the list point by point, and a press takes the title really under the mouse" {
+    provide { std.sys.MemFs } {
+        let (face, editor, mouse) = long_list(3)
+        let (first, tall) = (face.titles.first, title_tall(face))
+        let t = START + 1000 * MS
+        for i in 1..5u64 { assert titles_event(mut mouse, mut face, mut editor, scroll_event(-48, 0), t + i * 10 * MS) }
+        assert (list_at(face) - first.to_f32() - 12.0 / tall).abs() < 0.001 && face.titles.roll.fingers == .Loose
+        // Under the mouse, in the middle of row 3, there is now the next one.
+        assert face.titles.over == .Some(4)
+        assert titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_DOWN, mouse.x, mouse.y), t + 50 * MS)
+        assert editor.cur.line == 2 + (first + 4) * 6 && face.titles.here == .Some(first + 4)
+        list_on(mut face, mut editor, t + 250 * MS)
+        assert list_at(face) == (first + 1).to_f32() && face.titles.over == .Some(3) && !face.titles.roll.on
+        // Quiet, the fingers are gone and it settles; closed on its way, it is at rest when it opens again.
+        let _ = titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_UP, mouse.x, mouse.y), t + 260 * MS)
+        t += 1000 * MS
+        assert titles_event(mut mouse, mut face, mut editor, scroll_event(-32, 0), t)
+        assert face.titles.roll.on && face.titles.roll.part > 0.0
+        list_on(mut face, mut editor, t + 121 * MS)
+        list_on(mut face, mut editor, t + 400 * MS)
+        assert list_at(face) == (first + 1).to_f32() && face.titles.wait(t) is .None
+        assert titles_event(mut mouse, mut face, mut editor, scroll_event(-32, 0), t + 500 * MS)
+        let _ = titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_MOVE, 200.0, 200.0), t + 510 * MS)
+        let _ = face.titles.step(t + 700 * MS, true)
+        titles_draw(mut face, mut editor)
+        assert !face.titles.roll.on && face.titles.roll.part == 0.0 && face.titles.rows.is_empty() && face.titles.wait(t) is .None
+    }
+}
+
+test "the title where one is goes with the first row once the text rolled, and with the cursor from the next key" {
+    provide { std.sys.MemFs } {
+        for (glide, line) in [(true, 16u64), (true, 40), (false, 16), (false, 40)] {
+            let (face, editor) = titles_face(40)
+            editor.prefs.glide = glide
+            editor.cur = encre.Pos { line, col: 0 }
+            titles_draw(mut face, mut editor)
+            let cursor = face.titles.here
+            assert cursor == .Some((line - 2) / 6)
+            let from = height_at(face, mut editor)
+            let t = START
+            for (down, steps) in [(true, 12u64), (false, 9)] {
+                let was: Option<u64> = .None
+                for _k in 0..steps {
+                    t += 1000 * MS
+                    if glide {
+                        turn(mut face, mut editor, down, t)
+                        // On its way, then at rest: nothing but the first row counts, and never back.
+                        for i in 1..14u64 {
+                            face.roll_on(mut editor, t + i * 10 * MS)
+                            titles_draw(mut face, mut editor)
+                            // Less than a row has moved nothing yet.
+                            if was is .None && down && (height_at(face, mut editor) - from).abs() < 1.0 { assert face.titles.here == cursor; continue }
+                            follows(face, editor, was, down)
+                            was = .Some(face.titles.here ?? 0)
+                        }
+                        assert !face.roll.on
+                    } else {
+                        editor.mouse(if down { terminal.MOUSE_SCROLL_DOWN } else { terminal.MOUSE_SCROLL_UP }, 20, 5, 0, t)
+                        titles_draw(mut face, mut editor)
+                        follows(face, editor, was, down)
+                        was = .Some(face.titles.here ?? 0)
+                    }
+                }
+            }
+            // The cursor was brought along, and a key takes the red back to it.
+            editor.key(terminal.KEY_RIGHT, 0)
+            titles_draw(mut face, mut editor)
+            let n = (editor.cur.line - 2) / 6
+            assert face.titles.here == .Some(n)
+        }
+    }
+}
+
+/// Asserts that the title in colour is that of the first row, and that it did not go the other way since `was`.
+priv fn follows(face: Face, editor: encre.Editor, was: Option<u64>, down: bool) {
+    let top = (editor.view() ?? encre.View {}).top
+    let n: Option<u64> = if top < 2 { .None } else { .Some((top - 2) / 6) }
+    assert face.titles.here == n
+    if was is .Some(w) { assert if down { (n ?? 0) >= w } else { (n ?? 0) <= w } }
 }

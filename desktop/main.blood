@@ -487,7 +487,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         if face.roll.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
         if counted || editor.has_to_count() || editor.has_seek_work() { wait = 0 }
         if face.rail.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
-        if face.titles.wait() is .Some(ms) { wait = std.num.min(wait, ms) }
+        if face.titles.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
         if tip_wait(face.tip, now) is .Some(ms) { wait = std.num.min(wait, ms) }
         let count = if waiting > 0 { std.mem.take(mut waiting) } else { window.poll(wait, mut events.view_of_mut()) }
         now = std.sys.Clock.now()
@@ -632,12 +632,14 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         face.roll_on(mut editor, now)
         let rolls = std.mem.take(mut face.roll.moved)
         if std.mem.take(mut face.roll.turned) { redraw = true }
+        face.titles_on(mut editor, now)
+        let lists = std.mem.take(mut face.titles.roll.moved)
         if std.mem.take(mut face.titles.changed) { redraw = true }
         if redraw || changed {
             draw_editor(mut editor, mut face, now, mut actions)
             face.typing.tell(mut window, typing_place(face.pane.metrics, face.cell, face.sheets.view_of(), field_place(face.pane.metrics, face.shelf)))
             editor.remember()
-            if !by_titles(editor, face, mouse.x, mouse.y) { face.titles.shut(now) }
+            if !by_titles(editor, face, mouse.x, mouse.y) { face.leave_titles(now) }
             if tip_button(face.tip) is .Some(button) &&
                 (tips_closed(editor, face) || button_at(editor, face, mouse.x, mouse.y) != .Some(button)) { tip_dismiss(mut face.tip) }
         } else if glides { face.moving = face.glide.at(now) }
@@ -655,7 +657,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let lines = edged != face.edged
         face.edged = edged
         tip_tick(mut face.tip, now)
-        if redraw || changed || tip_was != tip_shown(face.tip) || glides || slides || rolls || recount || fades || veils || lines || face.pane.dirty || face.pane.has_pending_media_sync() {
+        if redraw || changed || tip_was != tip_shown(face.tip) || glides || slides || rolls || lists || recount || fades || veils || lines || face.pane.dirty || face.pane.has_pending_media_sync() {
             render(mut face, editor, mut scene, mut window, false)
         }
         if editor.has_to_count() {

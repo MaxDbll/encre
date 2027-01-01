@@ -286,6 +286,7 @@ fn Face.find_sheet_letters(mut face: Face) {
     if std.os.target() != .Linux { return }
     for s in face.sheets { for line in s.lines { for bit in line.bits { face.letters.look(bit.text, line.on || bit.ink == .Label) } } }
     if face.shelf is .Some(s) { for r in 0..s.lines.len() { for bit in s.lines[r].bits { face.letters.look(bit.text, s.lines[r].on || r == 0) } } }
+    for h in face.titles.near { face.letters.look(h.text, false) }
     for i in 0..face.titles.rows.len() { face.letters.look(face.titles.rows[i].text, face.titles.stands_out(i)) }
     for (_, word, open) in face.words { face.letters.look(word, open) }
     face.letters.look(face.typing.text, false)

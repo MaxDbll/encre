@@ -30,10 +30,15 @@ struct Titles {
     from: u64 = 0,
     levels: Vec<u64> = [],
     gap: f32 = 0.0,
-    /// The list: the first row that shows, the rows, and its width.
+    /// The list: the first row that shows, how many have room, the rows with one more to come in, and its width.
     first: u64 = 0,
+    shown: u64 = 0,
     rows: Vec<encre.Heading> = [],
     wide: f32 = 0.0,
+    /// Those around, for their emoji to be there when they come.
+    near: Vec<encre.Heading> = [],
+    /// Its way up and down, as that of the text.
+    roll: Roll = Roll {},
     /// The row under the mouse, and where the mouse was last seen.
     over: Option<u64> = .None,
     x: f32 = -1.0,
@@ -45,7 +50,7 @@ struct Titles {
     light: f32 = 0.0,
     /// Whether a press there still waits for its release.
     pressed: bool = false,
-    /// The part of a row that the wheel has still to turn.
+    /// The part of a row that a touchpad has still to turn, without smooth motion.
     turn: f32 = 0.0,
     /// Whether the window has to be drawn again.
     changed: bool = false,
@@ -79,6 +84,8 @@ fn Face.tell_titles(mut face: Face, mut editor: encre.Editor) {
     if all == 0 {
         face.titles.levels.clear()
         face.titles.rows.clear()
+        face.titles.near.clear()
+        face.titles.rest()
         face.titles.over = .None
         face.titles.open = false
         face.titles.light = 0.0
@@ -96,14 +103,25 @@ fn Face.tell_titles(mut face: Face, mut editor: encre.Editor) {
     face.titles.gap = gap
     face.titles.from = around(here, n, all)
     face.titles.levels = editor.heading_levels(face.titles.from, n)
-    if !face.titles.open && face.titles.light == 0.0 {
+    let fit = std.num.min(titles_fit(face), all)
+    let shut = !face.titles.open && face.titles.light == 0.0
+    // Only there are they drawn apart.
+    if std.os.target() == .Linux {
+        let first = if shut { around(here, fit, all) } else { face.titles.first }
+        face.titles.near = editor.headings_at(first.saturating_sub(fit), 3 * fit)
+    }
+    if shut {
         face.titles.rows.clear()
+        face.titles.rest()
         face.titles.over = .None
         return
     }
-    let fit = std.num.min(titles_fit(face), all)
-    face.titles.first = std.num.min(face.titles.first, all - fit)
-    face.titles.rows = editor.headings_at(face.titles.first, fit)
+    face.titles.shown = fit
+    if face.titles.first > all - fit || (face.titles.first == all - fit && face.titles.roll.part > 0.0) {
+        face.titles.first = all - fit
+        face.titles.rest()
+    }
+    face.titles.rows = editor.headings_at(face.titles.first, fit + 1)
     let small = m.cell_w * SMALL
     let most = face.width / 3.0
     face.titles.wide = std.num.min(editor.widest_heading(LEVEL_STEP) * small + 2.0 * TITLE_PAD, most)
@@ -122,10 +140,10 @@ priv fn strokes_rect(face: Face) -> ui.Rect {
     ui.Rect.new(x, titles_room(face).0 + STROKE_ROOM - TITLES_REACH, face.width - CATCH - x, high + 2.0 * TITLES_REACH)
 }
 
-/// Where the rows of the list are.
+/// Where the rows of the list show.
 priv fn list_rect(face: Face) -> ui.Rect {
     let dots = std.num.max(face.pane.metrics.scale_factor, 1.0)
-    let high = face.titles.rows.len().to_f32() * title_tall(face)
+    let high = face.titles.shown.to_f32() * title_tall(face)
     ui.Rect.new(snap(dots, face.width - CATCH - 2.0 - face.titles.wide), snap(dots, titles_room(face).0 + STROKE_ROOM), face.titles.wide, high)
 }
 
@@ -139,11 +157,14 @@ priv fn by_titles(editor: encre.Editor, face: Face, x: f32, y: f32) -> bool {
     x >= at.x - TITLES_REACH && x < face.width - CATCH && y >= at.y - TITLES_REACH && y < at.y + at.h + TITLES_REACH
 }
 
+/// How far up the rows are from their place, on whole dots of the screen.
+priv fn titles_lift(face: Face) -> f32 { snap(std.num.max(face.pane.metrics.scale_factor, 1.0), face.titles.roll.part * title_tall(face)) }
+
 /// The row of the list at a point.
 priv fn title_row(face: Face, x: f32, y: f32) -> Option<u64> {
     let at = list_rect(face)
     if !face.titles.open || x < at.x - TITLES_REACH || x >= face.width - CATCH || y < at.y || y >= at.y + at.h { return .None }
-    .Some(std.num.min(((y - at.y) / title_tall(face)).to_u64(), face.titles.rows.len() - 1))
+    .Some(std.num.min(((y - at.y + titles_lift(face)) / title_tall(face)).to_u64(), face.titles.rows.len() - 1))
 }
 
 /// Whether row `i` of the list is in bold: the heading where one is, and the one under the mouse.
@@ -172,13 +193,26 @@ fn Titles.step(mut t: Titles, now: u64, glide: bool) -> bool {
 }
 
 /// In how many milliseconds it moves again, `None` at rest.
-fn Titles.wait(t: Titles) -> Option<u64> { if t.light == (if t.open { 1.0 } else { 0.0 }) { .None } else { .Some(FADE_FRAME) } }
+fn Titles.wait(t: Titles, now: u64) -> Option<u64> {
+    let rolls = t.roll.wait(now)
+    if t.light == (if t.open { 1.0 } else { 0.0 }) { return rolls }
+    .Some(std.num.min(rolls ?? FADE_FRAME, FADE_FRAME))
+}
+
+/// Ends the movement of the rows where they are.
+priv fn Titles.rest(mut t: Titles) {
+    t.roll.on = false
+    t.roll.part = 0.0
+    t.roll.left = 0.0
+    t.roll.fingers = .Gone
+}
 
 /// Opens the list around where one is.
 priv fn Face.open_titles(mut face: Face, mut editor: encre.Editor, now: u64) {
     if face.titles.open { return }
     if face.titles.light == 0.0 {
         face.titles.first = around(face.titles.here, std.num.min(titles_fit(face), face.titles.all), face.titles.all)
+        face.titles.rest()
         face.titles.turn = 0.0
     }
     face.titles.turn_to(true, now)
@@ -190,7 +224,7 @@ priv fn Face.open_titles(mut face: Face, mut editor: encre.Editor, now: u64) {
 fn Mouse.on_titles(mut mouse: Mouse, mut editor: encre.Editor, mut face: Face, event: ui.engine.HostEvent, now: u64) -> bool {
     let k = event.kind
     if k == ui.engine.EV_KEY || k == ui.engine.EV_TEXT || k == ui.engine.EV_COMMIT || k == ui.engine.EV_PREEDIT || k == ui.engine.EV_BLUR {
-        face.titles.shut(now)
+        face.leave_titles(now)
         return false
     }
     if k == ui.engine.EV_MOVE {
@@ -198,7 +232,7 @@ fn Mouse.on_titles(mut mouse: Mouse, mut editor: encre.Editor, mut face: Face, e
         face.titles.x = x
         face.titles.y = y
         let free = face.focused && !mouse.held && mouse.edge.is_none() && face.rail.held.is_none()
-        if !free || !by_titles(editor, face, x, y) { face.titles.shut(now); return false }
+        if !free || !by_titles(editor, face, x, y) { face.leave_titles(now); return false }
         face.open_titles(mut editor, now)
         let over = title_row(face, x, y)
         if over != face.titles.over { face.titles.over = over; face.titles.changed = true }
@@ -227,33 +261,82 @@ fn Mouse.on_titles(mut mouse: Mouse, mut editor: encre.Editor, mut face: Face, e
         face.roll.deaf = true
         face.end_roll(mut editor)
         editor.take_heading(face.titles.first + row)
+        // The rows stay under the mouse, but for the part of one.
+        face.titles.roll.deaf = true
+        if face.titles.roll.on { face.titles.roll.settle(now) }
         face.titles.changed = true
     }
     true
 }
 
-/// The wheel over a list that does not all show moves it. Otherwise it is for the text.
-priv fn Face.turn_titles(mut face: Face, mut editor: encre.Editor, mouse: Mouse, event: ui.engine.HostEvent, now: u64) -> bool {
-    let shown = face.titles.rows.len()
-    if !face.titles.open || shown >= face.titles.all || ui.terminal.mods_from_host(event.mods).ctrl || !by_titles(editor, face, mouse.x, mouse.y) { return false }
-    // What is left of a movement of the text goes on with it.
-    if face.roll.on && !(ui.engine.wheel_momentum_phase(event.mods) is .None) { return false }
-    let system = std.os.target()
-    if face.roll.is_fine(event, system, now) {
-        face.titles.turn += fine_rows(event.b, title_tall(face), system)
-    } else if event.b != 0 {
-        let rows = STEP * face.roll.steps(event.b).to_f32()
-        face.titles.turn = if event.b < 0 { rows } else { -rows }
+/// Closes the list. The fingers that moved it may have left it.
+fn Face.leave_titles(mut face: Face, now: u64) {
+    face.titles.shut(now)
+    if face.titles.roll.fingers == .Down { face.titles.roll.fingers = .Loose }
+}
+
+/// Moves the list by `rows`. The first and the last row stop it.
+priv fn Face.roll_titles(mut face: Face, mut editor: encre.Editor, rows: f32) {
+    face.titles.roll.on = true
+    let part = face.titles.roll.part + rows
+    let whole = part.floor()
+    part -= whole
+    let last = face.titles.all - face.titles.shown
+    let first = if whole < 0.0 { face.titles.first.saturating_sub((-whole).to_u64()) } else { face.titles.first + whole.to_u64() }
+    if first > last || (first == last && part > 0.0) || (whole < 0.0 && (-whole).to_u64() > face.titles.first) {
+        first = std.num.min(first, last)
+        part = 0.0
+        face.titles.roll.left = 0.0
     }
-    let whole = face.titles.turn.trunc()
-    face.titles.turn -= whole
-    let last = face.titles.all - shown
-    let first = if whole < 0.0 { face.titles.first.saturating_sub((-whole).to_u64()) } else { std.num.min(face.titles.first + whole.to_u64(), last) }
+    if part != face.titles.roll.part { face.titles.roll.moved = true }
+    face.titles.roll.part = part
     if first != face.titles.first {
         face.titles.first = first
         face.titles.changed = true
         face.tell_titles(mut editor)
+        return
     }
+    let over = title_row(face, face.titles.x, face.titles.y)
+    if over != face.titles.over { face.titles.over = over; face.titles.changed = true }
+}
+
+/// Brings the list to where it is at `now`, at rest on a whole row.
+fn Face.titles_on(mut face: Face, mut editor: encre.Editor, now: u64) {
+    if !face.titles.roll.on { return }
+    let rows = face.titles.roll.due(now)
+    face.roll_titles(mut editor, rows)
+    if face.titles.roll.left != 0.0 || face.titles.roll.fingers != .Gone { return }
+    let part = face.titles.roll.part
+    face.roll_titles(mut editor, part.round() - part)
+    face.titles.rest()
+}
+
+/// The wheel over a list that does not all show moves it. Otherwise it is for the text.
+priv fn Face.turn_titles(mut face: Face, mut editor: encre.Editor, mouse: Mouse, event: ui.engine.HostEvent, now: u64) -> bool {
+    if !face.titles.open || face.titles.shown >= face.titles.all || ui.terminal.mods_from_host(event.mods).ctrl || !by_titles(editor, face, mouse.x, mouse.y) { return false }
+    // What is left of a movement of the text goes on with it.
+    let phase = ui.engine.wheel_phase(event.mods)
+    let momentum = !(ui.engine.wheel_momentum_phase(event.mods) is .None)
+    let goes_on = momentum || phase is .Changed | .Stationary | .Ended | .Cancelled
+    if face.roll.on && goes_on { return false }
+    // And what is left of this one is not for the text.
+    face.roll.deaf = true
+    if !momentum { face.titles.roll.deaf = false }
+    if face.titles.roll.deaf { return true }
+    if event.b == 0 && (!face.titles.roll.on || !ui.engine.wheel_precise(event.mods)) { return true }
+    face.titles_on(mut editor, now)
+    let (rows, settles) = face.titles.roll.take(event, title_tall(face), now)
+    if !editor.prefs.glide {
+        // At once, by whole rows.
+        face.titles.turn = if face.titles.roll.left != 0.0 { face.titles.roll.left } else { face.titles.turn + rows }
+        let whole = face.titles.turn.trunc()
+        face.titles.turn -= whole
+        face.roll_titles(mut editor, whole)
+        face.titles.rest()
+        return true
+    }
+    face.roll_titles(mut editor, rows)
+    if settles { face.titles.roll.settle(now) }
     true
 }
 
@@ -283,7 +366,12 @@ priv fn draw_titles(face: Face, mut view: ui.View<u8>) {
             }
             let _ = view.paint_rect(ui.PaintRect { at, fill: ground.with_alpha(t) })
             // Within it, to be over it.
-            view.col("rows", over) { mut view => draw_rows(face, coat, at, mut view) }
+            view.col("rows", over) { mut view =>
+                // While they move, the first and the last one are cut.
+                draw_part(face, mut view, "cut rows", at, Place {}) { mut view =>
+                    view.col("list", over) { mut view => draw_rows(face, coat, at, mut view) }
+                }
+            }
         }
     }
 }
@@ -291,10 +379,11 @@ priv fn draw_titles(face: Face, mut view: ui.View<u8>) {
 priv fn draw_rows(face: Face, coat: Coat, at: ui.Rect, mut view: ui.View<u8>) {
     let t = face.titles.light
     let hovered = ui.Color.mix_srgb(of(face.pane.theme.bg), coat.red, if face.look == .Light { 0.13 } else { 0.2 })
-    let (row, small) = (title_tall(face), face.pane.metrics.cell_w * SMALL)
+    let (row, small, lift) = (title_tall(face), face.pane.metrics.cell_w * SMALL, titles_lift(face))
     let dots: Vec<Dot> = []
     for i in 0..face.titles.rows.len() {
-        let y = at.y + i.to_f32() * row
+        let y = at.y + i.to_f32() * row - lift
+        if y >= at.y + at.h { break }
         if face.titles.over == .Some(i) { let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(at.x, y, at.w, row), radius: 5.0, fill: hovered.with_alpha(t) }) }
         let out = face.titles.stands_out(i)
         let x = at.x + TITLE_PAD + (face.titles.rows[i].level - 1).to_f32() * LEVEL_STEP * small
