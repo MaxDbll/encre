@@ -25,8 +25,9 @@ test "text menu follows the selection and the link under the mouse" {
         e.right_click(x, e.head())
         let items = text_rows_of(e)
         assert e.range() == selected && items.len() == 10
-        assert items[0].name == "Tout sélectionner" && items[0].hint == "⌘A"
+        assert items[0].name == "Copier" && items[0].hint == "⌘C"
         assert items[1].name == "Couper" && items[1].hint == "⌘X"
+        assert items[3].name == "Tout sélectionner" && items[3].hint == "⌘A"
         assert items[6].act == .Link && items[7].act == .Follow && items[7].hint == "⌥⏎"
         assert items[8].name == "Copier l'adresse" && items[9].name == "Plus…" && items[9].hint == "⌃Espace"
         e.key('j', 0)
@@ -65,7 +66,7 @@ test "text menu stays inside the window and uses the left click position" {
                     let sheets = right.sheets()
                     assert sheets.len() == 1
                     let menu = sheets[0]
-                    assert menu.left + menu.wide <= 35 && menu.top >= 1 && menu.top + menu.lines.len() <= 13
+                    assert menu.left + menu.wide <= 35 && menu.top >= right.head() && menu.top + menu.lines.len() <= right.head() + right.text_rows()
                     if row == 1 && col == 0 { assert menu.top == row + 1 && menu.left == col }
                     right.mouse(terminal.MOUSE_PRESS, 34, 0, 0, 2)
                     assert right.menu is .None
@@ -74,6 +75,11 @@ test "text menu stays inside the window and uses the left click position" {
                 }
             }
         }
+        // The menu of Ctrl+Space is for Markdown alone.
+        let plain = Editor.new("a\nlast", "n.txt", 80, 24)
+        plain.in_window = true
+        plain.right_click(plain.gutter(), plain.head())
+        assert text_rows_of(plain).len() == 2 && text_rows_of(plain)[0].act is .Key { code: 'a', .. }
         let blank = Editor.new("", "", 80, 24)
         blank.right_click(15, 3)
         assert blank.menu is .None

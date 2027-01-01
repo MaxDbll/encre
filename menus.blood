@@ -525,12 +525,14 @@ fn Editor.open_text_menu(mut e: Editor, col: u64, row: u64, at: Pos, selected: b
         e.cur = cur
     }
     let ctrl = terminal.MOD_CTRL
-    list.push(e.key_item(e.t("Tout sélectionner", "Select all"), "^A", 'a', ctrl))
+    let all = e.key_item(e.t("Tout sélectionner", "Select all"), "^A", 'a', ctrl)
+    // The first row changes nothing: Enter may come by habit.
     if selected {
-        list.push(e.key_item(e.t("Couper", "Cut"), "^X", 'x', ctrl))
         list.push(e.key_item(e.t("Copier", "Copy"), "^C", 'c', ctrl))
-    }
+        list.push(e.key_item(e.t("Couper", "Cut"), "^X", 'x', ctrl))
+    } else { list.push(all.clone()) }
     if e.in_window || e.terminal_clipboard { list.push(e.key_item(e.t("Coller", "Paste"), "^V", 'v', ctrl)) }
+    if selected { list.push(all) }
     if selected && md {
         list.push(e.key_item(e.t("Gras", "Bold"), "^B", 'b', ctrl))
         list.push(e.key_item(e.t("Italique", "Italic"), "^I", 'i', ctrl))
@@ -541,7 +543,8 @@ fn Editor.open_text_menu(mut e: Editor, col: u64, row: u64, at: Pos, selected: b
         list.push(e.follow_item(move follow))
         list.push(Item { name: e.t("Copier l'adresse", "Copy the address"), hint: "", words: "", act: .CopyAddress, path: to })
     }
-    list.push(e.key_item(e.t("Plus…", "More…"), e.t("^Espace", "^Space"), ' ', ctrl))
+    // That menu is for Markdown alone.
+    if md { list.push(e.key_item(e.t("Plus…", "More…"), e.t("^Espace", "^Space"), ' ', ctrl)) }
     e.open_menu(.Text { col, row, at }, move list, 0)
 }
 
