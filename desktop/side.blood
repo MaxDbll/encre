@@ -102,6 +102,7 @@ priv fn draw_shelf(face: Face, shelf: encre.Shelf, mut view: ui.View<u8>) {
     draw_into(face, shelf, coat, ground, place.w, mut view)
     if face.edged { let _ = view.paint_rect(ui.PaintRect { at: edge_line(face, shelf), fill: coat.edge }) }
     let dots: Vec<Dot> = []
+    let signs: Vec<Chevron> = []
     for r in 0..shelf.lines.len() {
         let y = m.pad_y + (shelf.top + r).to_f32() * h
         let on = shelf.lines[r].on
@@ -120,13 +121,48 @@ priv fn draw_shelf(face: Face, shelf: encre.Shelf, mut view: ui.View<u8>) {
             }
         }
         for bit in shelf.lines[r].bits {
+            if bit.ink == .Faint && (bit.text == "▸" || bit.text == "▾") {
+                signs.push(chevron(m, face.size.to_f32(), m.pad_x + bit.col.to_f32() * w, y, bit.text == "▾"))
+                continue
+            }
             let color = if on { coat.on } else if bit.ink == .Faint { coat.faint } else { coat.text }
             write(face, mut view, bit.text, m.pad_x + bit.col.to_f32() * w, y, h, color, on || r == 0, mut dots)
         }
     }
     if field_place(m, .Some(shelf.clone())) is .Some(at) { let _ = view.paint_rect(ui.PaintRect { at, fill: of(face.pane.theme.cursor) }) }
     if plus_rect(m, shelf) is .Some(at) { draw_plus(face, coat, mut view, at) }
+    draw_chevrons(mut view, signs, coat.faint, std.num.max(face.size.to_f32() * 0.095, 1.0), place.w, place.y + place.h)
     draw_dots(dots, true, mut view)
+}
+
+/// The sign of a folder: its two ends and its tip, which points at the name, or down when the folder is open.
+@derive(Copy)
+priv struct Chevron { from: ui.canvas.Pt, tip: ui.canvas.Pt, to: ui.canvas.Pt }
+
+/// The one of the cell at `x`, `y`, in its middle, for a text of `size` points.
+priv fn chevron(m: ui.terminal.CellMetrics, size: f32, x: f32, y: f32, open: bool) -> Chevron {
+    let (cx, cy) = (x + m.cell_w / 2.0, y + m.cell_h / 2.0)
+    let (arm, deep) = (size * 0.27, size * 0.135)
+    if open { Chevron { from: ui.canvas.Pt.new(cx - arm, cy - deep), tip: ui.canvas.Pt.new(cx, cy + deep), to: ui.canvas.Pt.new(cx + arm, cy - deep) } }
+    else { Chevron { from: ui.canvas.Pt.new(cx - deep, cy - arm), tip: ui.canvas.Pt.new(cx + deep, cy), to: ui.canvas.Pt.new(cx - deep, cy + arm) } }
+}
+
+priv fn draw_chevrons(mut view: ui.View<u8>, signs: Vec<Chevron>, ink: ui.Color, width: f32, wide: f32, tall: f32) {
+    // A canvas has room for two strokes per sign.
+    let room = ui.canvas.CTX_STROKES / 2
+    let pass: u64 = 0
+    while pass * room < signs.len() {
+        let first = pass * room
+        let end = std.num.min(first + room, signs.len())
+        view.canvas_static("chevrons$pass", ui.Size { w: wide, h: tall }) { mut c =>
+            let st = ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND }
+            for i in first..end {
+                c.line(signs[i].from, signs[i].tip, st)
+                c.line(signs[i].tip, signs[i].to, st)
+            }
+        }
+        pass += 1
+    }
 }
 
 /// The +, with lines as thick as those of the buttons above it.
