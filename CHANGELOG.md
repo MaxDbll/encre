@@ -14,6 +14,7 @@ What each version brings. The programs are on the [releases page](https://github
 - **Drag files and folders in the folder panel** to move them to another folder. The open text follows, with its unsaved changes, and encre never writes over a name that exists. A click there now acts as the button goes up.
 - **The pictures and links of a note follow it** when you drag it to another folder: encre gives their relative addresses a new path, in the file and in the open text, and says how many.
 - **The links of the other notes follow too**, when you drag a note, a folder or a picture in the folder panel: encre finds those that no longer lead there, asks once, and puts them right on a yes. If you went on typing, it does not ask, and Ctrl+Space keeps the offer.
+- **Links follow a new name too**: after you rename a note, a folder or any file in the folder panel, encre asks the same question and gives the links the new name. Their text stays as you wrote it.
 - **A save puts back the folder of a file too**, when both are gone from the disk.
 
 ## 0.10.0 (2027-01-01)
