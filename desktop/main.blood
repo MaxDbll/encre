@@ -489,7 +489,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let redraw = false
         let tip_was = tip_shown(face.tip)
         for index in 0..count {
-            let event = events[index]
+            let event = sized(events[index], std.os.target())
             tip_event(mut face, editor, mouse, event, now)
             if ends_roll(event) {
                 face.roll.deaf = true

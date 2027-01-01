@@ -218,7 +218,7 @@ test "a step and a touchpad are told apart by what comes" {
     for (i, size) in [(0u64, 9i32), (1u64, 60i32), (2u64, 384i32), (3u64, 700i32)] { assert r.is_fine(scroll_event(size, 0), .Linux, START + i * 8 * MS) }
     assert !r.is_fine(scroll_event(640, 0), .MacOs, START) && r.is_fine(scroll_event(640, ui.engine.WHEEL_PRECISE), .MacOs, START)
     // On Windows, a whole step in small parts goes as far as one at once.
-    assert fine_rows(-384, 20.0, .Windows) == STEP && fine_rows(-320, 20.0, .Linux) == 1.0
+    assert fine_rows(-1600, 20.0, .Windows) == STEP && fine_rows(-320, 20.0, .Linux) == 1.0
 }
 
 test "a movement ends where it leads" {
@@ -279,5 +279,29 @@ test "the text is lifted by whole dots" {
             let dots = face.lift() * scale
             assert (dots - dots.round()).abs() < 0.001 && dots <= face.pane.metrics.cell_h * scale + 0.001
         }
+    }
+}
+
+test "a step is the same three rows whatever size the library sends it in" {
+    let notch = ui.engine.WHEEL_NOTCH
+    // X11 and Wayland, two at once, Windows with three lines, one line and a page, then macOS.
+    for (system, size, here) in [(std.os.Os.Linux, 1920i32, 384i32), (std.os.Os.Linux, -3840i32, -768i32), (std.os.Os.Windows, 1600i32, 384i32),
+                                 (std.os.Os.Windows, -533i32, -128i32), (std.os.Os.MacOs, 640i32, 640i32)] {
+        assert sized(scroll_event(size, notch), system).b == here
+    }
+    assert sized(scroll_event(9600, notch | ui.engine.WHEEL_PAGE), .Windows).b == 9600
+    // The fingers' own points stay.
+    assert sized(scroll_event(37, ui.engine.WHEEL_PRECISE), .Linux).b == 37
+
+    let mouse = Mouse { x: 200.0, y: 200.0 }
+    let down = sized(scroll_event(-1920, notch), .Linux)
+    let (face, editor) = roll_face(60)
+    assert face.wheel(mut editor, mouse, down, START)
+    face.roll_on(mut editor, START + 500 * MS)
+    assert !face.roll.on && height_at(face, mut editor) == 3.0
+    // By jumps too.
+    for _i in 0..5 {
+        assert mouse_event(mut mouse, down, face.pane.metrics, vt.GridSize.new(20, 60)) is .Some((terminal.MOUSE_SCROLL_DOWN, _, _, _))
+        assert mouse.wheel == -3
     }
 }

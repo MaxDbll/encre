@@ -614,3 +614,20 @@ test "a text on its way crosses a picture, and the cursor waits on the line afte
         }
     }
 }
+
+test "a line feed from the terminal is Enter" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("", "a.txt", 40, 10)
+        let u = terminal.Screen.from_caps(terminal.caps_for("xterm-256color", "", .None, .None), .Dark, 40, 10)
+        let bytes = std.bytes.of_str("a\nb\rc")
+        loop {
+            match u.read_event(bytes.view_of()) {
+                .Key { code, mods, .. } => { let (key, with) = meant(code, mods); e.key(key, with) },
+                _ => break,
+            }
+        }
+        assert e.doc.lines.len() == 3 && e.doc.lines[0] == "a" && e.doc.lines[2] == "c"
+    }
+    assert meant('j', terminal.MOD_CTRL | terminal.MOD_ALT) == (terminal.KEY_ENTER, terminal.MOD_ALT)
+    assert meant('j', 0) == ('j', 0u8) && meant('k', terminal.MOD_CTRL) == ('k', terminal.MOD_CTRL)
+}

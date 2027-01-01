@@ -81,11 +81,23 @@ fn Roll.wait(r: Roll, now: u64) -> Option<u64> {
     .Some((r.last + QUIET_NS).saturating_sub(now) / 1_000_000 + 1)
 }
 
-/// Whether an event comes from a touchpad. Only macOS tells it. On Linux and Windows a step of the wheel
+/// A step of the wheel in the sizes counted here: 24 points, and 8 a line on Windows. The library sends
+/// 120 on Linux and 100 for three lines on Windows, for its own easing.
+fn sized(event: ui.engine.HostEvent, system: std.os.Os) -> ui.engine.HostEvent {
+    if event.kind != ui.engine.EV_SCROLL || ui.engine.wheel_precise(event.mods) { return event }
+    let part: f32 = match system {
+        .Linux => 0.2,
+        .Windows => if ui.engine.wheel_page(event.mods) { 1.0 } else { 0.24 },
+        _ => 1.0,
+    }
+    ui.engine.HostEvent { b: (event.b.to_f32() * part).round().to_i32(), ..event }
+}
+
+/// Whether an event comes from a touchpad. The library does not always tell it. On Linux and Windows a step of the wheel
 /// is large from the first one, always the same or a few at once, while fingers start slowly and
 /// never send the same twice. X11 makes steps of what a touchpad does.
 fn Roll.is_fine(mut r: Roll, event: ui.engine.HostEvent, system: std.os.Os, now: u64) -> bool {
-    if ui.engine.wheel_precise(event.mods) { return true }
+    if ui.engine.wheel_precise(event.mods) { r.touched = now; return true }
     if system == .MacOs { return false }
     let size = event.b.abs()
     let quiet = now.saturating_sub(r.last) >= QUIET_NS || r.last == 0
@@ -108,8 +120,8 @@ fn Roll.steps(r: Roll, b: i32) -> u64 {
     std.num.max(std.num.max(size / 640, if r.notch > 0 { size / r.notch } else { 0 }), 1).to_u64()
 }
 
-/// The rows a touchpad asks for, down when more than 0. Windows counts in lines, 8 points each here.
-fn fine_rows(b: i32, cell: f32, system: std.os.Os) -> f32 { -(b.to_f32()) / 16.0 / if system == .Windows { 8.0 } else { cell } }
+/// The rows a touchpad asks for, down when more than 0. Windows counts in lines, 100 points for three.
+fn fine_rows(b: i32, cell: f32, system: std.os.Os) -> f32 { if system == .Windows { -(b.to_f32()) * 3.0 / 1600.0 } else { -(b.to_f32()) / 16.0 / cell } }
 
 /// Moves the text by `rows`. The first and the last row stop it.
 fn Face.roll_by(mut face: Face, mut editor: encre.Editor, rows: f32) {

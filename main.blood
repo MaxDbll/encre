@@ -82,6 +82,12 @@ priv fn shows_pictures(c: terminal.Caps) -> bool {
     c.resolve_image_protocol() == .Kitty && c.kind is .Kitty | .Ghostty | .Libghostty
 }
 
+/// The key `code` is for encre. A bare line feed comes as Ctrl+J: some terminals send it for Enter, or for
+/// the lines they paste.
+fn meant(code: u32, mods: u8) -> (u32, u8) {
+    if code == 'j' && mods & ~terminal.MOD_ALT == terminal.MOD_CTRL { (terminal.KEY_ENTER, mods & terminal.MOD_ALT) } else { (code, mods) }
+}
+
 priv fn edit(mut e: Editor) -> bool needs { Win, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
     let h = terminal.Host.open()
     if !h.is_tty() {
@@ -145,7 +151,7 @@ priv fn edit(mut e: Editor) -> bool needs { Win, std.sys.Fs, std.sys.Clock, std.
         while !e.done {
             match u.read_event(input.view_of()[0..got.to_u64()]) {
                 .None => break,
-                .Key { code, mods, kind, .. } => if kind != terminal.KEY_RELEASE { e.key(code, mods) },
+                .Key { code, mods, kind, .. } => if kind != terminal.KEY_RELEASE { let (key, with) = meant(code, mods); e.key(key, with) },
                 .Mouse { kind, button, col, row, mods, .. } => if button == 2 && kind == terminal.MOUSE_PRESS && mods & terminal.MOD_CTRL == 0 { e.right_click(col.to_u64(), row.to_u64()) } else if button == 0 || button == 2 || kind >= terminal.MOUSE_MOVE { e.mouse(kind, col.to_u64(), row.to_u64(), mods, std.perf.now_ns()) },
                 .Focus { gained } => if gained { e.look_now() } else { e.end_mouse() },
                 .Paste { span } => {
