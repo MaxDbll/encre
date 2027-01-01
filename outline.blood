@@ -67,9 +67,10 @@ priv fn Editor.headings_before(e: Editor, line: u64) -> u64 {
     low
 }
 
-/// The heading where one is: the last one at or above the cursor, or the first row while the window moves the text.
+/// The heading where one is: the last one at or above the cursor, or the first row once the wheel or the bar moved the
+/// text, for as long as the cursor is not moved.
 pub fn Editor.heading_here(e: Editor) -> Option<u64> {
-    let n = e.headings_before(if e.rolling { e.top } else { e.cur.line } + 1)
+    let n = e.headings_before(if e.is_rolled() { e.top } else { e.cur.line } + 1)
     if n > 0 { .Some(n - 1) } else { .None }
 }
 

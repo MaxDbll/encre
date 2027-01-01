@@ -223,7 +223,7 @@ fn Editor.take_text(mut e: Editor, text: str, st: std.sys.Stat) {
     let part = part_between(e.doc.lines, new.lines)
     if part is .Some(p) {
         let empty = e.doc.lines.len() == 1 && e.doc.lines[0].is_empty()
-        let (cur, skip, want) = (e.cur, e.skip, e.want)
+        let (cur, skip, want, rolled) = (e.cur, e.skip, e.want, e.is_rolled())
         let to = if empty { cur } else { place_in(e.doc.lines, new.lines, p, cur) }
         // A text that fits shows from its start.
         let fits = empty || new.lines.len() <= e.text_rows()
@@ -243,6 +243,7 @@ fn Editor.take_text(mut e: Editor, text: str, st: std.sys.Stat) {
         }
         e.top = top
         e.skip = if fits { 0 } else { skip }
+        if rolled { e.rolled = .Some(e.cur) }
         // No table was edited by hand.
         e.table_hand = .None
         e.table_lines = .None

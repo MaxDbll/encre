@@ -130,7 +130,7 @@ test "the headings are read again only after the text changed" {
     }
 }
 
-test "where one is follows the cursor, and the first row while the text rolls" {
+test "where one is follows the cursor, and the first row once the text rolled" {
     provide { std.sys.MemFs } {
         let text = "avant\n"
         for i in 0..20u64 { text.push("\n# Titre $i\n\nun\n\ndeux\n") }
@@ -147,6 +147,63 @@ test "where one is follows the cursor, and the first row while the text rolls" {
         assert e.cur.line == 0 && e.heading_here() == .Some(1)
         e.land()
         assert e.heading_here() == .Some(1)
+    }
+}
+
+/// Such a note with the cursor at `line`, then moved by three steps of the wheel.
+priv fn wheeled(line: u64) -> Editor needs { std.sys.Fs } {
+    let text = "avant\n"
+    for i in 0..20u64 { text.push("\n# Titre $i\n\nun\n\ndeux\n") }
+    let e = outlined(text, 100)
+    e.go(Pos { line, col: 0 }, false)
+    let _ = rows_of(mut e, 100, 20)
+    for _k in 0..3u64 { e.mouse(terminal.MOUSE_SCROLL_DOWN, 20, 5, 0, 0) }
+    let _ = rows_of(mut e, 100, 20)
+    let _ = e.heading_count()
+    e
+}
+
+test "once the wheel moved the text, one is at its first row until the cursor moves" {
+    provide { std.sys.MemFs } {
+        // Line 9 is under title 1. The cursor is in sight, then brought along.
+        for line in [16u64, 0] {
+            let e = wheeled(line)
+            assert e.top == 9 && e.cur.line == std.num.max(line, 9) && e.heading_here() == .Some(1)
+        }
+        // Any key, even one that leaves the cursor where it is, and Ctrl+↓, which is no wheel.
+        for (code, mods) in [(terminal.KEY_LEFT, 0u8), (terminal.KEY_ESCAPE, 0u8), ('a', 0u8), (terminal.KEY_DOWN, terminal.MOD_CTRL)] {
+            let e = wheeled(16)
+            e.key(code, mods)
+            let _ = e.heading_count()
+            assert e.heading_here() == .Some(2)
+        }
+        // A press in the text, even where the cursor is, and another move of the cursor.
+        let e = wheeled(16)
+        e.mouse(terminal.MOUSE_PRESS, e.gutter(), e.head() + 7, 0, 0)
+        assert e.cur == Pos { line: 16, col: 0 } && e.heading_here() == .Some(2)
+        e = wheeled(16)
+        e.take_heading(7)
+        assert e.heading_here() == .Some(7)
+        // At the top, a wheel that moves nothing changes nothing.
+        e = wheeled(16)
+        for _k in 0..9u64 { e.mouse(terminal.MOUSE_SCROLL_UP, 20, 5, 0, 0) }
+        assert e.top == 0 && e.heading_here() is .None
+        e.key(terminal.KEY_LEFT, 0)
+        e.go(Pos { line: 16, col: 0 }, false)
+        e.mouse(terminal.MOUSE_SCROLL_UP, 20, 5, 0, 0)
+        assert e.heading_here() == .Some(2)
+        // The bar moves it too.
+        assert e.roll_to(9) && e.heading_here() == .Some(1)
+        // An edit, and its undo.
+        e = wheeled(16)
+        e.insert("du texte", false)
+        let _ = e.heading_count()
+        assert e.heading_here() == .Some(2)
+        for _k in 0..2u64 { e.mouse(terminal.MOUSE_SCROLL_UP, 20, 5, 0, 0) }
+        assert e.heading_here() == .Some(0)
+        e.key('z', terminal.MOD_CTRL)
+        let _ = e.heading_count()
+        assert e.heading_here() == .Some(2)
     }
 }
 

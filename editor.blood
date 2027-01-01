@@ -35,6 +35,9 @@ pub struct Editor {
     /// Whether the window moves the text by less than a row. One more row then shows, the bottom bar is
     /// drawn under it, and the cursor may be out of sight.
     pub rolling: bool = false,
+    /// The cursor, when the wheel or the bar moved the text since one last moved it: one is then where the first row
+    /// is. Any other place of the cursor ends that.
+    rolled: Option<Pos> = .None,
     /// The rows of the drawing under the last one of the window, to have room for that.
     pub spare: u64 = 0,
     /// The pieces of the line last laid out by `lay`, and the first piece of each of its rows.
@@ -262,6 +265,7 @@ fn Editor.go(mut e: Editor, to: Pos, select: bool) {
         e.anchor = .None
     }
     e.cur = e.doc.clamp(to)
+    e.rolled = .None
     e.aim()
     e.doc.break_group()
 }
@@ -870,6 +874,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     if !e.word_stays(code, mods) { e.note = "" }
     e.hint = false
     e.news.line = ""
+    e.rolled = .None
     // Whoever types is done with the mouse.
     e.over_top = false
     if e.panel != .None {
@@ -1021,7 +1026,7 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     }
     else if (code == terminal.KEY_UP || code == terminal.KEY_DOWN) && (alt || ctrl) {
         let down = code == terminal.KEY_DOWN
-        if !alt { e.scroll(down) } else if shift { e.duplicate(down) } else { e.move_lines(down) }
+        if !alt { e.scroll(down); e.rolled = .None } else if shift { e.duplicate(down) } else { e.move_lines(down) }
     }
     else if code == terminal.KEY_UP || code == terminal.KEY_DOWN { e.go_row(code == terminal.KEY_DOWN, shift) }
     else if code == terminal.KEY_PAGE_UP || code == terminal.KEY_PAGE_DOWN { e.go_page(code == terminal.KEY_PAGE_DOWN, shift) }
@@ -1175,6 +1180,7 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
             return
         }
         let p = old ?? e.at_cell(col, std.num.max(row, head))
+        e.rolled = .None
         if press && e.on_pic && e.pic is .Some(i) && e.ask_picture(i) { return }
         // The hand may shake while it ticks a box: that selects nothing.
         if press { e.ticked = false } else if e.ticked { return }
@@ -1231,7 +1237,9 @@ pub fn Editor.wheel_text(mut e: Editor, col: u64, row: u64) -> bool {
 /// Moves the view three rows.
 priv fn Editor.scroll(mut e: Editor, down: bool) {
     for _k in 0..3u64 { let _ = e.roll(down) }
+    let rolled = e.is_rolled()
     e.bring_cursor()
+    if rolled { e.rolled = .Some(e.cur) }
 }
 
 /// Whether the window can move the text further down: a picture at the end does not hide its own line.
@@ -1254,6 +1262,7 @@ pub fn Editor.roll(mut e: Editor, down: bool) -> bool {
         e.top -= 1
         e.skip = e.height(e.top) - 1
     } else { return false }
+    e.rolled = .Some(e.cur)
     true
 }
 
@@ -1263,6 +1272,7 @@ pub fn Editor.roll_to(mut e: Editor, row: u64) -> bool {
     let last = e.way().1
     if !e.wraps() {
         e.top = std.num.min(row, e.doc.lines.len() - 1)
+        if e.top != top { e.rolled = .Some(e.cur) }
         return e.top != top
     }
     let (at, own) = e.tally_at(row)
@@ -1282,7 +1292,9 @@ pub fn Editor.roll_to(mut e: Editor, row: u64) -> bool {
             e.skip = over
         }
     }
-    e.top != top || e.skip != skip
+    let moved = e.top != top || e.skip != skip
+    if moved { e.rolled = .Some(e.cur) }
+    moved
 }
 
 /// Ends the movement of the window.
@@ -1290,9 +1302,14 @@ pub fn Editor.land(mut e: Editor) {
     e.rolling = false
     // A picture the view starts in may not be there yet.
     if e.wraps() { e.skip = std.num.min(e.skip, e.height(e.top) - 1) }
+    let rolled = e.is_rolled()
     e.bring_cursor()
     e.leave_table()
+    if rolled { e.rolled = .Some(e.cur) }
 }
+
+/// Whether the text was moved without the cursor since one last moved it.
+fn Editor.is_rolled(e: Editor) -> bool { e.rolled == .Some(e.cur) }
 
 /// Once the view has moved, the cursor follows only to stay on screen. When the view starts inside a
 /// picture, it goes to the line after: on the picture's own line, it would bring the view back.
