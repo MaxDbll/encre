@@ -91,7 +91,7 @@ priv fn write(face: Face, mut view: ui.View<u8>, s: str, x: f32, y: f32, tall: f
     let line = (metrics.ascent + metrics.descent) * scale
     let which = if bold { face.pane.bold_face } else { face.pane.mono_face }
     for (col, text) in pieces(s) {
-        if paint_sign(face, mut view, text, bold, x + col.to_f32() * wide, y, columns(text), tall, color, mut dots) { continue }
+        if paint_sign(face, mut view, text, bold, x + col.to_f32() * wide, y, columns(text), tall, color, mut dots, scale) { continue }
         let _ = view.paint_text(flat(text), ui.PaintText {
             at: ui.Rect.new(x + col.to_f32() * wide, y + (tall - line) / 2.0, (text.len() + 2).to_f32() * wide * 2.0, line),
             color, font: ui.Font { size_pt: size, face: which, explicit_face: true },

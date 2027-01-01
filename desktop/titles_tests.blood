@@ -1,0 +1,242 @@
+namespace encre_desktop
+
+/// A note of `n` headings in a window of 90 columns and 30 rows, as it is drawn.
+priv fn titles_face(n: u64, size: u64 = 14, lines: str = "un\n\ndeux\n\n") -> (Face, encre.Editor) {
+    let text: str = "avant\n\n"
+    for i in 0..n { text.push("${["#", "##", "###", "####"][i % 4]} Titre $i\n\n$lines") }
+    let editor = encre.Editor.new(text, "a.md", 90, 30)
+    editor.in_window = true
+    editor.floating = true
+    editor.prefs.infos = .Bottom
+    editor.prefs.headings = true
+    let face = pointer_face()
+    face.size = size
+    let m = ui.terminal.CellMetrics.default_mono()
+    let scale = size.to_f32() / 14.0
+    m.cell_w = 8.4 * scale
+    m.cell_h = snap(2.0, 24.0 * scale)
+    face.pane.metrics = below_band(m)
+    face.screen = new_screen(vt.GridSize.new(30 + SPARE, 90))
+    face.width = 2.0 * face.pane.metrics.pad_x + 90.0 * face.pane.metrics.cell_w + 3.0
+    face.height = face.pane.metrics.pad_y + 30.0 * face.pane.metrics.cell_h + 3.0
+    titles_draw(mut face, mut editor)
+    (face, editor)
+}
+
+priv fn titles_draw(mut face: Face, mut editor: encre.Editor) {
+    editor.strip = strip_of(face.pane.metrics)
+    roll_draw(mut face, mut editor)
+    face.tell_titles(mut editor)
+}
+
+/// Sends an event to them as the window does, then draws.
+priv fn titles_event(mut mouse: Mouse, mut face: Face, mut editor: encre.Editor, event: ui.engine.HostEvent, now: u64) -> bool {
+    let done = mouse.on_titles(mut editor, mut face, event, now)
+    titles_draw(mut face, mut editor)
+    if !by_titles(editor, face, face.titles.x, face.titles.y) { face.titles.shut(now) }
+    done
+}
+
+/// Brings the mouse over the strokes and lets the list come.
+priv fn open_list(mut mouse: Mouse, mut face: Face, mut editor: encre.Editor) {
+    let at = strokes_rect(face)
+    assert !titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_MOVE, at.x + 12.0, at.y + at.h / 2.0), START)
+    let _ = face.titles.step(START + VEIL_NS, true)
+    titles_draw(mut face, mut editor)
+}
+
+/// The middle of row `i` of the list.
+priv fn on_title(face: Face, i: u64) -> (f32, f32) {
+    let at = list_rect(face)
+    (at.x + 20.0, at.y + (i.to_f32() + 0.5) * title_tall(face))
+}
+
+test "the strokes are in the middle of the text, clear of its letters and of the bar, at every size" {
+    for size in [8u64, 10, 12, 14, 18, 24, 32] {
+        let (face, editor) = titles_face(12, size, "un mot après l'autre pour aller jusqu'au bout de la ligne et encore un peu plus loin que ce bout de ligne\n\n")
+        let at = strokes_rect(face)
+        let m = face.pane.metrics
+        let (top, tall) = titles_room(face)
+        assert face.titles.all == 12 && face.titles.levels.len() == 12
+        assert (at.y + at.h / 2.0 - top - tall / 2.0).abs() < 0.01
+        let left = at.x + TITLES_REACH
+        let last: u64 = 0
+        let g = face.screen.grid
+        for row in 1..29u64 { for col in 0..90u64 { if terminal.cell_text(g, col, row) != " " { last = std.num.max(last, col + 1) } } }
+        assert last > 70 && left - (m.pad_x + last.to_f32() * m.cell_w) >= 4.0
+        assert at.x + at.w <= face.width - CATCH && face.width - STROKE_END < face.width - CATCH
+    }
+}
+
+test "many strokes come closer down to five points, then show those around where one is" {
+    let (few, _) = titles_face(12)
+    assert few.titles.gap == 12.0
+    let (more, _) = titles_face(70)
+    assert more.titles.levels.len() == 70 && more.titles.gap < 12.0 && more.titles.gap >= 5.0
+    let (face, editor) = titles_face(400)
+    let n = face.titles.levels.len()
+    assert face.titles.gap == 5.0 && n > 100 && n < 400 && face.titles.from == 0 && face.titles.here is .None
+    for (i, from) in [(200u64, 200 - n / 2), (399, 400 - n), (0, 0)] {
+        editor.take_heading(i)
+        titles_draw(mut face, mut editor)
+        assert face.titles.here == .Some(i) && face.titles.from == from
+    }
+    assert strokes_rect(face).h <= titles_room(face).1
+}
+
+test "the list comes under the mouse, stays over it and goes when it leaves" {
+    provide { std.sys.MemFs } {
+        let (face, editor) = titles_face(12)
+        let mouse = Mouse {}
+        // Nothing of the list is there before.
+        assert face.titles.rows.is_empty() && face.titles.wait() is .None
+        open_list(mut mouse, mut face, mut editor)
+        assert face.titles.open && face.titles.light == 1.0 && face.titles.wait() is .None && face.titles.rows.len() == 12
+        for i in 0..12u64 {
+            let (x, y) = on_title(face, i)
+            assert !titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_MOVE, x, y), START)
+            assert face.titles.open && face.titles.over == .Some(i) && pointer_at(editor, face, x, y) == .Default
+        }
+        // Where the strokes are, the mouse is still over it: the list would else come and go.
+        let s = strokes_rect(face)
+        for y in [s.y, s.y + s.h - 0.1] { assert by_titles(editor, face, s.x, y) && by_titles(editor, face, s.x + s.w - 0.1, y) }
+        // The place of the bar is not.
+        assert !by_titles(editor, face, face.width - CATCH, s.y + 20.0)
+        let out = at_point(ui.engine.EV_MOVE, 200.0, 200.0)
+        for event in [out, at_point(ui.engine.EV_MOVE, -1.0, -1.0), at_point(ui.engine.EV_KEY, 0.0, 0.0), at_point(ui.engine.EV_TEXT, 0.0, 0.0), at_point(ui.engine.EV_BLUR, 0.0, 0.0)] {
+            face.titles.light = 0.0
+            open_list(mut mouse, mut face, mut editor)
+            assert face.titles.open && !titles_event(mut mouse, mut face, mut editor, event, START)
+            assert !face.titles.open && face.titles.wait() == .Some(FADE_FRAME)
+            // Half of it is gone in half of the time, and at the end nothing wakes.
+            assert face.titles.step(START + VEIL_NS / 2, true) && (face.titles.light - 0.5).abs() < 0.01
+            assert face.titles.step(START + VEIL_NS, true) && face.titles.light == 0.0 && face.titles.wait() is .None
+            titles_draw(mut face, mut editor)
+            assert face.titles.rows.is_empty()
+        }
+        // Without smooth motion, at once.
+        let s = strokes_rect(face)
+        let _ = titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_MOVE, s.x + 5.0, s.y + 20.0), START)
+        assert face.titles.step(START, false) && face.titles.light == 1.0
+    }
+}
+
+test "the strokes do nothing under a menu, a page or a question, nor for a mouse that is busy" {
+    provide { std.sys.MemFs } {
+        let (face, editor) = titles_face(12)
+        let mouse = Mouse {}
+        let s = strokes_rect(face)
+        let (x, y) = (s.x + 10.0, s.y + 20.0)
+        let over = at_point(ui.engine.EV_MOVE, x, y)
+        let (settings, find): (u32, u32) = (',', 'f')
+        for (key, mods) in [(terminal.KEY_F1 + 1, 0u8), (terminal.KEY_F1, 0u8), (settings, terminal.MOD_CTRL), (find, terminal.MOD_CTRL)] {
+            open_list(mut mouse, mut face, mut editor)
+            assert face.titles.open
+            editor.key(key, mods)
+            assert !titles_event(mut mouse, mut face, mut editor, over, START) && !face.titles.open
+            assert !titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_DOWN, x, y), START)
+            editor.key(terminal.KEY_ESCAPE, 0)
+        }
+        editor.prompt = .Leave
+        assert !by_titles(editor, face, x, y)
+        editor.prompt = .None
+        mouse.held = true
+        assert !titles_event(mut mouse, mut face, mut editor, over, START) && !face.titles.open
+        mouse.held = false
+        face.rail.held = .Some(Hold { off: 0.0, at: 0.0, past: 0 })
+        assert !titles_event(mut mouse, mut face, mut editor, over, START) && !face.titles.open
+        face.rail.held = .None
+        face.focused = false
+        assert !titles_event(mut mouse, mut face, mut editor, over, START) && !face.titles.open
+        face.focused = true
+        // Nor without them.
+        editor.prefs.headings = false
+        titles_draw(mut face, mut editor)
+        assert face.titles.all == 0 && !by_titles(editor, face, x, y) && !titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_DOWN, x, y), START)
+    }
+}
+
+test "a click goes to the heading and leaves the list open, and selects nothing" {
+    provide { std.sys.MemFs } {
+        let (face, editor) = titles_face(20)
+        let mouse = Mouse {}
+        open_list(mut mouse, mut face, mut editor)
+        for i in [7u64, 2, 11] {
+            let (x, y) = on_title(face, i)
+            assert titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_DOWN, x, y), START)
+            assert editor.cur == encre.Pos { line: 2 + i * 6, col: 0 } && editor.anchor is .None && !mouse.held
+            assert face.titles.open && face.titles.here == .Some(i) && face.titles.stands_out(i)
+            let v = editor.view() ?? encre.View {}
+            assert v.top == editor.cur.line && v.skip == 0
+            // The button goes up, and a move with it down, without the text knowing.
+            let _ = titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_MOVE, x + 3.0, y), START)
+            assert titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_UP, x + 3.0, y), START)
+            assert editor.anchor is .None && editor.cur.line == 2 + i * 6
+        }
+        // While the text moves, it stops for that.
+        turn(mut face, mut editor, true, START)
+        let (x, y) = on_title(face, 4)
+        assert titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_DOWN, x, y), START)
+        assert !face.roll.on && !editor.rolling && editor.cur.line == 26 && face.titles.here == .Some(4)
+        // Once one types, the list goes: the first press then only opens it again.
+        let _ = titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_KEY, 0.0, 0.0), START)
+        let _ = face.titles.step(START + VEIL_NS, true)
+        titles_draw(mut face, mut editor)
+        let s = strokes_rect(face)
+        assert titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_DOWN, s.x + 9.0, s.y + 20.0), START)
+        assert face.titles.open && editor.cur.line == 26 && editor.anchor is .None
+    }
+}
+
+test "a list too long opens around where one is, and the wheel over it moves it alone" {
+    provide { std.sys.MemFs } {
+        let (face, editor) = titles_face(200)
+        let mouse = Mouse {}
+        editor.take_heading(100)
+        titles_draw(mut face, mut editor)
+        open_list(mut mouse, mut face, mut editor)
+        let n = face.titles.rows.len()
+        assert n == titles_fit(face) && n < 200 && face.titles.first == 100 - n / 2
+        assert list_rect(face).h <= titles_room(face).1 && list_rect(face).w <= face.width / 3.0
+        let (x, y) = on_title(face, 3)
+        let _ = titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_MOVE, x, y), START)
+        mouse.locate(at_point(ui.engine.EV_MOVE, x, y))
+        let (top, first) = (editor.view() ?? encre.View {}, face.titles.first)
+        assert titles_event(mut mouse, mut face, mut editor, scroll_event(-384, 0), START + 1000 * MS)
+        assert face.titles.first == first + 3 && face.titles.over == .Some(3)
+        for i in 0..200u64 { assert titles_event(mut mouse, mut face, mut editor, scroll_event(-384, 0), START + (2000 + i * 500) * MS) }
+        assert face.titles.first == 200 - n
+        for i in 0..200u64 { assert titles_event(mut mouse, mut face, mut editor, scroll_event(384, 0), START + (200_000 + i * 500) * MS) }
+        assert face.titles.first == 0 && (editor.view() ?? encre.View {}) == top && editor.cur.line == 602
+        // With Ctrl, and for a list that all shows, it is for the text.
+        let (short, e) = titles_face(8)
+        let hand = Mouse {}
+        open_list(mut hand, mut short, mut e)
+        hand.locate(at_point(ui.engine.EV_MOVE, x, y))
+        assert !titles_event(mut hand, mut short, mut e, scroll_event(-384, 0), START)
+    }
+}
+
+test "the rows are cut at a third of the window, and follow a text that changes" {
+    provide { std.sys.MemFs } {
+        let (face, editor) = titles_face(5)
+        let mouse = Mouse {}
+        editor.take_heading(1)
+        editor.key(terminal.KEY_END, 0)
+        for _k in 0..20u64 { for c in " très long 🙂".chars() { editor.key(c, 0) } }
+        titles_draw(mut face, mut editor)
+        open_list(mut mouse, mut face, mut editor)
+        assert face.titles.wide == face.width / 3.0 && face.titles.rows[1].text.starts_with("Titre 1 très long 🙂") && face.titles.rows[1].text.ends_with("…")
+        let small = face.pane.metrics.cell_w * SMALL
+        assert columns(face.titles.rows[1].text).to_f32() * small + LEVEL_STEP * small + 2.0 * TITLE_PAD <= face.titles.wide + 0.1
+        assert face.titles.rows[2].text == "Titre 2"
+        // Undone, then with every heading gone.
+        editor.key('z', terminal.MOD_CTRL)
+        titles_draw(mut face, mut editor)
+        assert face.titles.rows.len() == 5 && !face.titles.rows[1].text.ends_with("…")
+        editor.key('a', terminal.MOD_CTRL)
+        editor.key(terminal.KEY_DELETE, 0)
+        titles_draw(mut face, mut editor)
+        assert face.titles.all == 0 && !face.titles.open && face.titles.wait() is .None && editor.kept() == 3
+    }
+}

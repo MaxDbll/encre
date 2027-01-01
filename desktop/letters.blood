@@ -286,6 +286,7 @@ fn Face.find_sheet_letters(mut face: Face) {
     if std.os.target() != .Linux { return }
     for s in face.sheets { for line in s.lines { for bit in line.bits { face.letters.look(bit.text, line.on || bit.ink == .Label) } } }
     if face.shelf is .Some(s) { for r in 0..s.lines.len() { for bit in s.lines[r].bits { face.letters.look(bit.text, s.lines[r].on || r == 0) } } }
+    for i in 0..face.titles.rows.len() { face.letters.look(face.titles.rows[i].text, face.titles.stands_out(i)) }
     for (_, word, open) in face.words { face.letters.look(word, open) }
     face.letters.look(face.typing.text, false)
     face.letters.colors.end()
@@ -478,18 +479,18 @@ priv fn Sign.measure(mut s: Sign, window: ui.Window, slot: u8) needs { ui.Window
 
 /// Paints the sign `text` in its `cells`, in the middle of a row `tall` high. One in colours goes to
 /// `dots`, to be painted over the rest. False when it is not one of encre's.
-priv fn paint_sign(face: Face, mut view: ui.View<u8>, text: str, bold: bool, x: f32, y: f32, cells: u64, tall: f32, color: ui.Color, mut dots: Vec<Dot>) -> bool {
+priv fn paint_sign(face: Face, mut view: ui.View<u8>, text: str, bold: bool, x: f32, y: f32, cells: u64, tall: f32, color: ui.Color, mut dots: Vec<Dot>, scale: f32 = 1.0) -> bool {
     match face.letters.colors.shown(text, face.pane.metrics.scale_factor) {
-        .Square { image, slot, lines, points } => { dots.push(face.dot(image, slot, lines, points, x, y, cells, tall)); return true },
+        .Square { image, slot, lines, points } => { dots.push(face.dot(image, slot, lines, points, x, y, cells, tall, scale)); return true },
         .Blank => return true,
         .Plain => (),
     }
     if face.letters.signs.len() == 0 { return false }
     let .Some(sign) = face.letters.signs.get_view(name_of(text, bold)) else { return false }
     let m = face.pane.metrics
-    let size = face.size.to_f32()
-    let room = cells.to_f32() * m.cell_w
-    let base = y + (tall + m.ascent - m.descent) / 2.0
+    let size = face.size.to_f32() * scale
+    let room = cells.to_f32() * m.cell_w * scale
+    let base = y + (tall + (m.ascent - m.descent) * scale) / 2.0
     let slot = if sign.font is .Some(i) { face.letters.fonts[i].slot } else { 0u8 }
     if slot == 0 || sign.wide <= 0.0 {
         let high = (size * 0.72).round()
@@ -513,12 +514,12 @@ priv fn paint_sign(face: Face, mut view: ui.View<u8>, text: str, bold: bool, x: 
 
 /// Where a square of `points` goes: in the middle of its cells and at the height of the letters, on
 /// whole dots of the screen.
-priv fn Face.dot(face: Face, image: ui.ImageId, slot: u64, lines: u64, points: f32, x: f32, y: f32, cells: u64, tall: f32) -> Dot {
+priv fn Face.dot(face: Face, image: ui.ImageId, slot: u64, lines: u64, points: f32, x: f32, y: f32, cells: u64, tall: f32, scale: f32 = 1.0) -> Dot {
     let m = face.pane.metrics
-    let size = face.size.to_f32()
-    let room = cells.to_f32() * m.cell_w
-    let side = if cells < 2 { points * std.num.min(room / size, 1.0) } else { points }
-    let base = y + (tall + m.ascent - m.descent) / 2.0
+    let size = face.size.to_f32() * scale
+    let room = cells.to_f32() * m.cell_w * scale
+    let side = points * scale * if cells < 2 { std.num.min(room / size, 1.0) } else { 1.0 }
+    let base = y + (tall + (m.ascent - m.descent) * scale) / 2.0
     Dot { image, slot, lines, side, x: std.num.max(snap(m.scale_factor, x + (room - side) / 2.0), 0.0), y: std.num.max(snap(m.scale_factor, base - size * 0.35 - side / 2.0), 0.0) }
 }
 

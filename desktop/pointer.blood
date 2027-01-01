@@ -18,7 +18,7 @@ priv fn set_pointer(mut mouse: Mouse, editor: encre.Editor, face: Face, mut wind
 priv fn pointer_at(editor: encre.Editor, face: Face, x: f32, y: f32) -> ui.PointerCursor {
     let metrics = face.pane.metrics
     if x < 0.0 || x >= face.width || y < 0.0 || y >= face.height { return .Default }
-    if by_rail(editor, face, x, y) { return .Default }
+    if by_rail(editor, face, x, y) || by_titles(editor, face, x, y) { return .Default }
     if on_edge(editor, face, x, y) { return .ResizeEW }
     if y < band_of(metrics) { return .Default }
     if editor.panel != .None { return .Default }

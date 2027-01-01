@@ -1,0 +1,327 @@
+/// The headings of a note at the right of its text: a column of strokes, which become the headings themselves
+/// under the mouse.
+namespace encre_desktop
+
+/// The right end of the strokes, left of the place where the bar is caught, and how long they are in columns
+/// for the levels 1, 2, and 3 or more.
+priv const STROKE_END: f32 = CATCH + 4.0
+priv const STROKES: [f32; 3] = [2.2, 1.65, 1.05]
+/// The least room between two strokes, and above and under them all.
+priv const STROKE_LEAST: f32 = 5.0
+priv const STROKE_ROOM: f32 = 8.0
+/// How far around the strokes and the list the mouse counts.
+priv const TITLES_REACH: f32 = 6.0
+/// The size of the letters of the list for that of the text, how far each level goes in columns, and the room
+/// at both sides of a row.
+priv const SMALL: f32 = 0.75
+priv const LEVEL_STEP: f32 = 1.6
+priv const TITLE_PAD: f32 = 10.0
+/// How far the text takes to go away around the list, and in how many steps.
+priv const VEIL: f32 = 26.0
+priv const VEIL_STEPS: u64 = 13
+/// How long the list takes to come and to go.
+priv const VEIL_NS: u64 = 120_000_000
+
+struct Titles {
+    /// How many there are, 0 when they do not show, and the one where one is.
+    all: u64 = 0,
+    here: Option<u64> = .None,
+    /// The strokes: the first one that shows, the level of each, and the room from one to the next.
+    from: u64 = 0,
+    levels: Vec<u64> = [],
+    gap: f32 = 0.0,
+    /// The list: the first row that shows, the rows, and its width.
+    first: u64 = 0,
+    rows: Vec<encre.Heading> = [],
+    wide: f32 = 0.0,
+    /// The row under the mouse, and where the mouse was last seen.
+    over: Option<u64> = .None,
+    x: f32 = -1.0,
+    y: f32 = -1.0,
+    /// Whether the list is open, since when it is so or not, how much it showed then and how much now, from 0 to 1.
+    open: bool = false,
+    since: u64 = 0,
+    was: f32 = 0.0,
+    light: f32 = 0.0,
+    /// Whether a press there still waits for its release.
+    pressed: bool = false,
+    /// The part of a row that the wheel has still to turn.
+    turn: f32 = 0.0,
+    /// Whether the window has to be drawn again.
+    changed: bool = false,
+}
+
+/// The columns that the strokes need, without the one that the text keeps for the cursor.
+priv fn strip_of(m: ui.terminal.CellMetrics) -> u64 {
+    let wide = STROKE_END + STROKES[0] * m.cell_w + 4.0 - m.pad_x
+    std.num.max((wide / m.cell_w).ceil().to_u64(), 4) - 1
+}
+
+/// Where they go up and down: the top of the text and its height, always without the bottom row, for nothing to
+/// move when it comes.
+priv fn titles_room(face: Face) -> (f32, f32) {
+    let top = band_of(face.pane.metrics)
+    (top, std.num.max(row_y(face.pane.metrics, std.num.max(face.rows, 2) - 1) - top, 0.0))
+}
+
+/// The first of `n` among `all`, with `here` in the middle.
+priv fn around(here: Option<u64>, n: u64, all: u64) -> u64 { std.num.min((here ?? 0).saturating_sub(n / 2), all.saturating_sub(n)) }
+
+priv fn title_tall(face: Face) -> f32 { snap(std.num.max(face.pane.metrics.scale_factor, 1.0), face.pane.metrics.cell_h * SMALL) }
+
+/// How many rows the list has at most.
+priv fn titles_fit(face: Face) -> u64 { std.num.max((titles_room(face).1 - STROKE_ROOM * 2.0) / title_tall(face), 1.0).to_u64() }
+
+/// Takes from the editor what shows of them. Those of the list are only taken while it shows.
+fn Face.tell_titles(mut face: Face, mut editor: encre.Editor) {
+    let all = editor.heading_count()
+    face.titles.all = all
+    if all == 0 {
+        face.titles.levels.clear()
+        face.titles.rows.clear()
+        face.titles.over = .None
+        face.titles.open = false
+        face.titles.light = 0.0
+        return
+    }
+    let m = face.pane.metrics
+    let dots = std.num.max(m.scale_factor, 1.0)
+    let here = editor.heading_here()
+    face.titles.here = here
+    let room = std.num.max(titles_room(face).1 - STROKE_ROOM * 2.0, 1.0)
+    let usual = std.num.max(face.size.to_f32() * 6.0 / 7.0, STROKE_LEAST)
+    // On whole dots, for the strokes to be even.
+    let gap = (std.num.clamp(room / all.to_f32(), STROKE_LEAST, usual) * dots).floor() / dots
+    let n = std.num.min(std.num.max((room / gap).to_u64(), 1), all)
+    face.titles.gap = gap
+    face.titles.from = around(here, n, all)
+    face.titles.levels = editor.heading_levels(face.titles.from, n)
+    if !face.titles.open && face.titles.light == 0.0 {
+        face.titles.rows.clear()
+        face.titles.over = .None
+        return
+    }
+    let fit = std.num.min(titles_fit(face), all)
+    face.titles.first = std.num.min(face.titles.first, all - fit)
+    face.titles.rows = editor.headings_at(face.titles.first, fit)
+    let small = m.cell_w * SMALL
+    let most = face.width / 3.0
+    face.titles.wide = std.num.min(editor.widest_heading(LEVEL_STEP) * small + 2.0 * TITLE_PAD, most)
+    for i in 0..face.titles.rows.len() {
+        let left = face.titles.wide - 2.0 * TITLE_PAD - (face.titles.rows[i].level - 1).to_f32() * LEVEL_STEP * small
+        // A hair more, for what was just multiplied.
+        face.titles.rows[i].text = encre.cut_to(face.titles.rows[i].text, std.num.max(left / small + 0.01, 1.0).to_u64())
+    }
+    face.titles.over = title_row(face, face.titles.x, face.titles.y)
+}
+
+/// Where the strokes are, as far as the mouse counts as on them.
+priv fn strokes_rect(face: Face) -> ui.Rect {
+    let (top, tall) = titles_room(face)
+    let high = face.titles.levels.len().to_f32() * face.titles.gap
+    let x = face.width - STROKE_END - STROKES[0] * face.pane.metrics.cell_w - TITLES_REACH
+    ui.Rect.new(x, top + (tall - high) / 2.0 - TITLES_REACH, face.width - CATCH - x, high + 2.0 * TITLES_REACH)
+}
+
+/// Where the rows of the list are.
+priv fn list_rect(face: Face) -> ui.Rect {
+    let dots = std.num.max(face.pane.metrics.scale_factor, 1.0)
+    let (top, tall) = titles_room(face)
+    let high = face.titles.rows.len().to_f32() * title_tall(face)
+    ui.Rect.new(snap(dots, face.width - CATCH - 2.0 - face.titles.wide), snap(dots, top + (tall - high) / 2.0), face.titles.wide, high)
+}
+
+/// Whether the mouse is theirs at a point: on the strokes, or on the list while it is open. What is open or asked
+/// over the text keeps the mouse to itself.
+priv fn by_titles(editor: encre.Editor, face: Face, x: f32, y: f32) -> bool {
+    if face.titles.all == 0 || editor.is_open() || !(editor.prompt is .None) { return false }
+    if strokes_rect(face).contains(x, y) { return true }
+    if !face.titles.open { return false }
+    let at = list_rect(face)
+    x >= at.x - TITLES_REACH && x < face.width - CATCH && y >= at.y - TITLES_REACH && y < at.y + at.h + TITLES_REACH
+}
+
+/// The row of the list at a point.
+priv fn title_row(face: Face, x: f32, y: f32) -> Option<u64> {
+    let at = list_rect(face)
+    if !face.titles.open || x < at.x - TITLES_REACH || x >= face.width - CATCH || y < at.y || y >= at.y + at.h { return .None }
+    .Some(std.num.min(((y - at.y) / title_tall(face)).to_u64(), face.titles.rows.len() - 1))
+}
+
+/// Whether row `i` of the list is in bold: the heading where one is, and the one under the mouse.
+fn Titles.stands_out(t: Titles, i: u64) -> bool { t.here == .Some(t.first + i) || t.over == .Some(i) }
+
+priv fn Titles.turn_to(mut t: Titles, open: bool, now: u64) {
+    if t.open == open { return }
+    t.open = open
+    t.was = t.light
+    t.since = now
+    t.changed = true
+}
+
+/// Closes the list.
+fn Titles.shut(mut t: Titles, now: u64) { t.turn_to(false, now) }
+
+/// Brings the list to where it is at `now`: at once without smooth motion. Whether it shows more or less.
+fn Titles.step(mut t: Titles, now: u64, glide: bool) -> bool {
+    let to: f32 = if t.open { 1.0 } else { 0.0 }
+    if t.light == to { return false }
+    let gone = now.saturating_sub(t.since)
+    let light = if !glide || gone >= VEIL_NS { to } else { t.was + (to - t.was) * gone.to_f32() / VEIL_NS.to_f32() }
+    let moved = light != t.light
+    t.light = light
+    moved
+}
+
+/// In how many milliseconds it moves again, `None` at rest.
+fn Titles.wait(t: Titles) -> Option<u64> { if t.light == (if t.open { 1.0 } else { 0.0 }) { .None } else { .Some(FADE_FRAME) } }
+
+/// Opens the list around where one is.
+priv fn Face.open_titles(mut face: Face, mut editor: encre.Editor, now: u64) {
+    if face.titles.open { return }
+    if face.titles.light == 0.0 {
+        face.titles.first = around(face.titles.here, std.num.min(titles_fit(face), face.titles.all), face.titles.all)
+        face.titles.turn = 0.0
+    }
+    face.titles.turn_to(true, now)
+    // At once: what comes next may be for its rows.
+    face.tell_titles(mut editor)
+}
+
+/// What the mouse and the keys do to the headings: false when the event is for something else too.
+fn Mouse.on_titles(mut mouse: Mouse, mut editor: encre.Editor, mut face: Face, event: ui.engine.HostEvent, now: u64) -> bool {
+    let k = event.kind
+    if k == ui.engine.EV_KEY || k == ui.engine.EV_TEXT || k == ui.engine.EV_COMMIT || k == ui.engine.EV_PREEDIT || k == ui.engine.EV_BLUR {
+        face.titles.shut(now)
+        return false
+    }
+    if k == ui.engine.EV_MOVE {
+        let (x, y) = (event.a.to_f32() / 16.0, event.b.to_f32() / 16.0)
+        face.titles.x = x
+        face.titles.y = y
+        let free = face.focused && !mouse.held && mouse.edge.is_none() && face.rail.held.is_none()
+        if !free || !by_titles(editor, face, x, y) { face.titles.shut(now); return false }
+        face.open_titles(mut editor, now)
+        let over = title_row(face, x, y)
+        if over != face.titles.over { face.titles.over = over; face.titles.changed = true }
+        return false
+    }
+    if k == ui.engine.EV_UP && std.mem.take(mut face.titles.pressed) {
+        mouse.locate(event)
+        return true
+    }
+    if k == ui.engine.EV_SCROLL { return face.turn_titles(mut editor, mouse, event, now) }
+    if k != ui.engine.EV_DOWN { return false }
+    face.titles.pressed = false
+    if !by_titles(editor, face, event.a.to_f32() / 16.0, event.b.to_f32() / 16.0) { return false }
+    mouse.end_drag()
+    mouse.locate(event)
+    editor.end_mouse()
+    face.titles.pressed = true
+    face.titles.x = mouse.x
+    face.titles.y = mouse.y
+    // What cannot be read yet is not what the press is for.
+    let seen = face.titles.open && face.titles.light >= 0.5
+    face.open_titles(mut editor, now)
+    if !seen || ui.engine.button_from_mods(event.mods) != .Left { return true }
+    if title_row(face, mouse.x, mouse.y) is .Some(row) {
+        face.stop_slide()
+        face.roll.deaf = true
+        face.end_roll(mut editor)
+        editor.take_heading(face.titles.first + row)
+        face.titles.changed = true
+    }
+    true
+}
+
+/// The wheel over a list that does not all show moves it. Otherwise it is for the text.
+priv fn Face.turn_titles(mut face: Face, mut editor: encre.Editor, mouse: Mouse, event: ui.engine.HostEvent, now: u64) -> bool {
+    let shown = face.titles.rows.len()
+    if !face.titles.open || shown >= face.titles.all || ui.terminal.mods_from_host(event.mods).ctrl || !by_titles(editor, face, mouse.x, mouse.y) { return false }
+    // What is left of a movement of the text goes on with it.
+    if face.roll.on && !(ui.engine.wheel_momentum_phase(event.mods) is .None) { return false }
+    let system = std.os.target()
+    if face.roll.is_fine(event, system, now) {
+        face.titles.turn += fine_rows(event.b, title_tall(face), system)
+    } else if event.b != 0 {
+        let rows = STEP * face.roll.steps(event.b).to_f32()
+        face.titles.turn = if event.b < 0 { rows } else { -rows }
+    }
+    let whole = face.titles.turn.trunc()
+    face.titles.turn -= whole
+    let last = face.titles.all - shown
+    let first = if whole < 0.0 { face.titles.first.saturating_sub((-whole).to_u64()) } else { std.num.min(face.titles.first + whole.to_u64(), last) }
+    if first != face.titles.first {
+        face.titles.first = first
+        face.titles.changed = true
+        face.tell_titles(mut editor)
+    }
+    true
+}
+
+/// The strokes, then the list over them as it comes.
+priv fn draw_titles(face: Face, mut view: ui.View<u8>) {
+    let coat = coat_of(face.pane.theme, face.look == .Light)
+    let ground = of(face.pane.theme.bg)
+    let (top, tall) = titles_room(face)
+    let t = face.titles.light
+    // The text may pass there while the panel of the folder slides.
+    if face.slide.is_some() { let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(strokes_rect(face).x, top, face.width, tall), fill: ground }) }
+    if t < 1.0 { draw_strokes(face, coat, 1.0 - t, mut view) }
+    if t <= 0.0 || face.titles.rows.is_empty() { return }
+    let at = list_rect(face)
+    draw_part(face, mut view, "veil", ui.Rect.new(0.0, top, face.width, tall), Place {}) { mut view =>
+        let over = ui.Box.fill().with_style(view.style(ui.Style { overlay: true, blocks_input: false }))
+        view.col("rings", over) { mut view =>
+            // One ring around the other, each hiding more of the text: on top of one another, they would tint the page.
+            let wide = snap(std.num.max(face.pane.metrics.scale_factor, 1.0), VEIL / VEIL_STEPS.to_f32())
+            for k in 1..VEIL_STEPS {
+                let part = k.to_f32() / VEIL_STEPS.to_f32()
+                let out = (VEIL_STEPS - k).to_f32() * wide
+                let _ = view.paint_rect(ui.PaintRect {
+                    at: ui.Rect.new(at.x - out, at.y - out, at.w + 2.0 * out, at.h + 2.0 * out), radius: out,
+                    fill: ui.Color.clear(), border_w: wide, border_color: ground.with_alpha(part * part * (3.0 - 2.0 * part) * t),
+                })
+            }
+            let _ = view.paint_rect(ui.PaintRect { at, fill: ground.with_alpha(t) })
+            // Within it, to be over it.
+            view.col("rows", over) { mut view => draw_rows(face, coat, at, mut view) }
+        }
+    }
+}
+
+priv fn draw_rows(face: Face, coat: Coat, at: ui.Rect, mut view: ui.View<u8>) {
+    let t = face.titles.light
+    let hovered = ui.Color.mix_srgb(of(face.pane.theme.bg), coat.red, if face.look == .Light { 0.13 } else { 0.2 })
+    let (row, small) = (title_tall(face), face.pane.metrics.cell_w * SMALL)
+    let dots: Vec<Dot> = []
+    for i in 0..face.titles.rows.len() {
+        let y = at.y + i.to_f32() * row
+        if face.titles.over == .Some(i) { let _ = view.paint_rect(ui.PaintRect { at: ui.Rect.new(at.x, y, at.w, row), radius: 5.0, fill: hovered.with_alpha(t) }) }
+        let out = face.titles.stands_out(i)
+        let x = at.x + TITLE_PAD + (face.titles.rows[i].level - 1).to_f32() * LEVEL_STEP * small
+        write(face, mut view, face.titles.rows[i].text, x, y, row, (if out { coat.red } else { coat.text }).with_alpha(t), out, mut dots, SMALL)
+    }
+    // A picture has no half light.
+    if t >= 0.5 { draw_dots(dots, true, mut view) }
+}
+
+priv fn draw_strokes(face: Face, coat: Coat, light: f32, mut view: ui.View<u8>) {
+    let m = face.pane.metrics
+    let dots = std.num.max(m.scale_factor, 1.0)
+    let (top, tall) = titles_room(face)
+    let n = face.titles.levels.len()
+    let gap = face.titles.gap
+    let thick = std.num.max(snap(dots, face.size.to_f32() / 7.0), 1.0 / dots)
+    let faint = ui.Color.mix_srgb(of(face.pane.theme.bg), coat.text, if face.look == .Light { 0.27 } else { 0.32 })
+    let start = snap(dots, top + (tall - n.to_f32() * gap) / 2.0 + (gap - thick) / 2.0)
+    let end = snap(dots, face.width - STROKE_END)
+    for i in 0..n {
+        let long = snap(dots, STROKES[std.num.min(face.titles.levels[i], 3) - 1] * m.cell_w)
+        let here = face.titles.here == .Some(face.titles.from + i)
+        let _ = view.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(end - long, start + i.to_f32() * gap, long, thick), radius: thick / 2.0,
+            fill: (if here { coat.red } else { faint }).with_alpha(light),
+        })
+    }
+}

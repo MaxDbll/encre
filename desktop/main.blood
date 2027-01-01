@@ -42,6 +42,7 @@ struct Face {
     table_edges: Vec<encre.TableEdge> = [],
     words: Vec<(u64, str, bool)> = [],
     rail: Rail = Rail {},
+    titles: Titles = Titles {},
     tip: Tip = .Still,
     tip_words: (str, str),
     /// The panel of the folder, when it shows.
@@ -243,6 +244,7 @@ priv fn draw(face: Face, mut view: ui.View<u8>) {
         // The pictures are above the text: only what is laid on top goes over them.
         let above = ui.Box.fill().with_style(view.style(ui.Style { overlay: true, blocks_input: false }))
         if face.rail.light > 0.0 { view.col("rail", above) { mut view => draw_rail(face, mut view) } }
+        if face.titles.all > 0 { view.col("titles", above) { mut view => draw_titles(face, mut view) } }
         if face.slide is .Some(s) && !s.open {
             paint_shelf(face, face.leaving, above, mut view)
         } else { paint_shelf(face, face.shelf, above, mut view) }
@@ -277,6 +279,7 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     editor.cell_h = std.num.max(1, (metrics.cell_h * metrics.scale_factor + 0.5).to_u64())
     editor.look_for_picture()
     editor.spare = SPARE
+    editor.strip = strip_of(metrics)
     editor.draw(mut face.screen.grid)
     face.rows = editor.rows
     face.drop = editor.drop_place()
@@ -315,6 +318,7 @@ priv fn draw_editor(mut editor: encre.Editor, mut face: Face, now: u64, mut acti
     face.sheets = editor.sheets()
     face.words = editor.top_words()
     face.shelf = editor.shelf()
+    face.tell_titles(mut editor)
     face.find_sheet_letters()
     face.rail.tell(editor.part(), now)
     face.rail.row = editor.row_part()
@@ -483,6 +487,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         if face.roll.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
         if counted || editor.has_to_count() || editor.has_seek_work() { wait = 0 }
         if face.rail.wait(now) is .Some(ms) { wait = std.num.min(wait, ms) }
+        if face.titles.wait() is .Some(ms) { wait = std.num.min(wait, ms) }
         if tip_wait(face.tip, now) is .Some(ms) { wait = std.num.min(wait, ms) }
         let count = if waiting > 0 { std.mem.take(mut waiting) } else { window.poll(wait, mut events.view_of_mut()) }
         now = std.sys.Clock.now()
@@ -492,6 +497,10 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
             let event = sized(events[index], std.os.target())
             tip_event(mut face, editor, mouse, event, now)
             if mouse.on_rail(mut editor, mut face, event, now) { continue }
+            if event.kind == ui.engine.EV_DOWN && by_titles(editor, face, event.a.to_f32() / 16.0, event.b.to_f32() / 16.0) && face.typing.must_settle(event) {
+                face.typing.settle(mut editor, mut window)
+            }
+            if mouse.on_titles(mut editor, mut face, event, now) { continue }
             if ends_roll(event) {
                 face.roll.deaf = true
                 face.end_roll(mut editor)
@@ -623,10 +632,12 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         face.roll_on(mut editor, now)
         let rolls = std.mem.take(mut face.roll.moved)
         if std.mem.take(mut face.roll.turned) { redraw = true }
+        if std.mem.take(mut face.titles.changed) { redraw = true }
         if redraw || changed {
             draw_editor(mut editor, mut face, now, mut actions)
             face.typing.tell(mut window, typing_place(face.pane.metrics, face.cell, face.sheets.view_of(), field_place(face.pane.metrics, face.shelf)))
             editor.remember()
+            if !by_titles(editor, face, mouse.x, mouse.y) { face.titles.shut(now) }
             if tip_button(face.tip) is .Some(button) &&
                 (tips_closed(editor, face) || button_at(editor, face, mouse.x, mouse.y) != .Some(button)) { tip_dismiss(mut face.tip) }
         } else if glides { face.moving = face.glide.at(now) }
@@ -638,12 +649,13 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
         let light = face.rail.at(now)
         let fades = light != face.rail.light || was_on != face.rail.on
         face.rail.light = light
+        let veils = face.titles.step(now, editor.prefs.glide)
         set_pointer(mut mouse, editor, face, mut window)
         let edged = mouse.cursor == .ResizeEW
         let lines = edged != face.edged
         face.edged = edged
         tip_tick(mut face.tip, now)
-        if redraw || changed || tip_was != tip_shown(face.tip) || glides || slides || rolls || recount || fades || lines || face.pane.dirty || face.pane.has_pending_media_sync() {
+        if redraw || changed || tip_was != tip_shown(face.tip) || glides || slides || rolls || recount || fades || veils || lines || face.pane.dirty || face.pane.has_pending_media_sync() {
             render(mut face, editor, mut scene, mut window, false)
         }
         if editor.has_to_count() {
