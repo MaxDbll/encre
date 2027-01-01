@@ -1,0 +1,190 @@
+/// A file or a folder of the panel that one drags on another folder: the mouse, the label beside it, the folders that
+/// unfold on the way and the list that scrolls.
+namespace encre_desktop
+
+/// How far the mouse goes before a press drags: the hand may shake on a click.
+priv const SHAKE: f32 = 5.0
+/// How long it waits on a folded folder before this one unfolds.
+priv const UNFOLD_NS: u64 = 700_000_000
+/// The time before the list scrolls near an end, and between two rows then.
+priv const PAUSE_NS: u64 = 250_000_000
+priv const ROW_NS: u64 = 70_000_000
+/// How long the folder that would take it takes to light up.
+priv const LIGHT_NS: u64 = 90_000_000
+/// The most columns of the label.
+priv const LABEL: u64 = 32
+
+/// What one drags: its name and where the mouse is.
+struct Drag {
+    name: str,
+    x: f32 = 0.0,
+    y: f32 = 0.0,
+    /// The folded folder under it, and since when.
+    over: Option<str> = .None,
+    rests: u64 = 0,
+    /// Near an end of the list: whether it is the last one, and when the next row comes.
+    end: Option<bool> = .None,
+    next: u64 = 0,
+    /// When another folder came to take it, and how lit this one is.
+    since: u64 = 0,
+    light: f32 = 1.0,
+    moved: bool = true,
+}
+
+/// The cell of the panel under a point, `None` out of it.
+priv fn shelf_cell(editor: encre.Editor, face: Face, x: f32, y: f32) -> Option<(u64, u64)> {
+    let .Some(shelf) = face.shelf else { return .None }
+    let m = face.pane.metrics
+    let place = shelf_rect(m, shelf, face.rows, face.height)
+    if x < 0.0 || x >= place.w || y < band_of(m) || y >= place.y + place.h { return .None }
+    let (col, row) = m.hit_cell(x, y, vt.GridSize.new(editor.rows, editor.cols))
+    .Some((std.num.min(col, shelf.wide - 1), row))
+}
+
+/// What the mouse and the keys do to a row that is held: false when the event is for something else too.
+fn Mouse.on_drag(mut mouse: Mouse, mut editor: encre.Editor, mut face: Face, event: ui.engine.HostEvent, now: u64) -> bool needs { std.sys.Fs } {
+    let k = event.kind
+    let (x, y) = (event.a.to_f32() / 16.0, event.b.to_f32() / 16.0)
+    let down = k == ui.engine.EV_DOWN
+    let left = ui.engine.button_from_mods(event.mods) == .Left
+    if !editor.holds_row() {
+        if down { mouse.from = Place { x, y } }
+        return false
+    }
+    let drags = face.drag.is_some()
+    if k == ui.engine.EV_MOVE {
+        // So the system tells that the mouse has left the window, which it does not while the button is down.
+        if x == -1.0 && y == -1.0 { mouse.end_drag(); editor.end_mouse(); return drags }
+        mouse.locate(event)
+        if !drags {
+            let (w, h) = (x - mouse.from.x, y - mouse.from.y)
+            if w * w + h * h < SHAKE * SHAKE { return true }
+            let .Some(name) = editor.lift_row() else { return true }
+            face.drag = .Some(Drag { name: encre.cut_to(name, LABEL) })
+        }
+        face.carry(mut editor, x, y, now)
+        return true
+    }
+    if k == ui.engine.EV_UP && drags {
+        mouse.locate(event)
+        if left {
+            mouse.end_drag()
+            editor.drop_row(shelf_cell(editor, face, x, y))
+        }
+        return true
+    }
+    // The wheel is for the list.
+    if k == ui.engine.EV_SCROLL { return drags && (ui.terminal.mods_from_host(event.mods).ctrl || shelf_cell(editor, face, mouse.x, mouse.y) is .None) }
+    let stays = !(down || k == ui.engine.EV_KEY || k == ui.engine.EV_TEXT || k == ui.engine.EV_COMMIT || k == ui.engine.EV_BLUR || k == ui.engine.EV_RESIZE || k == ui.engine.EV_QUIT)
+    if stays { return false }
+    // These give it up. Escape and the right button do nothing more.
+    let stops = (down && !left) || (editor_key(event, std.os.target()) is .Some((code, _)) && code == terminal.KEY_ESCAPE)
+    editor.end_mouse()
+    if down { mouse.from = Place { x, y } }
+    drags && stops
+}
+
+/// Brings it to a point.
+priv fn Face.carry(mut face: Face, mut editor: encre.Editor, x: f32, y: f32, now: u64) needs { std.sys.Fs } {
+    let .Some(d) = std.mem.take(mut face.drag) else { return }
+    d.moved = d.moved || d.x != x || d.y != y
+    d.x = x
+    d.y = y
+    let cell = shelf_cell(editor, face, x, y)
+    if editor.drag_row(cell) {
+        d.since = std.num.max(now, 1)
+        // The panel tells which lines stand out.
+        face.shelf = editor.shelf()
+    }
+    let over = editor.folded_at(cell)
+    if over != d.over { d.over = over; d.rests = now }
+    let end = face.end_near(cell, y)
+    if end != d.end { d.end = end; d.next = now + PAUSE_NS }
+    face.drag = .Some(d)
+}
+
+/// The end of the list that a point of the panel is near: false the first one, true the last one.
+priv fn Face.end_near(face: Face, cell: Option<(u64, u64)>, y: f32) -> Option<bool> {
+    let .Some(shelf) = face.shelf else { return .None }
+    if cell is .None { return .None }
+    let m = face.pane.metrics
+    if y < m.pad_y + (shelf.top + 2).to_f32() * m.cell_h { return .Some(false) }
+    if y >= m.pad_y + (shelf.top + shelf.tall - 1).to_f32() * m.cell_h { return .Some(true) }
+    .None
+}
+
+/// Does what comes with time: a folder unfolds, the list scrolls. Whether the panel changes.
+fn Face.drag_on(mut face: Face, mut editor: encre.Editor, now: u64) -> bool needs { std.sys.Fs } {
+    if face.drag.is_none() { return false }
+    // Dropped or given up.
+    if !editor.holds_row() { face.drag = .None; return true }
+    let .Some(d) = std.mem.take(mut face.drag) else { return false }
+    let changed = false
+    if d.over is .Some(path) && now >= d.rests + UNFOLD_NS {
+        editor.unfold(path)
+        // One that cannot be read is tried once.
+        d.rests = std.u64.MAX - UNFOLD_NS
+        changed = true
+    }
+    if d.end is .Some(last) && now >= d.next {
+        if editor.scroll_side(last) { changed = true; d.next = now + ROW_NS } else { d.next = std.u64.MAX }
+    }
+    let (x, y) = (d.x, d.y)
+    face.drag = .Some(d)
+    if changed {
+        face.shelf = editor.shelf()
+        face.carry(mut editor, x, y, now)
+    }
+    changed
+}
+
+/// Lights up the folder that would take it: at once without smooth motion. Whether the window has to be drawn.
+fn Face.drag_step(mut face: Face, now: u64, glide: bool) -> bool {
+    let .Some(d) = std.mem.take(mut face.drag) else { return false }
+    let light = if glide { std.num.min(now.saturating_sub(d.since).to_f32() / LIGHT_NS.to_f32(), 1.0) } else { 1.0 }
+    let moved = d.moved || light != d.light
+    d.light = light
+    d.moved = false
+    face.drag = .Some(d)
+    moved
+}
+
+/// In how many milliseconds something comes by itself, `None` when nothing does.
+fn Drag.wait(d: Drag, now: u64) -> Option<u64> {
+    let at = std.u64.MAX
+    if d.over.is_some() && d.rests < std.u64.MAX - UNFOLD_NS { at = d.rests + UNFOLD_NS }
+    if d.end.is_some() { at = std.num.min(at, d.next) }
+    let ms: Option<u64> = if at == std.u64.MAX { .None } else { .Some((at.saturating_sub(now) + 999_999) / 1_000_000) }
+    if d.light < 1.0 { .Some(std.num.min(ms ?? GLIDE_FRAME, GLIDE_FRAME)) } else { ms }
+}
+
+// --- Drawing ---
+
+/// Where the label goes: under the mouse at its right, and always in the window.
+priv fn label_rect(face: Face, d: Drag) -> ui.Rect {
+    let m = face.pane.metrics
+    let wide = columns(d.name).to_f32() * m.cell_w + 2.0 * PAD
+    let tall = m.cell_h + PAD / 2.0
+    let x = std.num.max(std.num.min(d.x + 14.0, face.width - wide - 4.0), 4.0)
+    let y = std.num.max(std.num.min(d.y + 12.0, face.height - tall - 4.0), 4.0)
+    ui.Rect.new(x, y, wide, tall)
+}
+
+priv fn draw_label(face: Face, d: Drag, coat: Coat, mut view: ui.View<u8>) {
+    let at = label_rect(face, d)
+    let _ = view.paint_rect(ui.PaintRect { at, radius: CORNER, fill: coat.sheet, border_w: 1.0, border_color: coat.edge })
+    let dots: Vec<Dot> = []
+    write(face, mut view, d.name, at.x + PAD, at.y, at.h, coat.text, false, mut dots)
+    draw_dots(dots, true, mut view)
+}
+
+/// The folder that would take it, under its rows: the red of the window, light enough to read on.
+priv fn draw_into(face: Face, shelf: encre.Shelf, coat: Coat, ground: ui.Color, wide: f32, mut view: ui.View<u8>) {
+    let (.Some((first, last)), .Some(d)) = (shelf.into, face.drag.clone()) else { return }
+    let m = face.pane.metrics
+    let y = m.pad_y + (shelf.top + first).to_f32() * m.cell_h
+    let _ = view.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(INSET, y, wide - 2.0 * INSET - 1.0, (last + 1 - first).to_f32() * m.cell_h), radius: 6.0,
+        fill: ui.Color.mix_srgb(ground, coat.red, 0.16 * d.light), border_w: 1.5, border_color: ui.Color.mix_srgb(ground, coat.red, d.light),
+    })
+}

@@ -290,6 +290,7 @@ fn Face.find_sheet_letters(mut face: Face) {
     for i in 0..face.titles.rows.len() { face.letters.look(face.titles.rows[i].text, face.titles.stands_out(i)) }
     for (_, word, open) in face.words { face.letters.look(word, open) }
     face.letters.look(face.typing.text, false)
+    if face.drag is .Some(d) { face.letters.look(d.name, false) }
     face.letters.colors.end()
 }
 

@@ -5,6 +5,8 @@ struct Mouse {
     selecting: bool = false,
     /// The edge of the panel of the folder, while one drags it.
     edge: Option<Grip> = .None,
+    /// Where the button last went down.
+    from: Place = Place {},
     cursor: ui.PointerCursor = .Default,
     /// Whether Ctrl is down, or Cmd on macOS: a press then opens a link.
     ctrl: bool = false,

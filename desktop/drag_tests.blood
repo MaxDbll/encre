@@ -1,0 +1,206 @@
+namespace encre_desktop
+
+/// A window of 100 columns and 24 rows on `/n`, with `many` more notes, and its panel.
+priv fn drag_face(many: u64) -> (Face, encre.Editor) needs { std.sys.Fs } {
+    for path in ["a.md", "b.md", "x/c.md", "x/y/d.md", "z/e.md"] {
+        try { std.sys.Fs.make_dir_all(std.path.parent("/n/$path") catch { _ => "/n" })?; std.sys.write_text("/n/$path", path)? } catch { _ => {} }
+    }
+    for i in 0..many { std.sys.write_text("/n/note $i.md", "") catch { _ => {} } }
+    let e = encre.Editor.open_in_window("/n") catch { _ => encre.Editor.new("raté", "raté", 100, 24) }
+    e.in_window = true
+    e.floating = true
+    e.prefs.infos = .Bottom
+    let face = pointer_face()
+    let m = face.pane.metrics
+    face.width = 2.0 * m.pad_x + 100.0 * m.cell_w
+    face.height = m.pad_y + 24.0 * m.cell_h + 3.0
+    face.screen = new_screen(vt.GridSize.new(24 + SPARE, 100))
+    e.spare = SPARE
+    e.draw(mut face.screen.grid)
+    e.start_side()
+    e.draw(mut face.screen.grid)
+    face.rows = e.rows
+    face.shelf = e.shelf()
+    (face, e)
+}
+
+/// The point in the middle of a line of the panel: 0 is the name of the folder.
+priv fn line_y(face: Face, line: u64) -> f32 { face.pane.metrics.pad_y + (1.5 + line.to_f32()) * face.pane.metrics.cell_h }
+
+priv fn right_press() -> ui.engine.HostEvent { ui.engine.HostEvent { mods: 1u32 << ui.engine.BUTTON_SHIFT, ..at_point(ui.engine.EV_DOWN, 48.0, 90.0) } }
+
+/// Sends an event as the window does. Whether the drag took it.
+priv fn send(mut mouse: Mouse, mut face: Face, mut e: encre.Editor, event: ui.engine.HostEvent, now: u64) -> bool needs { std.sys.Fs } {
+    let took = mouse.on_drag(mut e, mut face, event, now)
+    if !took && mouse_event(mut mouse, event, face.pane.metrics, vt.GridSize.new(e.rows, e.cols)) is .Some((kind, col, row, mods)) { e.mouse(kind, col, row, mods, now) }
+    if face.drag_on(mut e, now) || !took { face.shelf = e.shelf() }
+    took
+}
+
+priv fn names(face: Face) -> str {
+    let out: Vec<str> = []
+    if face.shelf is .Some(s) { for line in s.lines { out.push(line.bits[line.bits.len() - 1].text.clone()) } }
+    std.text.join(out, " ")
+}
+
+priv fn into_of(face: Face) -> Option<(u64, u64)> { if face.shelf is .Some(s) { s.into } else { .None } }
+
+/// Presses line `from` and brings it over line `to`.
+priv fn hold_over(mut mouse: Mouse, mut face: Face, mut e: encre.Editor, from: u64, to: u64, now: u64) needs { std.sys.Fs } {
+    let _ = send(mut mouse, mut face, mut e, at_point(ui.engine.EV_DOWN, 40.0, line_y(face, from)), now)
+    assert send(mut mouse, mut face, mut e, at_point(ui.engine.EV_MOVE, 48.0, line_y(face, to)), now)
+}
+
+test "a press that shakes is a click, as the button goes up, and a drag opens nothing" {
+    provide { std.sys.MemFs } {
+        let (face, e) = drag_face(0)
+        let mouse = Mouse {}
+        assert names(face) == "/n x/ z/ a.md b.md"
+        let y = line_y(face, 3)
+        assert !send(mut mouse, mut face, mut e, at_point(ui.engine.EV_DOWN, 40.0, y), START) && e.path == ""
+        for (x, d) in [(43.0f32, 3.0f32), (36.5, 0.0), (40.0, -4.5)] { assert send(mut mouse, mut face, mut e, at_point(ui.engine.EV_MOVE, x, y + d), START) && face.drag.is_none() }
+        assert !send(mut mouse, mut face, mut e, at_point(ui.engine.EV_UP, 43.0, y), START) && e.path == "/n/a.md"
+        // Far enough, even on its own row: it is a drag, and nothing happens.
+        let b = line_y(face, 4)
+        let _ = send(mut mouse, mut face, mut e, at_point(ui.engine.EV_DOWN, 40.0, b), START)
+        assert send(mut mouse, mut face, mut e, at_point(ui.engine.EV_MOVE, 46.0, b), START) && face.drag.is_some() && into_of(face) is .None
+        assert send(mut mouse, mut face, mut e, at_point(ui.engine.EV_UP, 46.0, b), START) && face.drag.is_none() && !mouse.held && e.path == "/n/a.md" && e.note == ""
+        // What is not on a row drags nothing.
+        for line in [0u64, 12] {
+            let _ = send(mut mouse, mut face, mut e, at_point(ui.engine.EV_DOWN, 40.0, line_y(face, line)), START)
+            let _ = send(mut mouse, mut face, mut e, at_point(ui.engine.EV_MOVE, 90.0, line_y(face, 1)), START)
+            assert face.drag.is_none() && !send(mut mouse, mut face, mut e, at_point(ui.engine.EV_UP, 90.0, line_y(face, 1)), START)
+        }
+    }
+}
+
+test "the folder under the mouse lights up, and takes what is let go" {
+    provide { std.sys.MemFs } {
+        let (face, e) = drag_face(0)
+        let mouse = Mouse {}
+        hold_over(mut mouse, mut face, mut e, 4, 1, START)
+        assert into_of(face) == .Some((1, 1)) && pointer_of(mouse, mut e, face) == .Default && face.drag is .Some(d) && d.name == "b.md"
+        // Little by little, then the window rests until the folder unfolds.
+        assert face.drag_step(START, true) && face.drag is .Some(d) && d.light == 0.0 && d.wait(START) == .Some(GLIDE_FRAME)
+        assert face.drag_step(START + LIGHT_NS / 2, true) && face.drag is .Some(d) && close_to(d.light, 0.5)
+        assert face.drag_step(START + LIGHT_NS, true) && !face.drag_step(START + LIGHT_NS + 1, true)
+        // Over the edge, the text, the band and past the window, nothing takes it.
+        for (x, y) in [(face.width / 2.0, 200.0f32), (40.0, 2.0), (-40.0, 200.0), (40.0, face.height + 50.0)] {
+            assert send(mut mouse, mut face, mut e, at_point(ui.engine.EV_MOVE, x, y), START) && into_of(face) is .None && face.drag.is_some()
+        }
+        assert send(mut mouse, mut face, mut e, at_point(ui.engine.EV_MOVE, 40.0, line_y(face, 2)), START) && into_of(face) == .Some((2, 2))
+        // At once without smooth motion.
+        assert face.drag_step(START, false) && face.drag is .Some(d) && d.light == 1.0
+        assert send(mut mouse, mut face, mut e, at_point(ui.engine.EV_UP, 40.0, line_y(face, 2)), START)
+        assert std.sys.Fs.read_text("/n/z/b.md")? == "b.md" && face.drag.is_none() && names(face) == "/n x/ z/ b.md e.md a.md" && into_of(face) is .None
+        // Nothing is drawn nor waked then.
+        assert !face.drag_on(mut e, START + 9_000_000_000) && !face.drag_step(START + 9_000_000_000, true)
+        // Out of the window, it gives up.
+        hold_over(mut mouse, mut face, mut e, 3, 1, START)
+        assert send(mut mouse, mut face, mut e, at_point(ui.engine.EV_UP, face.width / 2.0, 200.0), START) && std.sys.Fs.exists("/n/z/b.md")? && e.note == ""
+    }
+}
+
+test "Escape, the right button and what comes over it give the drag up" {
+    provide { std.sys.MemFs } {
+        let (face, e) = drag_face(0)
+        let mouse = Mouse {}
+        let over = at_point(ui.engine.EV_MOVE, 48.0, line_y(face, 1))
+        let escape = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: ui.engine.HOST_KEY_ESCAPE, b: 0, t_ns: 0 }
+        let letter = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0, a: 0, b: 'a', t_ns: 0 }
+        let blur = ui.engine.HostEvent { kind: ui.engine.EV_BLUR, mods: 0, a: 0, b: 0, t_ns: 0 }
+        for (event, alone) in [(escape, true), (right_press(), true), (letter, false), (blur, false), (at_point(ui.engine.EV_MOVE, -1.0, -1.0), true)] {
+            hold_over(mut mouse, mut face, mut e, 4, 1, START)
+            assert into_of(face) is .Some(_)
+            assert mouse.on_drag(mut e, mut face, event, START) == alone && face.drag_on(mut e, START)
+            face.shelf = e.shelf()
+            assert face.drag.is_none() && !e.holds_row() && into_of(face) is .None && e.menu.is_none()
+            // The button is still down: what it does then is nothing.
+            let _ = send(mut mouse, mut face, mut e, over, START)
+            let _ = send(mut mouse, mut face, mut e, at_point(ui.engine.EV_UP, 48.0, line_y(face, 1)), START)
+            assert face.drag.is_none() && std.sys.Fs.exists("/n/b.md")? && e.path == ""
+        }
+        // Not the keys that go up, nor Ctrl.
+        hold_over(mut mouse, mut face, mut e, 4, 1, START)
+        for kind in [ui.engine.EV_MODS, ui.engine.EV_KEY_UP, ui.engine.EV_FOCUS] { assert !mouse.on_drag(mut e, mut face, ui.engine.HostEvent { kind, mods: 0, a: 0, b: 0, t_ns: 0 }, START) && e.holds_row() }
+        // Before it moves, Escape and the right button do their usual work.
+        for event in [escape, right_press()] {
+            e.end_mouse()
+            face.drag = .None
+            let _ = send(mut mouse, mut face, mut e, at_point(ui.engine.EV_DOWN, 40.0, line_y(face, 4)), START)
+            assert !mouse.on_drag(mut e, mut face, event, START) && !e.holds_row()
+        }
+    }
+}
+
+test "a folded folder unfolds after a while under the mouse, once" {
+    provide { std.sys.MemFs } {
+        let (face, e) = drag_face(0)
+        let mouse = Mouse {}
+        hold_over(mut mouse, mut face, mut e, 4, 1, START)
+        let _ = face.drag_step(START + LIGHT_NS, true)
+        // The first row is near the end of the list too, where it has nowhere to go.
+        assert face.drag_on(mut e, START + UNFOLD_NS - 1) == false && names(face) == "/n x/ z/ a.md b.md"
+        assert face.drag is .Some(d) && d.wait(START + UNFOLD_NS - 2_000_000) == .Some(2)
+        assert face.drag_on(mut e, START + UNFOLD_NS) && names(face) == "/n x/ y/ c.md z/ a.md b.md" && into_of(face) == .Some((1, 3))
+        assert !face.drag_on(mut e, START + 9 * UNFOLD_NS) && face.drag is .Some(d) && d.wait(START + 9 * UNFOLD_NS) is .None
+        // A folder that only passes under it does not, and giving up leaves what was unfolded.
+        let later = START + 10 * UNFOLD_NS
+        assert send(mut mouse, mut face, mut e, at_point(ui.engine.EV_MOVE, 48.0, line_y(face, 4)), later)
+        assert send(mut mouse, mut face, mut e, at_point(ui.engine.EV_MOVE, 48.0, line_y(face, 2)), later + UNFOLD_NS / 2)
+        assert !face.drag_on(mut e, later + UNFOLD_NS) && face.drag_on(mut e, later + UNFOLD_NS / 2 + UNFOLD_NS)
+        e.end_mouse()
+        face.drag = .None
+        face.shelf = e.shelf()
+        assert names(face) == "/n x/ y/ d.md c.md z/ a.md b.md" && std.sys.Fs.exists("/n/b.md")?
+    }
+}
+
+test "the list scrolls near its ends, by itself and with the wheel" {
+    provide { std.sys.MemFs } {
+        let (face, e) = drag_face(60)
+        let mouse = Mouse {}
+        let .Some(shelf) = face.shelf else { assert false; return }
+        let last = shelf.tall - 1
+        hold_over(mut mouse, mut face, mut e, 4, last, START)
+        assert !face.drag_on(mut e, START + PAUSE_NS - 1) && names(face).starts_with("/n x/")
+        assert face.drag_on(mut e, START + PAUSE_NS) && names(face).starts_with("/n z/") && !face.drag_on(mut e, START + PAUSE_NS + ROW_NS - 1)
+        assert face.drag_on(mut e, START + PAUSE_NS + ROW_NS) && names(face).starts_with("/n a.md")
+        let now = START + PAUSE_NS
+        for _k in 0..200u64 { now += ROW_NS; let _ = face.drag_on(mut e, now) }
+        assert names(face).ends_with("note 9.md") && face.drag is .Some(d) && d.wait(now + 60_000_000_000) is .None
+        // In the middle it stays, and the wheel still moves it.
+        assert send(mut mouse, mut face, mut e, at_point(ui.engine.EV_MOVE, 48.0, line_y(face, last / 2)), now) && !face.drag_on(mut e, now + 60_000_000_000)
+        let was = names(face)
+        let up = scroll_event(384, 0)
+        assert !mouse.on_drag(mut e, mut face, up, now) && e.holds_row()
+        e.mouse(terminal.MOUSE_SCROLL_UP, 5, 8, 0, now)
+        face.shelf = e.shelf()
+        assert names(face) != was && e.holds_row()
+        // Over the text, it is for nothing.
+        assert send(mut mouse, mut face, mut e, at_point(ui.engine.EV_MOVE, face.width / 2.0, 200.0), now) && mouse.on_drag(mut e, mut face, up, now)
+        // Back to the top by the name of the folder, which then takes it.
+        assert send(mut mouse, mut face, mut e, at_point(ui.engine.EV_MOVE, 48.0, line_y(face, 0)), now)
+        for _k in 0..200u64 { now += PAUSE_NS; let _ = face.drag_on(mut e, now) }
+        assert names(face).starts_with("/n x/") && into_of(face) is .None
+    }
+}
+
+test "the label stays in the window, whatever its name and the size of the window" {
+    provide { std.sys.MemFs } {
+        let (face, _) = drag_face(0)
+        for name in ["a.md", encre.cut_to("un nom vraiment très très long qui ne tient pas.md", LABEL)] {
+            for (w, h) in [(300.0f32, 200.0f32), (1200.0, 800.0)] {
+                face.width = w
+                face.height = h
+                for (x, y) in [(0.0f32, 0.0f32), (w, h), (-50.0, h + 90.0), (w / 2.0, h / 2.0)] {
+                    let at = label_rect(face, Drag { name: name.clone(), x, y })
+                    assert at.x >= 0.0 && at.y >= 0.0 && at.y + at.h <= h && (at.x + at.w <= w || at.x == 4.0)
+                }
+            }
+        }
+        // Beside the mouse, not under it.
+        let at = label_rect(face, Drag { name: "a.md", x: 100.0, y: 100.0 })
+        assert !at.contains(100.0, 100.0) && at.x < 120.0 && at.y < 120.0
+    }
+}

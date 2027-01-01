@@ -17,7 +17,7 @@ priv fn set_pointer(mut mouse: Mouse, mut editor: encre.Editor, face: Face, mut 
 /// The pointer for what the mouse does, or else for what is under it.
 priv fn pointer_of(mouse: Mouse, mut editor: encre.Editor, face: Face) -> ui.PointerCursor {
     if mouse.edge.is_some() { return .ResizeEW }
-    if face.rail.held.is_some() { return .Default }
+    if face.rail.held.is_some() || face.drag.is_some() { return .Default }
     if mouse.selecting { return .Text }
     let kind = pointer_at(editor, face, mouse.x, mouse.y)
     if kind != .Text || !mouse.ctrl { return kind }
