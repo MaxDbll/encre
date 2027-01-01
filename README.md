@@ -131,7 +131,9 @@ In the window, F4 or the button beside the ≡ shows the files of the folder at 
 
 One click opens a file, or unfolds a folder in place. encre first asks what to do with unsaved changes. After F4, the arrows go round the list, → and ← unfold and fold, Enter opens the file, and Escape goes back to the text. Names that start with a dot are left out. In a window under 70 columns, the panel lies over the text until you choose a file.
 
-A right click on a file renames it, moves it to the bin or makes a new document beside it; the + at the top makes one in the folder shown. After F4, the keys are N, R and Delete (or ⌫ on macOS). The name is typed in the list: Enter accepts it and Escape gives it up. A new document gets `.md` unless you write another extension. encre never writes over a file that has the same name, asks before the bin, and never deletes for good. When you rename the open file, the window follows it, with its unsaved changes. Links to it in other notes stay as they are.
+A right click on a file or a folder renames it, moves it to the bin, or makes a new document or a new folder there; the + at the top makes a document in the folder shown. After F4, the keys are N for a document, Shift+N for a folder, R and Delete (or ⌫ on macOS). The name is typed in the list: Enter accepts it and Escape gives it up. A new document gets `.md` unless you write another extension. encre never writes over a name that exists. When you rename the open file, or a folder it is in, the window follows it, with its unsaved changes. Links to it in other notes stay as they are.
+
+encre asks before the bin, and never deletes for good. A folder goes there whole, with all that is in it, and the question tells how many files that is; when the bin cannot take it, all stays in its place. A link to a folder goes alone. Your home folder, the bin, the folders that hold them and the folder that the panel shows stay as they are.
 
 Drag its right edge, which shows a line under the mouse, to make it wider or narrower, from 14 columns to half of the window. encre keeps that width; a double click on the edge gives the usual one back.
 

@@ -767,12 +767,13 @@ fn Editor.bin_question(e: Editor, path: str, lost: bool, inside: Option<Inside>,
         .Some(.Unknown) => e.t(" et son contenu", " and its contents"),
     }
     let (loses, also) = if !lost { ("", "") } else if inside is .None { (e.t(" et perdre ses changements", " and lose its changes"), e.t(" et ses changements", " and its changes")) }
-        else { (e.t(" et perdre les changements du texte ouvert", " and lose the changes of the open text"), e.t(" et tes changements", " and your changes")) }
+        else { (e.t(" et perdre les changements du texte ouvert", " and lose the changes of the open text"), e.t(", changements perdus", ", changes lost")) }
     let start = e.t("Mettre « ", "Move “")
     let end = e.t(" »$what à la corbeille$loses ? (o)ui, Échap pour garder", "”$what to the bin$loses? (y)es, Escape to keep")
     if wide_of(start) + wide_of(name) + wide_of(end) < room { return "$start$name$end" }
     start = e.t("« ", "“")
-    end = e.t(" »$what$also : corbeille ? (o)ui, Échap", "”$what$also: bin? (y)es, Escape")
+    // What is lost comes after the bin: it does not go there.
+    end = if inside is .None { e.t(" »$also : corbeille ? (o)ui, Échap", "”$also: bin? (y)es, Escape") } else { e.t(" »$what : corbeille$also ? (o)ui, Échap", "”$what: bin$also? (y)es, Escape") }
     // A name cut too short tells less than the number of files.
     if !what.is_empty() && wide_of(start) + wide_of(end) + std.num.min(wide_of(name), 12) >= room {
         end = if lost { e.t(" », contenu, changements : corbeille ? (o)ui, Échap", "”, contents, changes: bin? (y)es, Escape") } else { e.t(" » et son contenu : corbeille ? (o)ui, Échap", "” and its contents: bin? (y)es, Escape") }
