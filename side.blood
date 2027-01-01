@@ -162,6 +162,7 @@ pub fn Editor.open_in_window(path: str) -> Editor needs { std.sys.Fs } fails { s
     if path.is_empty() || !is_folder(path) { return Editor.open(path)? }
     let e = Editor.open("")?
     e.side.folder = absolute(path)
+    e.chosen = e.side.folder.clone()
     e
 }
 
@@ -180,9 +181,19 @@ fn Editor.flip_side(mut e: Editor, keys: bool) needs { std.sys.Fs } {
 /// Shows `folder` in the panel, for this time.
 priv fn Editor.show_folder(mut e: Editor, folder: str) needs { std.sys.Fs } {
     e.side = SidePanel { shown: true, change: .Some(.Folder), folder: folder.clone() }
+    e.chosen = folder.clone()
     let _ = e.reread_side()
     e.find_open()
 }
+
+/// Goes to a folder of the recent list: in the panel, or in the list of Open in a terminal, which has none.
+fn Editor.go_folder(mut e: Editor, folder: str) needs { std.sys.Fs } {
+    if !is_folder(folder) { e.note = e.no_folder(folder) }
+    else if e.in_window { e.show_folder(folder) }
+    else if e.list_files(folder, false) { e.chosen = folder.clone() }
+}
+
+priv fn Editor.no_folder(e: Editor, path: str) -> str { e.t("Ce dossier n'existe pas : ${e.short(path)}", "No such folder: ${e.short(path)}") }
 
 /// The window has taken a file: the panel keeps its folder when the file is under it, else it shows
 /// the file's. The folders on the way unfold, but not from the user's own folder or above, which hold too
@@ -728,7 +739,7 @@ fn Editor.choose_folder(mut e: Editor, move m: Menu) needs { std.sys.Fs } {
         if !e.list_folders(items[pick].path) { e.menu = .Some(m) }
         return
     }
-    e.note = e.t("Ce dossier n'existe pas : ${e.short(path)}", "No such folder: ${e.short(path)}")
+    e.note = e.no_folder(path)
     e.menu = .Some(m)
 }
 

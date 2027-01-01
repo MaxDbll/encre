@@ -17,6 +17,7 @@ pub enum Next {
 
 const MOST_FILES: u64 = 5000
 const MOST_RECENTS: u64 = 10
+const MOST_RECENT_FOLDERS: u64 = 5
 
 // --- On the disk ---
 
@@ -233,6 +234,7 @@ fn Editor.become(mut e: Editor, move n: Editor) {
     n.news = std.mem.take(mut e.news)
     n.recents_file = e.recents_file.clone()
     n.remembered = e.remembered.clone()
+    n.chosen = std.mem.take(mut e.chosen)
     let _ = std.mem.replace(mut e, move n)
 }
 
@@ -521,7 +523,7 @@ fn Editor.choose_save(mut e: Editor, move m: Menu) needs { std.sys.Fs } {
     e.save()
 }
 
-// --- Recent files ---
+// --- Recent files and folders ---
 
 fn Editor.list_recents(mut e: Editor) needs { std.sys.Fs } {
     e.read_recents()
@@ -529,6 +531,11 @@ fn Editor.list_recents(mut e: Editor) needs { std.sys.Fs } {
     for r in e.recents {
         if r.path == e.full || !is_there(r.path) { continue }
         list.push(Item { name: e.short(r.path), hint: "", words: "", act: .RecentFile, path: r.path.clone() })
+    }
+    for path in e.recent_folders() {
+        if (e.side.shown && path == e.side.folder) || !is_folder(path) { continue }
+        let name = if path == e.home { "~" } else { e.short(path) }
+        list.push(Item { name: if name.ends_with("/") { name } else { "$name/" }, hint: "", words: "", act: .Folder, path: path.clone() })
     }
     if list.is_empty() { e.note = e.t("Aucun autre fichier récent", "No other recent file"); return }
     list.push(Item { name: e.t("Effacer cette liste", "Clear this list"), hint: "", words: "", act: .Forget })
@@ -569,19 +576,66 @@ priv fn Editor.read_recents(mut e: Editor) needs { std.sys.Fs } {
 }
 
 fn Editor.write_recents(e: Editor) needs { std.sys.Fs } {
-    if e.recents_file.is_empty() { return }
     let text: str = ""
     for r in e.recents { text.push("${r.at.line}:${r.at.col} ${r.path}\n") }
+    write_list(e.recents_file, text)
+}
+
+priv fn write_list(file: str, text: str) needs { std.sys.Fs } {
+    if file.is_empty() { return }
     // Losing this list is no reason to disturb who writes.
     try {
-        std.sys.Fs.make_dir_all(above(e.recents_file) catch { _ => return })?
-        write_file(e.recents_file, text, 0o600)?
+        std.sys.Fs.make_dir_all(above(file) catch { _ => return })?
+        write_file(file, text, 0o600)?
     } catch { _ => {} }
 }
 
-/// Puts the open file at the head of the recent ones. Called once it shows, not to delay it.
+/// Empties both lists.
+fn Editor.clear_recents(mut e: Editor) needs { std.sys.Fs } {
+    e.recents.clear()
+    e.write_recents()
+    let file = e.beside_recents("folders")
+    if is_there(file) { write_list(file, "") }
+}
+
+/// The folders worked in lately, one path a line. They have their own file: an older encre would take them for files.
+fn Editor.recent_folders(e: Editor) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let text = std.sys.Fs.read_text(e.beside_recents("folders")) catch { _ => return out }
+    for l in text.split("\n") {
+        if out.len() >= MOST_RECENT_FOLDERS { break }
+        if is_rooted(l) && !out.contains(l) { out.push(l.clone()) }
+    }
+    out
+}
+
+/// Which folder to note: the one just chosen, whatever it is. Else, for the file just opened, the one the
+/// panel works in when the file is under it, or the file's own, but never the user's own folder nor one above.
+fn Editor.folder_to_note(e: Editor) -> Option<str> {
+    if !e.chosen.is_empty() { return .Some(e.chosen.clone()) }
+    let top = e.side.folder.clone()
+    let folder = if !top.is_empty() && is_under(top, e.full) { top } else { above(e.full) catch { _ => return .None } }
+    if folder == e.home || is_under(folder, e.home) { .None } else { .Some(folder) }
+}
+
+/// Puts `folder` at the head of the recent ones.
+priv fn Editor.note_folder(e: Editor, folder: str) needs { std.sys.Fs } {
+    // Another window may have changed the list.
+    let was = e.recent_folders()
+    if folder.contains("\n") || (!was.is_empty() && was[0] == folder) { return }
+    let text = "$folder\n"
+    let count: u64 = 1
+    for path in was { if path != folder && count < MOST_RECENT_FOLDERS { text.push("$path\n"); count += 1 } }
+    write_list(e.beside_recents("folders"), text)
+}
+
+/// Puts the open file and its folder, or the one just chosen, at the head of the recent ones. Called once
+/// they show, not to delay them.
 pub fn Editor.remember(mut e: Editor) needs { std.sys.Fs } {
-    if e.disk is .None || e.remembered == e.full { return }
+    let opened = e.disk.is_some() && e.remembered != e.full
+    if (opened || !e.chosen.is_empty()) && e.folder_to_note() is .Some(folder) { e.note_folder(folder) }
+    e.chosen = ""
+    if !opened { return }
     e.remembered = e.full.clone()
     e.read_recents()
     if !e.recents.is_empty() && e.recents[0].path == e.full { return }

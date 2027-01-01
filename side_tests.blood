@@ -304,6 +304,68 @@ test "a folder given at the start shows for this time, and one is chosen in the 
     }
 }
 
+test "a recent folder shows in the panel, and the text stays" {
+    provide { std.sys.MemFs } {
+        let e = notes(100)
+        put("/h/state/recents", "0:0 /h/notes/Courses.md\n")
+        put("/h/state/folders", "/h/ailleurs\n/h/notes\n")
+        e.remember()
+        e.key(F4, 0)
+        e.key(terminal.KEY_ESCAPE, 0)
+        write_keys(mut e, "neuf ")
+        // The folder that shows is left out, until the panel hides.
+        e.key('r', CTRL)
+        assert e.menu is .Some(m) && m.items().len() == 3 && m.items()[0].name == "~/notes/Courses.md" && m.items()[1].name == "~/ailleurs/"
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.key(F4, 0)
+        e.key('r', CTRL)
+        assert e.menu is .Some(m) && m.items().len() == 4 && m.items()[1].name == "~/notes/"
+        let _ = e.take_side_change()
+        go_to(mut e, "~/ailleurs/")
+        e.key(terminal.KEY_ENTER, 0)
+        assert shelf_text(e) == "~/ailleurs autre.md" && e.take_side_change() is .Some(.Folder) && !e.side.keys
+        assert e.menu is .None && e.prompt is .None && e.path == "/h/notes/idees.md" && e.is_unsaved() && body(e).starts_with("neuf ")
+        // The text, opened from elsewhere, does not take its place.
+        e.remember()
+        assert folders_kept() == "/h/ailleurs\n/h/notes\n"
+        // Chosen, the user's own folder is noted too.
+        e.ask_folder()
+        write_keys(mut e, "~\n")
+        e.remember()
+        assert folders_kept() == "/h\n/h/ailleurs\n/h/notes\n"
+    }
+}
+
+test "the folder noted is the one the panel works in" {
+    provide { std.sys.MemFs } {
+        let _ = notes(100)
+        // Given at the start, it is noted once it shows.
+        let e = in_window("/h/notes")
+        let _ = rows_of(mut e, 100, 24)
+        e.start_side()
+        assert folders_kept() == "none"
+        e.remember()
+        assert folders_kept() == "/h/notes\n"
+        // A file under it, then one elsewhere.
+        open_from(mut e, "/h/notes/projet/plan.md")
+        e.remember()
+        assert folders_kept() == "/h/notes\n"
+        open_from(mut e, "/h/ailleurs/autre.md")
+        e.remember()
+        assert folders_kept() == "/h/ailleurs\n/h/notes\n"
+        // In the user's own folder, a file notes none.
+        e.ask_folder()
+        write_keys(mut e, "~\n")
+        e.side.open = ["/h/notes"]
+        let _ = e.reread_side()
+        put("/h/state/folders", "")
+        e.chosen = ""
+        click(mut e, "idees.md")
+        e.remember()
+        assert e.side.folder == "/h" && e.path == "/h/notes/idees.md" && folders_kept() == ""
+    }
+}
+
 test "the button, the menu and the settings show it, and the choice is kept" {
     provide { std.sys.MemFs } {
         let e = notes(100)

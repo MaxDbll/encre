@@ -1651,3 +1651,128 @@ test "how the bar shows is chosen in the settings, at once, and kept" {
         }
     }
 }
+
+/// The file of recent folders, "none" without one.
+fn folders_kept() -> str needs { std.sys.Fs } { std.sys.Fs.read_text("/h/state/folders") catch { _ => "none" } }
+
+/// A window that opens `path` and shows it.
+priv fn open_and_note(path: str) needs { std.sys.Fs } {
+    let e = open_at(path)
+    e.remember()
+}
+
+test "the folders of the files opened are noted, but for the user's own and those above" {
+    provide { std.sys.MemFs } {
+        for path in ["/h/a.md", "/b.md", "/h/mes notes/été/c.md", "/srv/d.md"] { put(path, "x") }
+        let e = open_at("/h/a.md")
+        e.remember()
+        open_and_note("/b.md")
+        assert folders_kept() == "none"
+        let e = open_at("/h/mes notes/été/c.md")
+        assert folders_kept() == "none"
+        e.remember()
+        assert folders_kept() == "/h/mes notes/été\n"
+        // Another window notes its own: both stay, and the same one again changes nothing.
+        let f = open_at("/srv/d.md")
+        f.remember()
+        e.remember()
+        assert folders_kept() == "/srv\n/h/mes notes/été\n"
+        e.leave(.Open { path: "/srv/d.md", heading: "", recent: false })
+        e.remember()
+        assert folders_kept() == "/srv\n/h/mes notes/été\n"
+        // Five at most, the newest first.
+        for i in 0..6u64 { put("/h/n$i/a.md", "x"); open_and_note("/h/n$i/a.md") }
+        assert folders_kept() == "/h/n5\n/h/n4\n/h/n3\n/h/n2\n/h/n1\n"
+        open_and_note("/h/n2/a.md")
+        assert folders_kept() == "/h/n2\n/h/n5\n/h/n4\n/h/n3\n/h/n1\n"
+        // A new text is in no folder until it is saved.
+        open_and_note("")
+        open_and_note("/h/neuf/pas encore.md")
+        assert folders_kept().starts_with("/h/n2\n")
+        // Nowhere to write: nothing is told.
+        put("/h/fichier", "x")
+        for nowhere in ["", "/h/fichier/recents"] {
+            let g = open_at("/srv/d.md")
+            g.recents_file = nowhere.clone()
+            g.remember()
+            assert g.note.is_empty() && g.recent_folders().is_empty()
+        }
+    }
+}
+
+test "a broken list of folders is no trouble, and Windows keeps its drives" {
+    provide { std.sys.MemFs } {
+        put("/h/b/a.md", "x")
+        put("/h/state/folders", "\nrien\n3:2 /h/b\n/h/b\n/h/b\nC:/Mes notes/été\n//serveur/part/n\n")
+        let e = open_at("/h/b/a.md")
+        let drive: Vec<str> = if on_windows() { ["/h/b", "C:/Mes notes/été", "//serveur/part/n"] } else { ["/h/b", "//serveur/part/n"] }
+        assert e.recent_folders() == drive
+        let odd: [u8] = b"\xff\xfe/h\n"
+        write_file("/h/state/folders", odd, 0o600)?
+        e.key('r', CTRL)
+        assert e.menu is .None && e.note == "Aucun autre fichier récent"
+        e.remember()
+        assert folders_kept() == "/h/b\n"
+        e.home = "C:/Users/Zoé"
+        for (path, folder) in [("C:/a.md", ""), ("C:/Users/a.md", ""), ("C:/Users/Zoé/a.md", ""), ("C:/Users/Zoé/n/a.md", "C:/Users/Zoé/n"), ("D:/n/a.md", "D:/n")] {
+            e.full = path.clone()
+            assert (e.folder_to_note() ?? "") == folder
+        }
+    }
+}
+
+test "only their owner reads the recent folders" {
+    if on_windows() { return }
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-folders-mode")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        put("${temp.path()}/n/a.md", "x")
+        let e = open_at("${temp.path()}/n/a.md")
+        e.recents_file = "${temp.path()}/encre/recents"
+        e.remember()
+        let file = "${temp.path()}/encre/folders"
+        assert std.sys.Fs.read_text(file)? == "${temp.path()}/n\n" && std.sys.Fs.stat(file)?.mode.to_u32() & 0o777 == 0o600
+    }
+}
+
+test "in a terminal, a recent folder opens the list of its files" {
+    provide { std.sys.MemFs } {
+        put("/h/a.md", "un")
+        put("/h/b.md", "deux")
+        put("/h/mes notes/été.md", "x")
+        put("/srv/d.md", "x")
+        put("/h/state/recents", "0:0 /h/b.md\n")
+        put("/h/state/folders", "/srv\n/h/mes notes\n/h/perdu\n/h/b.md\n/h\n")
+        let e = open_at("/h/a.md")
+        e.key('r', CTRL)
+        let r = rows_of(mut e, 80, 24)
+        assert r[2] == "~/b.md" && r[3] == "/srv/" && r[4] == "~/mes notes/" && r[5] == "~/" && r[6] == "Effacer cette liste"
+        // What is typed narrows both.
+        write_keys(mut e, "notes")
+        assert e.menu is .Some(m) && m.items().len() == 1
+        write_keys(mut e, "\n")
+        assert e.menu is .Some(m) && m.kind == .Files && e.folder == "/h/mes notes" && e.path == "/h/a.md" && !e.side.shown
+        e.remember()
+        assert folders_kept().starts_with("/h/mes notes\n/srv\n")
+        write_keys(mut e, "\n")
+        assert e.path == "/h/mes notes/été.md"
+        e.remember()
+        // Gone since the list opened.
+        e.key('r', CTRL)
+        write_keys(mut e, "srv")
+        std.sys.Fs.rename("/srv", "/parti")?
+        write_keys(mut e, "\n")
+        assert e.menu is .None && e.note == "Ce dossier n'existe pas : /srv"
+        // With folders only, the list opens; cleared, there is only a word.
+        put("/h/state/recents", "")
+        e.key('r', CTRL)
+        assert e.menu is .Some(m) && m.items()[0].name == "~/mes notes/"
+        e.prefs.english = true
+        e.key('r', CTRL)
+        write_keys(mut e, "clear\n")
+        assert folders_kept() == "" && e.note == "Recent list cleared"
+        e.remember()
+        e.key('r', CTRL)
+        assert folders_kept() == "" && e.menu is .None && e.note == "No other recent file"
+    }
+}

@@ -90,6 +90,8 @@ pub struct Editor {
     /// Where they are kept, empty for nowhere, and the last file added.
     pub recents_file: str = "",
     pub remembered: str = "",
+    /// A folder just chosen, until it is noted among the recent ones.
+    chosen: str = "",
     pub prefs: Prefs = Prefs {},
     /// Whether the window should try the font just chosen in the menu.
     pub font_chosen: bool = false,

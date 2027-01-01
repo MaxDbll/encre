@@ -200,6 +200,7 @@ fn Editor.take_row(mut e: Editor, move m: Menu, i: u64) needs { std.sys.Fs } {
     let items = m.items()
     if i >= items.len() { return }
     if m.kind is .Shelf { .. } { e.do_in_side(items[i]); return }
+    if m.kind == .Recents && items[i].act is .Folder { e.go_folder(items[i].path); return }
     if m.kind is .Page | .Insert && leads(items[i].act) {
         m.pick = i
         e.open_list(move m, items[i].act)
@@ -317,9 +318,8 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
         .Follow => e.follow_link(it.path),
         .Heading { line } => e.show_line(line),
         .Forget => {
-            e.recents.clear()
-            e.note = e.t("Liste des fichiers récents effacée", "Recent files cleared")
-            e.write_recents()
+            e.clear_recents()
+            e.note = e.t("Liste des récents effacée", "Recent list cleared")
         },
         _ => if !e.apply(it) { e.make(it.act) },
     }
