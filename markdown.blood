@@ -597,6 +597,7 @@ fn Editor.open_insert(mut e: Editor) needs { std.sys.Fs } {
     if e.picture_to_rename() is .Some(path) {
         l.insert(0, Item { name: e.t("Renommer l'image", "Rename the picture"), hint: "", words: "image picture rename", act: .RenamePicture, path }) catch { _ => {} }
     }
+    if e.mend_item() is .Some(it) { l.insert(0, it) catch { _ => {} } }
     e.open_menu(.Insert, move l, 0)
 }
 
@@ -701,7 +702,7 @@ fn table_pad(side: Side, spare: u64) -> u64 {
 pub enum TableOp { RowAbove, RowBelow, RowDrop, RowUp, RowDown, ColLeft, ColRight, ColDrop, ColBack, ColOn, AlignLeft, AlignMiddle, AlignRight, Tidy }
 
 @derive(Copy, Eq)
-pub enum Act { RenamePicture, BringPicture, EditTable, Grid { op: TableOp }, Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Alerts, Alert { of: Alert }, Footnote, Contents, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Pictures, Lang { at: u64 }, Key { code: u32, mods: u8 }, Marks, FullPath, LineNumbers, Glide, Hint, Fonts, UseFont, Sizes, Larger, Smaller, Usual, Widths, Width { to: u64 }, Spacings, Space { spacing: Spacing }, Commands, Settings, Group, Looks, Wear { look: Look }, Report, Update, About, Updates, Updating { how: Updates }, Place { to: Infos }, Show { what: Info }, Infos, Bars, BarAs { bar: TopBar }, Tongues, Tongue { english: bool }, Folder, File, RecentFile, PictureFolder, Picture, Follow, Heading { line: u64 }, Forget, SaveHere }
+pub enum Act { RenamePicture, BringPicture, Mend, EditTable, Grid { op: TableOp }, Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Alerts, Alert { of: Alert }, Footnote, Contents, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Pictures, Lang { at: u64 }, Key { code: u32, mods: u8 }, Marks, FullPath, LineNumbers, Glide, Hint, Fonts, UseFont, Sizes, Larger, Smaller, Usual, Widths, Width { to: u64 }, Spacings, Space { spacing: Spacing }, Commands, Settings, Group, Looks, Wear { look: Look }, Report, Update, About, Updates, Updating { how: Updates }, Place { to: Infos }, Show { what: Info }, Infos, Bars, BarAs { bar: TopBar }, Tongues, Tongue { english: bool }, Folder, File, RecentFile, PictureFolder, Picture, Follow, Heading { line: u64 }, Forget, SaveHere }
 
 pub struct Item {
     pub name: str,

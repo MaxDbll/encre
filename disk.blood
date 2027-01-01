@@ -127,7 +127,7 @@ priv fn Editor.meet_change(mut e: Editor, there: Sight, now: u64) -> bool needs 
 priv fn Editor.gone_word(e: Editor) -> str { e.keys(e.t("Le fichier n'est plus sur le disque. Ctrl+S le remet", "The file is no longer on disk. Ctrl+S puts it back")) }
 
 /// Tells it at the bottom, for long enough to be read by who types.
-priv fn Editor.tell(mut e: Editor, word: str, now: u64) {
+fn Editor.tell(mut e: Editor, word: str, now: u64) {
     e.note = word.clone()
     e.elsewhere.word = word.clone()
     e.elsewhere.until = now + WORD_NS

@@ -424,7 +424,7 @@ fn Editor.do_in_side(mut e: Editor, it: Item) needs { std.sys.Fs } {
 
 /// Whether the picked row stands out: for the keys, or while the menu or the question is about it.
 priv fn Editor.pick_shows(e: Editor) -> bool {
-    if e.side_has_keys() || e.side.landed || e.prompt is .Bin { .. } { return true }
+    if e.side_has_keys() || e.side.landed || e.prompt is .Bin { .. } | .Mend { return true }
     e.menu is .Some(m) && m.kind is .Shelf { .. } && m.list[0].path == e.picked_path()
 }
 
@@ -655,10 +655,13 @@ priv fn Editor.take_name(mut e: Editor) needs { std.sys.Fs } {
         return
     }
     let rest: Option<str> = if f.dir { e.rest_in(f.path) } else { .None }
+    e.finish_mend()
     try { move_file(f.path, to)? } catch {
         error => { if is_gone(f.path) { e.drop_name(); e.tell_gone(f.path) } else { e.refuse(if error.kind == .Exists { e.taken(name) } else { e.t("Impossible de renommer : ${error.kind.message()}", "Could not rename: ${error.kind.message()}") }) }; return },
     }
     e.drop_name()
+    // What another move left to do had the paths of before.
+    e.mend = Mend {}
     if f.dir { e.folder_moved(f.path, to, rest) } else { e.file_moved(f.path, to) }
     let _ = e.reread_side()
     e.pick_path(to)
@@ -790,6 +793,7 @@ priv fn Editor.move_to(mut e: Editor, path: str, folder: str) needs { std.sys.Fs
     let dir = is_folder(path)
     let rest: Option<str> = if dir { e.rest_in(path) } else { .None }
     let links: Option<Relink> = .None
+    e.finish_mend()
     try {
         let from = std.sys.Fs.stat(path)?
         let real = std.sys.Fs.resolve(folder)?
@@ -832,6 +836,7 @@ priv fn Editor.move_to(mut e: Editor, path: str, folder: str) needs { std.sys.Fs
     e.show_pick()
     e.side.landed = true
     e.note = told
+    e.start_mend(path, to)
 }
 
 /// What to call a folder in a few words.

@@ -248,6 +248,7 @@ fn Editor.become(mut e: Editor, move n: Editor) {
     n.floating = e.floating
     n.strip = e.strip
     n.side = std.mem.replace(mut e.side, SidePanel {})
+    n.mend = std.mem.replace(mut e.mend, Mend {})
     n.news = std.mem.take(mut e.news)
     n.recents_file = e.recents_file.clone()
     n.remembered = e.remembered.clone()
@@ -449,11 +450,10 @@ priv fn Editor.move_copies(e: Editor, from: str, to: str, links: Option<Relink> 
         let got = std.sys.Fs.try_lock_path(file) catch { _ => continue }
         if move got is .Some(lock) {
             if read_copy(file) is .Some(c) && moved_path(from, to, c.path) is .Some(now) {
-                let pics = (std.sys.Fs.read_text(file) catch { _ => "" }).starts_with(WITH_PICTURES)
                 let next = if d.name.starts_with(nameless) { file.clone() } else { "$folder/${copy_of(now)}${time_of(d.name)}" }
                 if links is .Some(l) { l.follow(mut c) }
-                let text = "${if pics { WITH_PICTURES } else { "encre 1" }}\n${c.at.line} ${c.at.col} ${c.modified} ${c.len} ${now.len()}\n${c.ext}\n$now\n${c.text}"
-                try { write_file(next, text, 0o600)?; if next != file { std.sys.Fs.remove(file)? } } catch { _ => {} }
+                c.path = now
+                let _ = c.write(file, next)
             }
             std.sys.Fs.Lock.release(move lock)
             std.sys.Fs.remove(lock_of(file)) catch { _ => {} }

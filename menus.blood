@@ -314,6 +314,7 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
         .Picture => e.insert_picture(it.path),
         .RenamePicture => e.ask_picture_name(it.path),
         .BringPicture => e.bring_picture(it.path),
+        .Mend => e.mend_now(),
         .File => e.leave(.Open { path: it.path.clone(), heading: "", recent: false }),
         .RecentFile => e.leave(.Open { path: it.path.clone(), heading: "", recent: true }),
         .Follow => e.follow_link(it.path),

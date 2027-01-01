@@ -425,7 +425,7 @@ test "on the real disk the rights of a note stay, and a link to one leaves the n
 }
 
 /// A disk that is full once `full`, where nothing goes to `stuck`, and where another program writes `late` in what moves.
-priv layer std.sys.Fs.Trouble(full: bool, stuck: str, late: str): std.sys.Fs needs { std.sys.Fs } {
+pub layer std.sys.Fs.Trouble(full: bool, stuck: str, late: str): std.sys.Fs needs { std.sys.Fs } {
     fn read(path: str) -> std.Vec<u8> fails { std.sys.IoError } { std.sys.Fs.read(path)? }
     fn read_into(path: str, mut into: std.bytes.Bytes) fails { std.sys.IoError } { std.sys.Fs.read_into(path, mut into)? }
     fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text(path)? }
@@ -461,7 +461,7 @@ priv layer std.sys.Fs.Trouble(full: bool, stuck: str, late: str): std.sys.Fs nee
     fn stat_follow_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } { std.sys.Fs.stat_follow_os(path)? }
     fn exists_os(path: std.path.OsPath) -> bool fails { std.sys.IoError } { std.sys.Fs.exists_os(path)? }
     fn remove_os(path: std.path.OsPath) fails { std.sys.IoError } { std.sys.Fs.remove_os(path)? }
-    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } { std.sys.Fs.rename_os(from, to)? }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } { if to == std.path.OsPath.from_str(stuck) { fail std.sys.io(.Denied, stuck) }; std.sys.Fs.rename_os(from, to)? }
     fn link_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } { if to == std.path.OsPath.from_str(stuck) { fail std.sys.io(.Denied, stuck) }; std.sys.Fs.link_os(from, to)?; if !late.is_empty() { std.sys.Fs.write_os(to, std.bytes.of_str(late).clone())? } }
     fn create_dir_mode_os(path: std.path.OsPath, mode: u32) fails { std.sys.IoError } { std.sys.Fs.create_dir_mode_os(path, mode)? }
     fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } { std.sys.Fs.sync_dir_os(dir)? }

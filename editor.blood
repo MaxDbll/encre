@@ -2,7 +2,7 @@
 namespace encre
 
 /// What the bottom row asks for. Replacing asks what to look for with `Find`, then `With`.
-pub enum Prompt { None, Find, With, Goto, Link, RenamePicture { path: str }, Leave, Bin { path: str, lost: bool, inside: Option<Inside> }, Elsewhere { seen: Sight } }
+pub enum Prompt { None, Find, With, Goto, Link, RenamePicture { path: str }, Leave, Bin { path: str, lost: bool, inside: Option<Inside> }, Mend, Elsewhere { seen: Sight } }
 
 /// The same as in `package.blood`, which a program cannot read once built. A test compares them.
 pub const VERSION: str = "0.10.0"
@@ -179,6 +179,8 @@ pub struct Editor {
     contents_left: Option<str> = .None,
     /// The panel of the folder.
     side: SidePanel = SidePanel {},
+    /// The links of other notes that something moved has broken.
+    mend: Mend = Mend {},
     /// Whether the file has another name, which the copy of the unsaved text does not know yet.
     moved: bool = false,
     /// The colours of what lies over the text.
@@ -364,6 +366,7 @@ pub fn Editor.insert(mut e: Editor, text: str, typing: bool) {
 pub fn Editor.paste(mut e: Editor, text: str) needs { std.sys.Fs } {
     e.meet_table()
     defer e.leave_table()
+    e.touch()
     let t = text.replace("\r\n", "\n").replace("\r", "\n")
     if e.paste_in_list(t) || e.paste_name(t) { return }
     if e.prompt is .None { e.insert(t, false) } else if !e.asks_letter() { e.input.push(t.replace("\n", " ")) }
@@ -853,12 +856,12 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool, alt
             e.prompt = .None
             e.rename_picture(path, input)
         },
-        .None | .Leave | .Bin { .. } | .Elsewhere { .. } => {},
+        .None | .Leave | .Bin { .. } | .Mend | .Elsewhere { .. } => {},
     }
 }
 
 /// Whether the question wants a letter for an answer, rather than a text.
-pub fn Editor.asks_letter(e: Editor) -> bool { e.prompt is .Leave | .Bin { .. } | .Elsewhere { .. } }
+pub fn Editor.asks_letter(e: Editor) -> bool { e.prompt is .Leave | .Bin { .. } | .Mend | .Elsewhere { .. } }
 
 /// `s` without its last character.
 fn shorter(s: str) -> str { s[0..prev_cluster(s, s.len())].clone() }
@@ -882,6 +885,8 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     e.rolled = .None
     // Whoever types is done with the mouse.
     e.over_top = false
+    e.mend.touched = true
+    if e.prompt is .Mend && e.answer_mend(code, mods) { return }
     if e.panel != .None {
         if e.panel == .About && code == terminal.KEY_ENTER { e.follow_link(SITE) }
         if e.panel == .Update && code == terminal.KEY_ENTER { e.take_update() }
@@ -1122,6 +1127,7 @@ pub fn Editor.end_mouse(mut e: Editor) {
 /// folder, it opens what can be done to it.
 pub fn Editor.right_click(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
     defer e.end_mouse()
+    e.touch()
     if e.panel != .None || !(e.prompt is .None) { return }
     e.menu = .None
     let head = e.head()
@@ -1151,6 +1157,7 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
     // A terminal can miss a release. Read the new press on the old frame before ending its hold.
     let old: Option<Pos> = .None
     if press {
+        e.touch()
         if e.mouse_hold.is_some() && e.menu.is_none() && e.panel == .None && e.prompt is .None &&
             row >= e.head() && row < e.head() + e.text_rows() { old = .Some(e.at_cell(col, row)) }
         // The table left before waits for this release: `old` is a place in the text as it is.

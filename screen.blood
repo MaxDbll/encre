@@ -1088,6 +1088,7 @@ priv fn Editor.asks(e: Editor, room: u64) -> str {
         .Goto => e.t("Aller à la ligne : ", "Go to line: "),
         .Leave => e.t("Enregistrer avant ? (o)ui, (n)on, Échap pour rester", "Save first? (y)es, (n)o, Escape to stay"),
         .Bin { path, lost, inside } => e.bin_question(path, lost, inside, e.cols),
+        .Mend => e.mend_question(e.cols),
         .Elsewhere { .. } => e.text_question(e.cols),
     }
 }

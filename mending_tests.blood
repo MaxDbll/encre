@@ -154,3 +154,411 @@ test "folders that are links: a way through one, and one that led to what moved"
         assert m.text("[a](recettes/pain.md) [b](../n/recettes/pain)").0 == "[a](voyages/recettes/pain.md) [b](voyages/recettes/pain)"
     }
 }
+
+// --- After a move ---
+
+/// The panel of `/h/notes`, on `idees.md`, with these other notes.
+fn with_notes(list: Vec<(str, str)>) -> Editor needs { std.sys.Fs } {
+    let e = shown_panel()
+    for (name, text) in list { put("/h/notes/$name", text) }
+    let _ = e.reread_side()
+    e
+}
+
+const LINKED: Vec<(str, str)> = [("japon.md", "x"), ("a.md", "[j](japon.md) et [j](japon#nara)"), ("projet/b.md", "![j](../japon.md)"), ("recettes/c.md", "[j](../japon) [p](crepes.md)")]
+
+/// Lets encre look, and then ask or tell, `now` seconds after the start.
+fn mends(mut e: Editor, now: u64) needs { std.sys.Fs } {
+    while e.has_mend_work() { let _ = e.mend_slice(now * S, true, 0) }
+    let _ = e.pump_mend(now * S, true)
+}
+
+fn asked_in(mut e: Editor, cols: u64) -> str needs { std.sys.Fs } { rows_of(mut e, cols, 24)[23].clone() }
+
+/// The names of the notes, with what they hold.
+fn all_notes() -> str needs { std.sys.Fs } {
+    let w = Walk.start("/h/notes")
+    while !w.left.is_empty() { w.step() }
+    let out = ""
+    for path in w.files { out.push("$path: ${held(path)}\n") }
+    out
+}
+
+test "encre asks once it has looked, in both languages, and nothing is written before the yes" {
+    provide { std.sys.MemFs } {
+        let e = with_notes(LINKED)
+        drag(mut e, "japon.md", "recettes/")
+        let was = all_notes()
+        assert e.note == "japon.md est dans recettes" && e.prompt is .None && e.has_mend_work()
+        mends(mut e, 1)
+        assert e.prompt is .Mend && !e.has_mend_work() && all_notes() == was
+        assert asked_in(mut e, 100) == "japon.md a changé de place : corriger 4 liens dans 3 notes ? (o)ui, Échap pour laisser"
+        assert asked_in(mut e, 60) == "japon.md : corriger 4 liens dans 3 notes ? (o)ui, Échap"
+        assert asked_in(mut e, 52).contains("… : corriger 4 liens dans 3 notes ? (o)ui, Échap")
+        e.prefs.english = true
+        assert asked_in(mut e, 100) == "japon.md has moved: update 4 links in 3 notes? (y)es, Escape to leave them"
+        // No row of a menu, and Escape leaves all as it is.
+        mends(mut e, 2)
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.prompt is .None && e.note == "" && all_notes() == was && e.mend_item() is .None
+        mends(mut e, 3)
+        assert e.prompt is .None && e.note == "" && body(e) == "# Idées\n\nun texte"
+    }
+}
+
+test "one link is asked about in the singular, and none is not" {
+    provide { std.sys.MemFs } {
+        let e = with_notes([("japon.md", "[i](idees.md)"), ("a.md", "[j](japon.md)")])
+        drag(mut e, "japon.md", "recettes/")
+        mends(mut e, 1)
+        assert asked_in(mut e, 100) == "japon.md a changé de place : corriger 1 lien dans 1 note ? (o)ui, Échap pour laisser"
+        e.prefs.english = true
+        assert asked_in(mut e, 100) == "japon.md has moved: update 1 link in 1 note? (y)es, Escape to leave it"
+        e.key(terminal.KEY_ESCAPE, 0)
+        drag(mut e, "Courses.md", "recettes/")
+        mends(mut e, 2)
+        assert e.prompt is .None && e.mend.step is .Idle && e.note == "Courses.md is now in recettes"
+    }
+}
+
+test "the question never comes under the hand: a key, a click or a paste since the drop has it told instead" {
+    provide { std.sys.MemFs } {
+        for way in 0..4u64 {
+            let e = with_notes(LINKED)
+            drag(mut e, "japon.md", "recettes/")
+            let _ = e.mend_slice(S, true, 0)
+            if way == 0 { e.key('o', 0) } else if way == 1 { e.mouse(terminal.MOUSE_PRESS, 60, 5, 0, 1); e.end_mouse() } else if way == 2 { e.paste("o") } else { e.right_click(60, 5) }
+            mends(mut e, 1)
+            assert e.prompt is .None && e.note == "3 notes mènent encore à l'ancienne place de japon.md"
+            // It stays while one types, and the letters go in the text.
+            e.key('o', 0)
+            assert e.note.starts_with("3 notes") && body(e).contains("o") && e.prompt is .None
+            e.key(' ', CTRL)
+            let items: Vec<Item> = if e.menu is .Some(m) { m.items() } else { [] }
+            assert items[0].name == "Corriger les liens vers japon.md" && items[0].hint == "4"
+            e.key(terminal.KEY_ESCAPE, 0)
+            // Until something else moves.
+            drag(mut e, "Courses.md", "recettes/")
+            mends(mut e, 2)
+            assert e.mend_item() is .None
+            std.sys.Fs.remove_tree("/h")?
+        }
+    }
+}
+
+test "a letter that comes with the question, or that is no answer, goes in the text" {
+    provide { std.sys.MemFs } {
+        for (at, code) in [(0u64, 111u32), (1u64, 98u32)] {
+            let e = with_notes(LINKED)
+            drag(mut e, "japon.md", "recettes/")
+            mends(mut e, 1)
+            let was = all_notes()
+            if at > 0 { mends(mut e, 2) }
+            assert e.prompt is .Mend
+            e.key(code, 0)
+            assert e.prompt is .None && body(e).starts_with(if code == 111 { "o#" } else { "b#" }) && all_notes() == was
+            mends(mut e, 3)
+            assert e.note == "3 notes mènent encore à l'ancienne place de japon.md" && e.mend_item().is_some() && !e.has_mend_work()
+            std.sys.Fs.remove_tree("/h")?
+        }
+        // A click too, and it does its work.
+        let e = with_notes(LINKED)
+        drag(mut e, "japon.md", "recettes/")
+        mends(mut e, 1)
+        e.mouse(terminal.MOUSE_PRESS, 60, 3, 0, 1)
+        e.end_mouse()
+        assert e.prompt is .None && e.cur.line == 2
+        mends(mut e, 2)
+        assert e.note.starts_with("3 notes mènent")
+    }
+}
+
+test "it waits for a menu, another question, a name being typed and the mouse" {
+    provide { std.sys.MemFs } {
+        let e = with_notes(LINKED)
+        drag(mut e, "japon.md", "recettes/")
+        while e.has_mend_work() { let _ = e.mend_slice(S, false, 0) }
+        assert !e.pump_mend(S, false) && e.prompt is .None
+        e.key('g', CTRL)
+        assert !e.pump_mend(S, true) && e.prompt is .Goto
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.key('p', CTRL)
+        assert e.menu.is_some() && !e.pump_mend(S, true)
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.pump_mend(S, true) && e.prompt is .None && e.note.starts_with("3 notes")
+        // Another text in the window keeps it.
+        open_from(mut e, "/h/notes/a.md")
+        assert e.mend_item().is_some()
+    }
+}
+
+test "for a folder the words tell of its own notes too, and a name that is long is cut" {
+    provide { std.sys.MemFs } {
+        let e = with_notes([("recettes/c.md", "[i](../idees.md)"), ("projet/b.md", "rien")])
+        drag(mut e, "recettes/", "projet/")
+        mends(mut e, 1)
+        assert asked_in(mut e, 100) == "recettes a changé de place : corriger 1 lien dans 1 note ? (o)ui, Échap pour laisser"
+        e.key('b', 0)
+        mends(mut e, 2)
+        assert e.note == "1 note a des liens à corriger depuis que recettes a changé de place" && e.mend_item() is .Some(it) && it.name == "Corriger les liens de recettes"
+        e.prefs.english = true
+        assert e.mend_told(e.mend) == "1 note has links to update since recettes moved"
+        e.mend.to = "/h/${std.text.repeat("long ", 40)}.md"
+        assert wide_of(e.mend_told(e.mend)) < 100 && wide_of(e.mend_question(100)) < 100
+    }
+}
+
+// --- The yes ---
+
+/// Answers yes, and waits for the end.
+fn agrees(mut e: Editor, now: u64) needs { std.sys.Fs } {
+    mends(mut e, now)
+    assert e.prompt is .Mend
+    mends(mut e, now + 1)
+    e.key(if e.prefs.english { 'y' } else { 'o' }, 0)
+    assert e.prompt is .None
+    mends(mut e, now + 2)
+}
+
+test "on a yes each note gets its links right, and nothing else of it changes; dragged back, all is as it was" {
+    provide { std.sys.MemFs } {
+        let e = with_notes(LINKED)
+        put("/h/notes/a.md", "\u{feff}# A\r\n\r\n[j|200](<japon.md> \"x\") `[j](japon.md)` [k](japon.md)\r\n```\r\n[j](japon.md)\r\n```\n[z](absent.md)")
+        elsewhere("/h/notes/projet/plan.md", "[c](../Courses.md) japon.md", 5)
+        put("/h/notes/.secret/d.md", "[j](../japon.md)")
+        put("/h/notes/node_modules/d.md", "[j](../japon.md)")
+        put("/h/notes/a.txt", "[j](japon.md)")
+        let was = all_notes()
+        drag(mut e, "japon.md", "recettes/")
+        agrees(mut e, 1)
+        assert e.note == "4 liens corrigés dans 3 notes" && e.mend_item() is .None && !e.is_unsaved() && body(e) == "# Idées\n\nun texte"
+        assert held("/h/notes/a.md") == "\u{feff}# A\r\n\r\n[j|200](<recettes/japon.md> \"x\") `[j](japon.md)` [k](recettes/japon.md)\r\n```\r\n[j](japon.md)\r\n```\n[z](absent.md)"
+        assert held("/h/notes/projet/b.md") == "![j](../recettes/japon.md)" && held("/h/notes/recettes/c.md") == "[j](japon) [p](crepes.md)"
+        assert std.sys.Fs.stat("/h/notes/projet/plan.md")?.modified.ns == 5_000_000_000 && held("/h/notes/a.txt") == "[j](japon.md)" && held("/h/notes/.secret/d.md") == "[j](../japon.md)" && held("/h/notes/node_modules/d.md") == "[j](../japon.md)"
+        e.prefs.english = true
+        drag(mut e, "japon.md", "top")
+        agrees(mut e, 5)
+        assert e.note == "4 links updated in 3 notes" && all_notes() == was
+    }
+}
+
+test "a folder and a picture that moved are put right in the same way" {
+    provide { std.sys.MemFs } {
+        let e = with_notes([("recettes/c.md", "[i](../idees.md) [p](crepes.md) ![f](../photo.png)"), ("recettes/fin/d.md", "[i](../../idees.md)"), ("a.md", "[c](recettes/c.md) ![f](photo.png)")])
+        let was = all_notes()
+        drag(mut e, "recettes/", "projet/")
+        agrees(mut e, 1)
+        assert e.note == "4 liens corrigés dans 3 notes" && held("/h/notes/a.md") == "[c](projet/recettes/c.md) ![f](photo.png)"
+        assert held("/h/notes/projet/recettes/c.md") == "[i](../../idees.md) [p](crepes.md) ![f](../../photo.png)" && held("/h/notes/projet/recettes/fin/d.md") == "[i](../../../idees.md)"
+        drag(mut e, "photo.png", "projet/")
+        agrees(mut e, 5)
+        assert e.note == "2 liens corrigés dans 2 notes" && held("/h/notes/projet/recettes/c.md").ends_with("![f](../photo.png)") && held("/h/notes/a.md").ends_with("![f](projet/photo.png)")
+        drag(mut e, "photo.png", "top")
+        agrees(mut e, 9)
+        drag(mut e, "recettes/", "top")
+        agrees(mut e, 13)
+        assert all_notes() == was
+    }
+}
+
+test "the open text among them stays saved, with one Ctrl+Z, or unsaved with its file put right" {
+    provide { std.sys.MemFs } {
+        for dirty in [false, true] {
+            let e = with_notes(LINKED)
+            open_from(mut e, "/h/notes/a.md")
+            e.go(Pos { line: 0, col: 14 }, false)
+            if dirty { e.key('é', 0); e.key(terminal.KEY_LEFT, 0) }
+            let was = body(e)
+            let word = was[e.cur.col..was.len()].clone()
+            drag(mut e, "japon.md", "recettes/")
+            agrees(mut e, 1)
+            assert e.note == "4 liens corrigés dans 3 notes" && held("/h/notes/a.md") == "[j](recettes/japon.md) et [j](recettes/japon#nara)"
+            assert body(e) == was.replace("](japon", "](recettes/japon") && e.is_unsaved() == dirty && e.moved == dirty
+            assert body(e)[e.cur.col..body(e).len()] == word.replace("(japon", "(recettes/japon")
+            // The disk is known, and nothing is asked.
+            assert !looks(mut e, 10) && !looks(mut e, 20) && e.note.ends_with("3 notes")
+            e.key('z', CTRL)
+            assert body(e) == was && e.is_unsaved()
+            e.key('y', CTRL)
+            e.key('s', CTRL)
+            assert e.prompt is .None && e.note == "Enregistré" && held("/h/notes/a.md") == body(e) && !e.is_unsaved()
+            std.sys.Fs.remove_tree("/h")?
+        }
+        // Only what is not saved leads there, or only the file.
+        let e = with_notes([("japon.md", "x"), ("a.md", "rien")])
+        open_from(mut e, "/h/notes/a.md")
+        for c in "[j](japon.md)".chars() { e.key(c, 0) }
+        drag(mut e, "japon.md", "recettes/")
+        agrees(mut e, 1)
+        assert e.note == "1 lien corrigé dans 1 note" && body(e) == "[j](recettes/japon.md)rien" && held("/h/notes/a.md") == "rien" && e.is_unsaved()
+    }
+}
+
+test "a link written since in the folder that moved is right already, and a note changed since keeps its change" {
+    provide { std.sys.MemFs } {
+        // Both folders have a `b.md`: what is typed after the move leads to the one of the new place.
+        let e = with_notes([("recettes/a.md", "[i](../idees.md)"), ("recettes/d.md", "[i](../idees.md)"), ("b.md", "haut"), ("projet/b.md", "bas")])
+        open_from(mut e, "/h/notes/recettes/a.md")
+        drag(mut e, "recettes/", "projet/")
+        while e.has_mend_work() { let _ = e.mend_slice(S, true, 0) }
+        for c in "[b](../b.md) ".chars() { e.key(c, 0) }
+        put("/h/notes/projet/recettes/d.md", "autre [i](../idees.md) [b](../b.md)")
+        mends(mut e, 1)
+        assert e.note == "2 notes ont des liens à corriger depuis que recettes a changé de place"
+        e.key(' ', CTRL)
+        e.key(terminal.KEY_ENTER, 0)
+        mends(mut e, 2)
+        assert body(e) == "[b](../b.md) [i](../../idees.md)" && held("/h/notes/projet/recettes/d.md") == "autre [i](../../idees.md) [b](../b.md)" && e.note == "2 liens corrigés dans 2 notes"
+        assert e.is_unsaved() && held(e.path) == "[i](../../idees.md)"
+    }
+}
+
+test "a note that cannot be written is told by its name, the others are done, and the menu keeps it" {
+    provide { std.sys.MemFs } {
+        let e = with_notes(LINKED)
+        drag(mut e, "japon.md", "recettes/")
+        mends(mut e, 1)
+        mends(mut e, 2)
+        e.key('o', 0)
+        provide { std.sys.Fs.Trouble(false, "/h/notes/projet/b.md", "") } { mends(mut e, 3) }
+        assert e.note == "3 liens corrigés dans 2 notes, b.md n'a pas pu être écrit" && held("/h/notes/projet/b.md") == "![j](../japon.md)" && held("/h/notes/recettes/c.md") == "[j](japon) [p](crepes.md)"
+        assert std.sys.Fs.list("/h/notes/projet")?.len() == 3 && e.mend_item() is .Some(it) && it.hint == "1"
+        e.key(' ', CTRL)
+        e.key(terminal.KEY_ENTER, 0)
+        mends(mut e, 4)
+        assert e.note == "1 lien corrigé dans 1 note" && held("/h/notes/projet/b.md") == "![j](../recettes/japon.md)" && e.mend_item() is .None
+        // None at all.
+        drag(mut e, "japon.md", "top")
+        mends(mut e, 5)
+        mends(mut e, 6)
+        e.prefs.english = true
+        e.key('y', 0)
+        provide { std.sys.Fs.Trouble(true, "", "") } { mends(mut e, 7) }
+        assert e.note == "No link updated, 3 notes could not be written, a.md among them" && !e.is_unsaved()
+        // And gone since: nothing to do.
+        std.sys.Fs.remove("/h/notes/a.md")?
+        e.key(' ', CTRL)
+        e.key(terminal.KEY_ENTER, 0)
+        mends(mut e, 8)
+        assert e.note == "2 links updated in 2 notes" && is_gone("/h/notes/a.md")
+    }
+}
+
+test "the open file that another program changed meanwhile loses nothing" {
+    provide { std.sys.MemFs } {
+        for dirty in [false, true] {
+            let e = with_notes(LINKED)
+            open_from(mut e, "/h/notes/a.md")
+            if dirty { e.key('x', 0) }
+            drag(mut e, "japon.md", "recettes/")
+            mends(mut e, 1)
+            mends(mut e, 2)
+            elsewhere("/h/notes/a.md", "autre [j](japon.md)", 7)
+            e.key('o', 0)
+            mends(mut e, 3)
+            assert held("/h/notes/a.md") == "autre [j](recettes/japon.md)"
+            if dirty {
+                assert body(e) == "x[j](recettes/japon.md) et [j](recettes/japon#nara)" && e.is_unsaved()
+                e.key('s', CTRL)
+                assert e.prompt is .Elsewhere { .. }
+            } else { assert looks(mut e, 10) && body(e) == "autre [j](recettes/japon.md)" && !e.is_unsaved() }
+            std.sys.Fs.remove_tree("/h")?
+        }
+    }
+}
+
+test "the copies that a crash left follow too, and are counted when their note has nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        for text in ["[j](japon.md)", "rien"] {
+            let e = with_notes([("japon.md", "x"), ("a.md", text.clone())])
+            open_from(mut e, "/h/notes/a.md")
+            for c in "[j](japon.md) ".chars() { e.key(c, 0) }
+            let k = Keeper.new()
+            let _ = e.pump_copy(mut k, 1)
+            let _ = e.pump_copy(mut k, 90_000_000_000)
+            k.free()
+            Keeper.leave(move k, Editor.new("", "", 80, 24))
+            let f = shown_panel()
+            drag(mut f, "japon.md", "recettes/")
+            agrees(mut f, 1)
+            assert f.note == "1 lien corrigé dans 1 note"
+            open_from(mut f, "/h/notes/a.md")
+            let n = Keeper.new()
+            assert n.recover(mut f) && body(f) == "[j](recettes/japon.md) ${text.replace("(", "(recettes/")}" && f.note == "Texte non enregistré retrouvé. Ctrl+Z revient au fichier"
+            Keeper.leave(move n, f)
+            std.sys.Fs.remove_tree("/h")?
+        }
+    }
+}
+
+test "over the limits what was found is put right, and encre says that not all was looked at" {
+    provide { std.sys.MemFs } {
+        let e = with_notes(LINKED)
+        drag(mut e, "japon.md", "recettes/")
+        e.mend.walk.most = 5
+        agrees(mut e, 1)
+        // `recettes` comes after the fifth file.
+        assert e.note == "3 liens corrigés dans 2 notes. Tout n'a pas pu être regardé"
+        // A note that is too large.
+        put("/h/notes/a.md", "${std.text.repeat("x", SEEK_BYTES)}[j](japon.md)")
+        drag(mut e, "japon.md", "top")
+        agrees(mut e, 5)
+        assert e.note.ends_with(". Tout n'a pas pu être regardé")
+    }
+}
+
+test "what is being written ends before something else moves, and a rename gives up what waits" {
+    provide { std.sys.MemFs } {
+        let e = with_notes(LINKED)
+        drag(mut e, "japon.md", "recettes/")
+        mends(mut e, 1)
+        mends(mut e, 2)
+        e.key('o', 0)
+        assert e.has_mend_work() && held("/h/notes/a.md").contains("(japon.md)")
+        drag(mut e, "Courses.md", "recettes/")
+        assert held("/h/notes/a.md").contains("(recettes/japon.md)") && held("/h/notes/recettes/c.md") == "[j](japon) [p](crepes.md)" && e.note == "Courses.md est dans recettes"
+        drag(mut e, "japon.md", "top")
+        e.key('x', 0)
+        mends(mut e, 5)
+        assert e.mend_item().is_some()
+        e.key(F4, 0)
+        e.key(F4, 0)
+        e.key('r', 0)
+        e.key('z', 0)
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.mend_item() is .None
+    }
+}
+
+test "on the real disk a note keeps its rights, one outside is not written, and one met twice is written once" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-corrige")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let top = slashed(std.sys.Fs.resolve(temp.path())?)
+        for folder in ["n/sous", "dehors"] { std.sys.Fs.make_dir_all("$top/$folder")? }
+        for file in ["n/b.md", "n/c.md"] { std.sys.write_text("$top/$file", "x")? }
+        write_file("$top/n/a.md", std.bytes.of_str("[b](b.md)\r\n"), 0o600)?
+        std.sys.write_text("$top/dehors/d.md", "[b](../n/b.md)")?
+        if !on_windows() {
+            std.sys.Fs.symlink("$top/dehors/d.md", "$top/n/d.md")?
+            std.sys.Fs.symlink("$top/dehors", "$top/n/dehors")?
+            std.sys.Fs.symlink("$top/n/a.md", "$top/n/sous/encore.md")?
+            std.sys.Fs.symlink("$top/n", "$top/n/sous/rond")?
+        }
+        let e = Editor.open_in_window("$top/n")?
+        e.in_window = true
+        e.home = "$top/vrai"
+        let _ = rows_of(mut e, 100, 24)
+        e.start_side()
+        drag(mut e, "b.md", "sous/")
+        agrees(mut e, 1)
+        assert e.note == "1 lien corrigé dans 1 note" && std.sys.Fs.read_text("$top/n/a.md")? == "[b](sous/b.md)\r\n" && std.sys.Fs.read_text("$top/dehors/d.md")? == "[b](../n/b.md)"
+        if on_windows() { return }
+        assert std.sys.Fs.stat("$top/n/a.md")?.mode.to_u32() & 0o777 == 0o600 && std.sys.Fs.stat("$top/n/d.md")?.kind == .Symlink && std.sys.Fs.stat("$top/n/sous/encore.md")?.kind == .Symlink
+        // The open text by a link to its note.
+        open_from(mut e, "$top/n/sous/encore.md")
+        drag(mut e, "b.md", "top")
+        agrees(mut e, 5)
+        assert body(e) == "[b](b.md)\r\n" && !e.is_unsaved() && std.sys.Fs.read_text("$top/n/a.md")? == "[b](b.md)\r\n" && std.sys.Fs.stat("$top/n/sous/encore.md")?.kind == .Symlink
+    }
+}

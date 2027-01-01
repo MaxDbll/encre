@@ -54,6 +54,13 @@ fn copy_of(path: str) -> str {
 /// A copy: where the cursor was, the file as it was on disk, its path, then the text.
 priv struct Copy { at: Pos, modified: i64, len: u64, ext: str, path: str, text: str }
 
+/// Writes it in `next`, in place of `file`, which may be the same. Whether it could.
+fn Copy.write(c: Copy, file: str, next: str) -> bool needs { std.sys.Fs } {
+    let pics = (std.sys.Fs.read_text(file) catch { _ => "" }).starts_with(WITH_PICTURES)
+    let text = "${if pics { WITH_PICTURES } else { "encre 1" }}\n${c.at.line} ${c.at.col} ${c.modified} ${c.len} ${c.path.len()}\n${c.ext}\n${c.path}\n${c.text}"
+    try { write_file(next, text, 0o600)?; if next != file { std.sys.Fs.remove(file)? }; true } catch { _ => false }
+}
+
 /// An encre that knows nothing of pictures must leave a copy that has some: it would lose them.
 const WITH_PICTURES: str = "encre 1 pictures"
 
