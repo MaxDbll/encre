@@ -117,18 +117,16 @@ fn Face.tell_titles(mut face: Face, mut editor: encre.Editor) {
 
 /// Where the strokes are, as far as the mouse counts as on them.
 priv fn strokes_rect(face: Face) -> ui.Rect {
-    let (top, tall) = titles_room(face)
     let high = face.titles.levels.len().to_f32() * face.titles.gap
     let x = face.width - STROKE_END - STROKES[0] * face.pane.metrics.cell_w - TITLES_REACH
-    ui.Rect.new(x, top + (tall - high) / 2.0 - TITLES_REACH, face.width - CATCH - x, high + 2.0 * TITLES_REACH)
+    ui.Rect.new(x, titles_room(face).0 + STROKE_ROOM - TITLES_REACH, face.width - CATCH - x, high + 2.0 * TITLES_REACH)
 }
 
 /// Where the rows of the list are.
 priv fn list_rect(face: Face) -> ui.Rect {
     let dots = std.num.max(face.pane.metrics.scale_factor, 1.0)
-    let (top, tall) = titles_room(face)
     let high = face.titles.rows.len().to_f32() * title_tall(face)
-    ui.Rect.new(snap(dots, face.width - CATCH - 2.0 - face.titles.wide), snap(dots, top + (tall - high) / 2.0), face.titles.wide, high)
+    ui.Rect.new(snap(dots, face.width - CATCH - 2.0 - face.titles.wide), snap(dots, titles_room(face).0 + STROKE_ROOM), face.titles.wide, high)
 }
 
 /// Whether the mouse is theirs at a point: on the strokes, or on the list while it is open. What is open or asked
@@ -309,12 +307,11 @@ priv fn draw_rows(face: Face, coat: Coat, at: ui.Rect, mut view: ui.View<u8>) {
 priv fn draw_strokes(face: Face, coat: Coat, light: f32, mut view: ui.View<u8>) {
     let m = face.pane.metrics
     let dots = std.num.max(m.scale_factor, 1.0)
-    let (top, tall) = titles_room(face)
     let n = face.titles.levels.len()
     let gap = face.titles.gap
     let thick = std.num.max(snap(dots, face.size.to_f32() / 7.0), 1.0 / dots)
     let faint = ui.Color.mix_srgb(of(face.pane.theme.bg), coat.text, if face.look == .Light { 0.27 } else { 0.32 })
-    let start = snap(dots, top + (tall - n.to_f32() * gap) / 2.0 + (gap - thick) / 2.0)
+    let start = snap(dots, titles_room(face).0 + STROKE_ROOM + (gap - thick) / 2.0)
     let end = snap(dots, face.width - STROKE_END)
     for i in 0..n {
         let long = snap(dots, STROKES[std.num.min(face.titles.levels[i], 3) - 1] * m.cell_w)

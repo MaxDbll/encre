@@ -51,14 +51,14 @@ priv fn on_title(face: Face, i: u64) -> (f32, f32) {
     (at.x + 20.0, at.y + (i.to_f32() + 0.5) * title_tall(face))
 }
 
-test "the strokes are in the middle of the text, clear of its letters and of the bar, at every size" {
+test "the strokes start at the top of the text, clear of its letters and of the bar, at every size" {
     for size in [8u64, 10, 12, 14, 18, 24, 32] {
         let (face, editor) = titles_face(12, size, "un mot après l'autre pour aller jusqu'au bout de la ligne et encore un peu plus loin que ce bout de ligne\n\n")
         let at = strokes_rect(face)
         let m = face.pane.metrics
         let (top, tall) = titles_room(face)
         assert face.titles.all == 12 && face.titles.levels.len() == 12
-        assert (at.y + at.h / 2.0 - top - tall / 2.0).abs() < 0.01
+        assert (at.y + TITLES_REACH - top - STROKE_ROOM).abs() < 0.01 && at.y + at.h <= top + tall
         let left = at.x + TITLES_REACH
         let last: u64 = 0
         let g = face.screen.grid
