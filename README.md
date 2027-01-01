@@ -26,7 +26,7 @@ encre opens before you notice, shows your Markdown formatted while you write it,
 - [Speed](#speed)
 - [Install](#install): [the window](#the-window), [the folder panel](#the-folder-panel), [updates](#updates), [remove it](#remove-it), [from the source](#from-the-source), [what some features need](#what-some-features-need)
 - [Menus](#menus)
-- [Shortcuts](#shortcuts): [files](#files), [editing](#editing), [Markdown](#markdown), [mouse](#mouse)
+- [Shortcuts](#shortcuts): [files](#files), [editing](#editing), [Markdown](#markdown), [a table of contents](#a-table-of-contents), [mouse](#mouse)
 - [Settings](#settings): [unsaved text](#unsaved-text), [a file changed elsewhere](#a-file-changed-elsewhere)
 - [Development](#development)
 - [License](#license)
@@ -245,9 +245,10 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 
 | Keys | Action |
 |---|---|
-| Ctrl+Space | insert a table, to-do box, code block, quote, alert, heading, link, footnote… |
+| Ctrl+Space | insert a table, to-do box, code block, quote, alert, heading, link, footnote, table of contents… |
 | Ctrl+Space, then `alert` | choose Note, Tip, Important, Warning or Caution: around the line or the selected lines, or for the whole quote the cursor is in. In an alert, it changes its type |
 | Ctrl+Space, then `footnote` | put `[^1]`, or the next free number, at the cursor and go write the note at the end of the text. One Ctrl+Z takes both back |
+| Ctrl+Space, then `contents` | insert a table of contents after the line: links to the titles of the note, which encre [keeps right](#a-table-of-contents) at each save |
 | Ctrl+Space, then `link` | type or paste the address, then press Enter to use the selection or the address as the link text |
 | Enter, Tab, Shift+Tab in a link or picture | Enter and Tab select the address, then move after the link. Shift+Tab from the address selects the text |
 | Alt+Shift+F (Cmd+Shift+F in the window on macOS), or Edit → Format | format the whole text: tables lined up, one empty line around titles, no stray blanks. What the text means stays, and one Ctrl+Z gives it back |
@@ -266,6 +267,14 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | A click under a web picture | load it |
 | Ctrl+click on a link, or Alt+Enter in it | open it: a website in your browser, a note or a heading in encre |
 | Ctrl+E | show or hide the marks, as `**` and `>`. The `#` of titles stay |
+
+### A table of contents
+
+Ctrl+Space, then `contents`, `toc` or `plan`, inserts a list of links to the titles of the note, under the comment `<!-- toc -->`. The links work in encre and on GitHub, also for two titles with the same words. The name of the note (its only `#` title, at the top), the title right above the list and titles of level 5 and 6 are left out.
+
+When you save, encre writes the list again if a title changed. Ctrl+Z takes back the list alone, and encre then leaves it as it is until a title changes again. Inserting one with the cursor in the list makes it again at once.
+
+Without that comment, encre never touches a list of links. Remove the line to keep a list as it is.
 
 ### Mouse
 
@@ -390,6 +399,7 @@ To release a version, change its number in `package.blood`, `desktop/package.blo
 | `markdown.blood` | help with writing Markdown, and the insert menu |
 | `tables.blood` | drawn Markdown tables and their source positions |
 | `format.blood` | formatting a whole Markdown text |
+| `contents.blood` | a table of contents in a note, and the anchors of titles |
 | `links.blood` | following links, and the list of headings |
 | `pictures.blood` | pictures under the text |
 | `colours.blood` | syntax colours, Markdown included |
