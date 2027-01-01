@@ -10,8 +10,9 @@ pub fn Pos.before(a: Pos, b: Pos) -> bool {
 }
 
 /// One reversible change: at `at`, `removed` was replaced by `inserted`. One that took the text of the
-/// disk also tells whether the lines ended with `\r\n` before and after.
-pub struct Edit { pub at: Pos, pub removed: str, pub inserted: str, pub typing: bool, ends: Option<(bool, bool)> = .None }
+/// disk also tells whether the lines ended with `\r\n` before and after. `contents` is for a table of contents that
+/// encre wrote again.
+pub struct Edit { pub at: Pos, pub removed: str, pub inserted: str, pub typing: bool, ends: Option<(bool, bool)> = .None, contents: bool = false }
 
 /// An open text. `lines` always holds at least one line, and joining them with the line ending
 /// gives back the file byte for byte.
@@ -238,6 +239,12 @@ pub fn Doc.redo_step(mut d: Doc) -> Option<(Pos, Pos)> {
     d.undo.push(e)
     d.merge = false
     .Some((at, cur))
+}
+
+/// Whether the next step to undo, or to redo, wrote a table of contents again.
+fn Doc.meets_contents(d: Doc, back: bool) -> bool {
+    let n = if back { d.undo.len() } else { d.redo.len() }
+    n > 0 && (if back { d.undo[n - 1].contents } else { d.redo[n - 1].contents })
 }
 
 // --- The text of the disk ---

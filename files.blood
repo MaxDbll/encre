@@ -103,6 +103,7 @@ priv fn Editor.write(mut e: Editor) -> Option<bool> needs { std.sys.Fs } fails {
             match e.before_writing(now) { .Write => {}, .Taken => return .Some(false), .Asked => return .None }
         }
     }
+    e.renew_contents()
     let left = false
     let done = false
     if e.bring_pictures() is .Some(b) {

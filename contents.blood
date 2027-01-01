@@ -1,0 +1,287 @@
+/// A table of contents in a note: a list of links to its headings, under a comment that tells it from a list written
+/// by hand. encre makes it right again before each save.
+namespace encre
+
+/// The line above the list.
+const CONTENTS: str = "<!-- toc -->"
+
+/// The headings of a deeper level are left out.
+const CONTENTS_DEEP: u64 = 4
+
+// --- Anchors ---
+
+/// The words of a title, as it is written after its `#`, without links, tags nor pictures. For the text of a link when
+/// `linked`, else for its anchor, which has the number of a footnote too. Brackets are escaped, the other marks stay.
+priv fn title_words(raw: str, linked: bool) -> str {
+    let s: [u8] = raw
+    let n = s.len()
+    let out: str = ""
+    let i: u64 = 0
+    let from: u64 = 0
+    while i < n {
+        if s[i] == '\\' { i += 2; continue }
+        if s[i] == '`' { i = after_code(raw, i).0; continue }
+        // What takes the place of the bytes `i..end`.
+        let end = i
+        let new: str = ""
+        if s[i] == '!' && i + 1 < n && s[i + 1] == '[' && link_from(raw, i + 1) is .Some((_, close)) {
+            end = close + 1
+        } else if s[i] == '[' || s[i] == ']' {
+            end = i + 1
+            new = if s[i] == '[' { "\\[" } else { "\\]" }
+            if note_end(s, i, n) is .Some(close) && (close == n || s[close] != '(') {
+                end = close
+                new = if linked { "" } else { raw[i + 2..close - 1].clone() }
+            } else if s[i] == '[' && link_from(raw, i) is .Some((mid, close)) {
+                end = close + 1
+                new = title_words(raw[i + 1..mid], linked)
+            }
+        } else if s[i] == '<' && tag_end(raw, i) is .Some(close) {
+            end = close
+            let inside = raw[i + 1..close - 1].clone()
+            // An address between `<` and `>` shows.
+            if is_online(inside) || inside.starts_with("mailto:") { new = markdown_label(inside) }
+        } else if s[i] == '&' && !linked {
+            // These are signs, which no anchor has.
+            for sign in ["&amp;", "&lt;", "&gt;", "&quot;", "&nbsp;"] { if raw[i..n].starts_with(sign) { end = i + sign.len() } }
+        }
+        if end == i { i += 1; continue }
+        out.push(raw[from..i])
+        out.push(new)
+        i = end
+        from = end
+    }
+    out.push(raw[from..n])
+    out
+}
+
+/// The end of the tag or the comment that starts at `at`.
+priv fn tag_end(s: str, at: u64) -> Option<u64> {
+    let n = s.len()
+    if s[at..n].starts_with("<!--") {
+        return match try s.find_from("-->", at) { .Ok(end) => .Some(end + 3), .Err(_) => .None }
+    }
+    let name = if at + 1 < n && s.byte(at + 1) == '/' { at + 2 } else { at + 1 }
+    let end = std.text.find_byte_in(s, name, n, '>')
+    if name < end && end < n && is_letter(s.byte(name)) && !s[name..end].contains("<") { .Some(end + 1) } else { .None }
+}
+
+/// A line of text as it reads once its marks are hidden.
+priv fn without_marks(line: str) -> str {
+    let paints: Vec<Paint> = []
+    inline_marks(line, 0, mut paints)
+    let out: str = ""
+    let done: u64 = 0
+    for p in paints {
+        if p.swap != Swap.Hide || p.start < done { continue }
+        out.push(line[done..p.start])
+        done = p.end
+    }
+    out.push(line[done..line.len()])
+    out
+}
+
+/// What links call the headings by, as GitHub names them: those with the same words take a number.
+fn anchors_of(doc: Doc, list: Vec<Heading>) -> Vec<str> {
+    let taken = Map.new<str, u64>()
+    let out: Vec<str> = []
+    for h in list {
+        let words = slug_of(without_marks(title_words(title_of(doc.lines[h.line]), false)))
+        let name = words.clone()
+        while taken.contains(name) {
+            let k = (taken.lookup(words) ?? 0) + 1
+            taken.insert(words.clone(), k)
+            name = "$words-$k"
+        }
+        taken.insert(name.clone(), 0)
+        out.push(name)
+    }
+    out
+}
+
+// --- The list ---
+
+/// The headings of a text, and their anchors.
+priv struct Titles { list: Vec<Heading>, anchors: Vec<str> }
+
+priv fn titles_of(doc: Doc) -> Titles {
+    let list = headings(doc)
+    let anchors = anchors_of(doc, list)
+    Titles { list, anchors }
+}
+
+/// Their lines, to see later whether one changed.
+priv fn Titles.source(t: Titles, doc: Doc) -> str {
+    let out: str = ""
+    for h in t.list { out.push(doc.lines[h.line]); out.push("\n") }
+    out
+}
+
+/// The list for a comment at `line`. Neither the name of the note is in it, nor the title of the list itself.
+priv fn Titles.entries(t: Titles, doc: Doc, line: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let tops: u64 = 0
+    for h in t.list { if h.level == 1 { tops += 1 } }
+    let named = tops == 1 && t.list[0].level == 1
+    let next = line
+    while next > 0 && doc.lines[next - 1].trim().is_empty() { next -= 1 }
+    // The levels above the one at hand: one that is skipped takes no step.
+    let over: Vec<u64> = []
+    for i in 0..t.list.len() {
+        let (at, level) = (t.list[i].line, t.list[i].level)
+        if level > CONTENTS_DEEP || (named && i == 0) || at + 1 == next { continue }
+        let words = title_words(title_of(doc.lines[at]), true).trim().clone()
+        if words.is_empty() { continue }
+        // It would escape the bracket that ends the link.
+        if ends_escaped(words) { words.push("\\") }
+        while over.len() > 0 && over[over.len() - 1] >= level { let _ = over.pop() catch { _ => break } }
+        out.push("${std.text.repeat("  ", over.len())}- [$words](#${t.anchors[i]})")
+        over.push(level)
+    }
+    out
+}
+
+/// Whether the last `\` of a text is for what comes after it.
+priv fn ends_escaped(s: str) -> bool {
+    let k = s.len()
+    while k > 0 && s.byte(k - 1) == '\\' { k -= 1 }
+    (s.len() - k) % 2 == 1
+}
+
+/// Whether a line is an item that links to a heading.
+priv fn is_entry(line: str) -> bool {
+    let at = blank_len(line)
+    if at + 3 >= line.len() || !"-*+".contains(std.text.from_scalar(line.byte(at).to_u32())) || line.byte(at + 1) != ' ' || line.byte(at + 2) != '[' { return false }
+    link_from(line, at + 2) is .Some((mid, _)) && line.byte(mid + 2) == '#'
+}
+
+/// The lines `from..to` of the list under the comment at `line`, none when it is gone. Another program may have put
+/// an empty line between the two.
+priv fn list_under(doc: Doc, line: u64) -> (u64, u64) {
+    let n = doc.lines.len()
+    let from = line + 1
+    while from < n && doc.lines[from].trim().is_empty() { from += 1 }
+    let to = from
+    while to < n && is_entry(doc.lines[to]) { to += 1 }
+    if to > from { (from, to) } else { (line + 1, line + 1) }
+}
+
+/// The lines of the comments, but for those in a block of code.
+priv fn Editor.contents_marks(mut e: Editor) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..e.doc.lines.len() {
+        if !e.doc.lines[i].starts_with(CONTENTS) || e.doc.lines[i].trim_end().len() != CONTENTS.len() { continue }
+        if !e.state_at(i, true).in_fence() { out.push(i) }
+    }
+    out
+}
+
+/// Writes the lists under the comments at `marks` again, in one step to undo. False when they are right.
+priv fn Editor.write_contents(mut e: Editor, marks: Vec<u64>, t: Titles) -> bool {
+    let new: Vec<str> = []
+    let done: u64 = 0
+    for line in marks {
+        let (from, to) = list_under(e.doc, line)
+        for i in done..from { new.push(e.doc.lines[i].clone()) }
+        let list = t.entries(e.doc, line)
+        // What follows a new list would be taken for the end of its last item.
+        let apart = from == to && !list.is_empty() && to < e.doc.lines.len() && !e.doc.lines[to].trim().is_empty()
+        new.append_move(list)
+        if apart { new.push("") }
+        done = to
+    }
+    for i in done..e.doc.lines.len() { new.push(e.doc.lines[i].clone()) }
+    let .Some(p) = part_between(e.doc.lines, new) else { return false }
+    let was = e.stand()
+    let hand = std.mem.take(mut e.table_hand)
+    let (from, to, text) = e.doc.edit_for(new, p)
+    e.change(from, to, text, false)
+    let n = e.doc.undo.len()
+    e.doc.undo[n - 1].contents = true
+    // The Markdown table at hand only moves.
+    if move hand is .Some(h) {
+        let first = line_in(was.lines, new, p, h.first)
+        h.last = h.last - h.first + first
+        h.first = first
+        e.table_hand = .Some(h)
+    }
+    e.table_lines = .None
+    e.stand_again(was)
+    true
+}
+
+/// Before a save: makes the tables of contents right, unless Ctrl+Z took that back and no title changed since.
+fn Editor.renew_contents(mut e: Editor) {
+    if !is_markdown(e.ext) { return }
+    let marks = e.contents_marks()
+    if marks.is_empty() { return }
+    let t = titles_of(e.doc)
+    if e.contents_left == .Some(t.source(e.doc)) { return }
+    e.contents_left = .None
+    let _ = e.write_contents(marks, t)
+}
+
+/// Inserts a table of contents after the line of the cursor, or makes the one it is in again.
+fn Editor.put_contents(mut e: Editor) {
+    let cur = e.cur
+    let line = cur.line
+    if e.in_code(line, line) {
+        e.note = e.t("Pas de table des matières dans un bloc de code", "No table of contents in a code block")
+        return
+    }
+    let t = titles_of(e.doc)
+    let none = e.t("Aucun titre à mettre dans une table des matières", "No heading to put in a table of contents")
+    for at in e.contents_marks() {
+        if line < at || line >= std.num.max(list_under(e.doc, at).1, at + 1) { continue }
+        if t.entries(e.doc, at).is_empty() { e.note = none; return }
+        e.contents_left = .None
+        e.note = if e.write_contents([at], t) { e.t("Table des matières refaite", "Table of contents made again") }
+            else { e.t("La table des matières est à jour", "The table of contents is up to date") }
+        return
+    }
+    // Never between the rows of a table.
+    if e.table_block(line) is .Some(b) { line = b.last }
+    let list = t.entries(e.doc, if e.doc.lines[line].trim().is_empty() { line } else { line + 1 })
+    let n = list.len()
+    if n == 0 { e.note = none; return }
+    e.cur = e.doc.line_end(line)
+    e.insert_block("$CONTENTS\n${std.text.join(list, "\n")}", Pos { line: n, col: list[n - 1].len() }, 0)
+    // Ctrl+Z goes back to where one was.
+    let steps = e.doc.undo.len()
+    e.backs.push((steps, e.doc.undo[steps - 1].at, cur))
+}
+
+// --- Staying in place ---
+
+/// A text, and where one was in it.
+priv struct Stand { lines: Vec<str>, cur: Pos, anchor: Option<Pos>, want: u64, top: u64, skip: u64, rolled: bool }
+
+priv fn Editor.stand(e: Editor) -> Stand {
+    Stand { lines: e.doc.lines.clone(), cur: e.cur, anchor: e.anchor, want: e.want, top: e.top, skip: e.skip, rolled: e.is_rolled() }
+}
+
+/// Puts the cursor, the selection and the view back on what they were on, once the text has changed elsewhere.
+priv fn Editor.stand_again(mut e: Editor, move s: Stand) {
+    let .Some(p) = part_between(s.lines, e.doc.lines) else { return }
+    let to = place_in(s.lines, e.doc.lines, p, s.cur)
+    e.go(to, false)
+    if e.doc.lines[to.line] == s.lines[s.cur.line] { e.want = s.want }
+    if s.anchor is .Some(a) { e.anchor = .Some(place_in(s.lines, e.doc.lines, p, a)) }
+    let top = std.num.min(s.top, s.lines.len() - 1)
+    e.top = line_in(s.lines, e.doc.lines, p, top)
+    e.skip = if e.doc.lines[e.top] == s.lines[top] { s.skip } else { 0 }
+    if s.rolled { e.rolled = .Some(e.cur) }
+}
+
+/// Undoes the last step, or does it again. One that encre made of a table of contents changes that only.
+fn Editor.step(mut e: Editor, back: bool) {
+    let was: Option<Stand> = if e.doc.meets_contents(back) { .Some(e.stand()) } else { .None }
+    let step = if back { e.undo_step() } else { e.redo_step() }
+    e.jumped(step)
+    let .Some(s) = move was else { return }
+    e.stand_again(s)
+    e.contents_left = if back { .Some(titles_of(e.doc).source(e.doc)) } else { .None }
+    // It may be out of sight.
+    e.note = if back { e.t("Table des matières remise comme avant", "Table of contents back as it was") }
+        else { e.t("Table des matières refaite", "Table of contents made again") }
+}

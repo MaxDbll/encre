@@ -173,6 +173,8 @@ pub struct Editor {
     /// The columns kept free at the right of a note for its headings, as many as the window draws them on.
     pub strip: u64 = 3,
     outline: Outline = Outline {},
+    /// The titles for which Ctrl+Z took back a table of contents: saves leave it alone until one changes.
+    contents_left: Option<str> = .None,
     /// The panel of the folder.
     side: SidePanel = SidePanel {},
     /// Whether the file has another name, which the copy of the unsaved text does not know yet.
@@ -954,8 +956,8 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         else if c == 'o' { e.ask_open() }
         else if c == 'r' { e.list_recents() }
         else if c == 'q' || c == 'w' { e.leave(.Quit) }
-        else if c == 'z' && !shift { let step = e.undo_step(); e.jumped(step) }
-        else if c == 'y' || c == 'z' { let step = e.redo_step(); e.jumped(step) }
+        else if c == 'z' && !shift { e.step(true) }
+        else if c == 'y' || c == 'z' { e.step(false) }
         else if c == 'c' { e.to_clip(false) }
         else if c == 'x' { e.to_clip(true) }
         else if c == 'v' { e.clip_wanted = true }
@@ -1078,7 +1080,7 @@ fn Editor.redo_step(mut e: Editor) -> Option<(Pos, Pos)> {
 }
 
 /// Follows an undo or a redo.
-priv fn Editor.jumped(mut e: Editor, step: Option<(Pos, Pos)>) {
+fn Editor.jumped(mut e: Editor, step: Option<(Pos, Pos)>) {
     match step {
         .Some((at, to)) => {
             e.forget_colours(at.line)

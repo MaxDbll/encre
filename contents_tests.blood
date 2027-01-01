@@ -1,0 +1,387 @@
+namespace encre
+
+/// The anchors of these titles, in order.
+priv fn anchors_for(titles: [str]) -> str {
+    let text = ""
+    for t in titles { text.push("# $t\n") }
+    let doc = Doc.from_text(text)
+    std.text.join(anchors_of(doc, headings(doc)), " ")
+}
+
+/// The list that a note of these lines gets at its end.
+priv fn list_of(text: str) -> str needs { std.sys.Fs } {
+    let e = md("$text\n\nfin")
+    e.key(terminal.KEY_END, CTRL)
+    choose(mut e, "toc")
+    let all = body(e)
+    let at = all.find("$CONTENTS\n") catch { _ => return "none" }
+    all[at + CONTENTS.len() + 1..all.len()].clone()
+}
+
+priv fn save(mut e: Editor) needs { std.sys.Fs } { e.key('s', CTRL) }
+priv fn undo(mut e: Editor) needs { std.sys.Fs } { e.key('z', CTRL) }
+
+/// A saved note, open.
+priv fn saved(text: str) -> Editor needs { std.sys.Fs } {
+    put("/h/a.md", text)
+    open_at("/h/a.md")
+}
+
+/// Puts `new` in place of `old` on a line.
+priv fn rename(mut e: Editor, line: u64, old: str, new: str) {
+    let at = e.doc.lines[line].find(old) catch { _ => { assert false; return } }
+    e.change(Pos { line, col: at }, Pos { line, col: at + old.len() }, new, false)
+}
+
+test "anchors are those of GitHub" {
+    // From the tests of github-slugger, which GitHub itself answered.
+    assert anchors_for(["alpha", "alpha", "bravoCharlieDelta", "echo", "echo", "echo 1", "echo-1", "echo"]) == "alpha alpha-1 bravocharliedelta echo echo-1 echo-1-1 echo-1-2 echo-2"
+    assert anchors_for(["foxtrot-1", "foxtrot", "foxtrot", "-a-", "golf", "golf", "golf"]) == "foxtrot-1 foxtrot foxtrot-2 -a- golf golf-1 golf-2"
+    for (title, anchor) in [
+        ("heading with a - dash", "heading-with-a---dash"), ("heading with an _ underscore", "heading-with-an-_-underscore"),
+        ("heading with a period.txt", "heading-with-a-periodtxt"), ("apostrophe’s should be trimmed", "apostrophes-should-be-trimmed"),
+        ("exchange.bind\\_headers(exchange, routing [, bindCallback])", "exchangebind_headersexchange-routing--bindcallback"),
+        ("I ♥ unicode", "i--unicode"), ("en–dash", "endash"), ("😄 unicode emoji", "-unicode-emoji"), ("😄-😄 unicode emoji", "--unicode-emoji"),
+        ("😄\\_😄 unicode emoji", "_-unicode-emoji"), (":smile: - a gemoji", "smile---a-gemoji"), ("Привет non-latin 你好", "привет-non-latin-你好"),
+        (":ok_hand::hatched_chick: Two in a row", "ok_handhatched_chick-two-in-a-row"),
+        // And from pages it shows.
+        ("🚀 Ship your first Gatsby site in 5 Minutes", "-ship-your-first-gatsby-site-in-5-minutes"), ("Contributors ✨", "contributors-"),
+        ("Awesome README [![Awesome](a.svg)](https://a.b/c_d_e)", "awesome-readme-"),
+        // The marks, the accents and what GitHub hides.
+        ("**Été** _comme_ `a_b` et ~~hiver~~ ##", "été-comme-a_b-et-hiver"), ("snake_case __gras__", "snake_case-gras"), ("\\*a\\* \\[b\\]", "a-b"),
+        ("[Un *lien*](x.md#y) là", "un-lien-là"), ("a <b>c</b> <!-- d --> `<e>`", "a-c--e"), ("Un &amp; deux & trois", "un--deux--trois"),
+        ("x² ½ ①", "x--"), ("e\u{301}t", "e\u{301}t"), ("Note[^1]", "note1"), ("<https://a.b>", "httpsab"), ("Foo\tbar", "foobar"),
+    ] { assert anchors_for([title.clone()]) == anchor }
+}
+
+test "a link goes to the heading it names, the second of two with the same words too" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("# Notes\n## Idées\n### Suite\n## Idées\n### 🎉 *Suite*\n### Suite\n## Idées 1\n```\n## Idées\n```\n## _Là_", "n.md", 60, 20)
+        for (to, line) in [("#idées", 1u64), ("#idées-1", 3), ("#id%C3%A9es-1", 3), ("#Idées", 1), ("#idées-1-1", 6), ("#suite", 2), ("#suite-1", 5), ("#-suite", 4), ("#là", 10), ("#_là_", 10)] {
+            e.go(Pos { line: 0, col: 0 }, false)
+            e.follow_link(to)
+            assert e.cur.line == line && e.note.is_empty()
+        }
+        e.follow_link("#idées-2")
+        assert e.note == "Aucun titre pour #idées-2"
+    }
+}
+
+test "the list has the titles in order, but for the name of the note and its own" {
+    provide { std.sys.MemFs } {
+        assert list_of("# Note\n## Un\n### Deux\n#### Trois\n##### Quatre\n## Cinq") == "- [Un](#un)\n  - [Deux](#deux)\n    - [Trois](#trois)\n- [Cinq](#cinq)"
+        // Two of the first level, or one that comes later, are titles as the others.
+        assert list_of("# Un\n## a\n# Deux") == "- [Un](#un)\n  - [a](#a)\n- [Deux](#deux)"
+        assert list_of("## a\n# Un") == "- [a](#a)\n- [Un](#un)"
+        // Levels that are skipped, and a first one that is deeper than the next.
+        assert list_of("## a\n#### b\n### c\n#### d\n## e") == "- [a](#a)\n  - [b](#b)\n  - [c](#c)\n    - [d](#d)\n- [e](#e)"
+        assert list_of("### a\n## b\n### c") == "- [a](#a)\n- [b](#b)\n  - [c](#c)"
+        assert list_of("## a\n```\n## b\n```\n##\n## ![x](y.png)\n## a") == "- [a](#a)\n- [a](#a-1)"
+        // Those left out still count for the numbers.
+        assert list_of("# a\n##### b\n## a\n## b") == "- [a](#a-1)\n- [b](#b-1)"
+        for (title, item) in [
+            ("**Gras** et `code[0]`", "[**Gras** et `code[0]`](#gras-et-code0)"), ("a [b] c", "[a \\[b\\] c](#a-b-c)"), ("a \\[b\\]", "[a \\[b\\]](#a-b)"),
+            ("Voir [ce *lien*](x.md)", "[Voir ce *lien*](#voir-ce-lien)"), ("🎉 Fête", "[🎉 Fête](#-fête)"), ("fin\\", "[fin\\\\](#fin)"),
+            ("a <kbd>b</kbd><!-- c -->", "[a b](#a-b)"), ("x[^1] y", "[x y](#x1-y)"), ("![i](p.png) Logo", "[Logo](#-logo)"), ("](", "[\\](](#)"),
+        ] {
+            let list = list_of("## $title")
+            assert list == "- $item" && is_entry(list)
+            assert link_at(list, 4) == .Some(item[item.rfind("](")? + 2..item.len() - 1].clone())
+        }
+    }
+}
+
+test "a table of contents goes on lines of its own, and one undo takes it back" {
+    provide { std.sys.MemFs } {
+        let list = "<!-- toc -->\n- [Un](#un)"
+        for (text, want) in [
+            ("|\n\n## Un", "$list|\n\n## Un"), ("# N\n|\n## Un", "# N\n\n$list|\n\n## Un"), ("# N\n\ndu te|xte\nla suite\n\n## Un", "# N\n\ndu texte\n\n$list|\n\nla suite\n\n## Un"),
+            ("## Un\n\na\n\n|", "## Un\n\na\n\n$list|"), ("## Un\na|", "## Un\na\n\n$list|"), ("## Un\na|\n", "## Un\na\n\n$list|\n"),
+            // Under its own title, which is not in it.
+            ("# N\n\n## Somm|aire\n\n## Un", "# N\n\n## Sommaire\n\n$list|\n\n## Un"), ("## Sommaire\n\n\n|\n## Un", "## Sommaire\n\n\n$list|\n\n## Un"),
+            // After the line of a selection.
+            ("## Un\n|a b|\nc", "## Un\na b\n\n$list|\n\nc"),
+        ] {
+            let e = with_cursor(text)
+            choose(mut e, "toc")
+            assert told(e) == want
+            undo(mut e)
+            assert body(e) == text.replace("|", "") && !e.doc.is_dirty() && e.cur == with_cursor(text).cur
+            e.key('y', CTRL)
+            assert body(e) == want.replace("|", "")
+        }
+        // After a whole table.
+        let t = md("## Un\n\n| a | b |\n|---|---|\n| c | d |\nfin")
+        t.go(Pos { line: 2, col: 3 }, false)
+        choose(mut t, "toc")
+        assert body(t) == "## Un\n\n| a | b |\n|---|---|\n| c | d |\n\n$list\n\nfin"
+        undo(mut t)
+        assert t.cur == Pos { line: 2, col: 3 } && !t.doc.is_dirty()
+        // Found by its names, after the footnote.
+        for word in ["table des", "toc", "sommaire", "contents", "index", "plan"] {
+            let e = with_cursor("|\n\n## Un")
+            choose(mut e, word)
+            assert told(e) == "$list|\n\n## Un"
+        }
+        let e = with_cursor("|\n\n## Un")
+        e.prefs.english = true
+        choose(mut e, "table of")
+        assert told(e) == "$list|\n\n## Un"
+        for i in 0..e.all_items().len() { if e.all_items()[i].act is .Contents { assert e.all_items()[i].name == "Table of contents" && e.all_items()[i - 1].act is .Footnote } }
+    }
+}
+
+test "without a title, or in a block of code, nothing is inserted and the bottom says why" {
+    provide { std.sys.MemFs } {
+        for (text, note) in [
+            ("a|", "Aucun titre à mettre dans une table des matières"), ("# Note\n\n|", "Aucun titre à mettre dans une table des matières"),
+            ("## Sommaire\n\n|", "Aucun titre à mettre dans une table des matières"), ("##### Note\n\n|", "Aucun titre à mettre dans une table des matières"), ("## Un\n```\n|\n```", "Pas de table des matières dans un bloc de code"),
+            ("## Un\n``|`\n```", "Pas de table des matières dans un bloc de code"),
+        ] {
+            let e = with_cursor(text)
+            choose(mut e, "toc")
+            assert told(e) == text && e.note == note && !e.doc.is_dirty()
+        }
+        let e = with_cursor("a|")
+        e.prefs.english = true
+        choose(mut e, "toc")
+        assert e.note == "No heading to put in a table of contents"
+    }
+}
+
+test "inserting again makes the one at the cursor again, and a second one elsewhere" {
+    provide { std.sys.MemFs } {
+        let old = "<!-- toc -->\n- [Vieux](#vieux)\n- [Un](#un)"
+        let new = "<!-- toc -->\n- [Un](#un)\n- [Deux](#deux)"
+        let rest = "\n\n## Un\n\n## Deux"
+        for (line, col) in [(0u64, 0u64), (0, 12), (1, 3), (2, 11)] {
+            let e = md("$old$rest")
+            e.go(Pos { line, col }, false)
+            choose(mut e, "toc")
+            assert body(e) == "$new$rest" && e.note == "Table des matières refaite"
+            choose(mut e, "toc")
+            assert body(e) == "$new$rest" && e.note == "La table des matières est à jour"
+            undo(mut e)
+            assert body(e) == "$old$rest" && !e.doc.is_dirty()
+        }
+        let e = md("$new$rest")
+        e.key(terminal.KEY_END, CTRL)
+        choose(mut e, "toc")
+        // The title above the second one is its own.
+        assert body(e) == "$new$rest\n\n<!-- toc -->\n- [Un](#un)"
+    }
+}
+
+test "a save makes the list right, Ctrl+Z takes back the list only, and the next save leaves it" {
+    provide { std.sys.MemFs } {
+        let e = saved("# N\n\n<!-- toc -->\n- [Un](#un)\n- [Deux](#deux)\n\n## Un\n\n## Deux\nfin")
+        // Neither at opening nor when nothing changed.
+        save(mut e)
+        assert !e.doc.is_dirty() && e.doc.changes == 0
+        rename(mut e, 8, "Deux", "Trois")
+        e.go(Pos { line: 9, col: 2 }, false)
+        let typed = body(e)
+        save(mut e)
+        let right = "# N\n\n<!-- toc -->\n- [Un](#un)\n- [Trois](#trois)\n\n## Un\n\n## Trois\nfin"
+        assert read_back("/h/a.md") == right && body(e) == right && !e.is_unsaved() && e.note == "Enregistré" && e.cur == (Pos { line: 9, col: 2 })
+        undo(mut e)
+        assert body(e) == typed && e.is_unsaved() && e.cur == (Pos { line: 9, col: 2 }) && e.note == "Table des matières remise comme avant"
+        save(mut e)
+        assert read_back("/h/a.md") == typed && !e.is_unsaved()
+        // Other changes than a title leave it too. A title does not.
+        write_keys(mut e, "x")
+        save(mut e)
+        assert read_back("/h/a.md") == typed.replace("fin", "fixn")
+        rename(mut e, 6, "Un", "Une")
+        save(mut e)
+        assert read_back("/h/a.md") == "# N\n\n<!-- toc -->\n- [Une](#une)\n- [Trois](#trois)\n\n## Une\n\n## Trois\nfixn"
+        // Once it is brought back, it is followed again.
+        undo(mut e)
+        e.key('y', CTRL)
+        assert e.note == "Table des matières refaite"
+        rename(mut e, 3, "Une", "Main")
+        save(mut e)
+        assert body(e).contains("- [Une](#une)")
+        // The step before is the one of the user.
+        undo(mut e)
+        assert body(e).contains("- [Main](#une)")
+        undo(mut e)
+        assert body(e).contains("- [Une](#une)")
+    }
+}
+
+test "a save leaves what is not its own" {
+    provide { std.sys.MemFs } {
+        for (text, want) in [
+            // Without the comment, in code, or with another comment.
+            ("- [A](#a)\n\n## Un", ""), ("```\n<!-- toc -->\n- [A](#a)\n```\n## Un", ""), ("<!-- toc --> x\n- [A](#a)\n\n## Un", ""), ("<!-- TOC -->\n- [A](#a)\n\n## Un", ""),
+            // The list comes back, and what follows stays apart from it.
+            ("<!-- toc -->\n\n## Un", "<!-- toc -->\n- [Un](#un)\n\n## Un"), ("<!-- toc -->\n## Un", "<!-- toc -->\n- [Un](#un)\n\n## Un"), ("## Un\n\n<!-- toc -->", "## Un\n\n<!-- toc -->"),
+            ("## Un\na\n\n<!-- toc -->", "## Un\na\n\n<!-- toc -->\n- [Un](#un)"), ("<!-- toc -->\ntexte\n\n## Un", "<!-- toc -->\n- [Un](#un)\n\ntexte\n\n## Un"),
+            ("<!-- toc -->\n- lait\n- [ ] [pain](#p)\n\n## Un", "<!-- toc -->\n- [Un](#un)\n\n- lait\n- [ ] [pain](#p)\n\n## Un"),
+            ("<!-- toc -->\n\n- [Site](https://a.b)\n\n## Un", "<!-- toc -->\n- [Un](#un)\n\n- [Site](https://a.b)\n\n## Un"),
+            // Right after its last item, text and items stay where they are.
+            ("<!-- toc -->\n- [A](#a)\ntexte\n\n## Un", "<!-- toc -->\n- [Un](#un)\ntexte\n\n## Un"), ("<!-- toc -->\n- [A](#a)\n- lait\n\n## Un", "<!-- toc -->\n- [Un](#un)\n- lait\n\n## Un"),
+            // Another program puts an empty line under the comment, and other marks.
+            ("<!-- toc -->\n\n* [A](#a)\n    * [B](#b)\n\n## Un", "<!-- toc -->\n\n- [Un](#un)\n\n## Un"), ("<!-- toc -->  \n- [Un](#un)\n\n- [A](#a)\n\n## Un", ""),
+            // No title any more.
+            ("<!-- toc -->\n- [A](#a)\n\nfin", "<!-- toc -->\n\nfin"),
+            // Several, each with its own title left out.
+            ("<!-- toc -->\n- [A](#a)\n\n## Un\n\n<!-- toc -->\n\n```\n<!-- toc -->\n```\n## Deux\n<!-- toc -->", "<!-- toc -->\n- [Un](#un)\n- [Deux](#deux)\n\n## Un\n\n<!-- toc -->\n- [Deux](#deux)\n\n```\n<!-- toc -->\n```\n## Deux\n<!-- toc -->\n- [Un](#un)"),
+        ] {
+            let e = saved(text)
+            save(mut e)
+            let right = if want.is_empty() { text } else { want }
+            assert read_back("/h/a.md") == right && !e.is_unsaved()
+            // Once right, it stays so. All of them are one step.
+            let n = e.doc.changes
+            save(mut e)
+            assert e.doc.changes == n && n == (if right == text { 0 } else { 1 })
+            if n == 1 { undo(mut e) }
+            assert body(e) == text
+        }
+    }
+}
+
+test "the cursor, the selection and the view stay where they are" {
+    provide { std.sys.MemFs } {
+        let text = "haut\n\n<!-- toc -->\n- [Un](#un)\n- [Trois](#trois)\n\n## Un\n\nici\n\n<!-- toc -->\n- [Trois](#trois)\n\n## Deux\n\n## Trois\n\nlà\nfin"
+        // Each place, and the same one after the save.
+        for (line, col, now, then) in [(0u64, 2u64, 0u64, 2u64), (2, 5, 2, 5), (3, 4, 3, 4), (4, 6, 5, 6), (4, 17, 5, 17), (5, 0, 6, 0), (8, 1, 9, 1), (11, 9, 14, 9), (12, 0, 15, 0), (17, 1, 20, 1), (18, 3, 21, 3)] {
+            let e = saved(text)
+            e.go(Pos { line, col }, false)
+            save(mut e)
+            assert "${e.doc.lines.len()} ${e.cur.line}:${e.cur.col}" == "22 $now:$then" && e.range() is .None
+            undo(mut e)
+            assert body(e) == text && e.cur == (Pos { line, col })
+            e.key('y', CTRL)
+            assert e.cur == (Pos { line: now, col: then })
+            // A selection from there to the end, each way.
+            let f = saved(text)
+            f.go(Pos { line, col }, false)
+            f.key(terminal.KEY_END, CTRL | terminal.MOD_SHIFT)
+            let kept = f.range()
+            save(mut f)
+            if line == 18 { assert f.range() == kept } else { assert f.range() == .Some((Pos { line: now, col: then }, Pos { line: 21, col: 3 })) }
+        }
+        // Far under the list, the same rows show.
+        let long = text
+        for i in 0..60u64 { long.push("\nligne $i") }
+        for wheel in [false, true] {
+            let e = saved(long)
+            e.cols = 40
+            e.rows = 12
+            e.go(Pos { line: 50, col: 3 }, false)
+            let _ = rows_of(mut e, 40, 12)
+            // Off the last row, which is for what the bottom tells.
+            e.go(Pos { line: 46, col: 3 }, false)
+            if wheel { for _k in 0..2u64 { e.mouse(terminal.MOUSE_SCROLL_DOWN, 10, 5, 0, 0) } }
+            let shown = rows_of(mut e, 40, 12)
+            let top = e.top
+            save(mut e)
+            let after = rows_of(mut e, 40, 12)
+            assert e.top == top + 3
+            for r in 1..10u64 { assert after[r].split("ligne")[1] == shown[r].split("ligne")[1] }
+            undo(mut e)
+            let _ = rows_of(mut e, 40, 12)
+            assert e.top == top
+        }
+    }
+}
+
+test "a save under another name, when leaving, and over a file changed elsewhere" {
+    provide { std.sys.MemFs } {
+        let text = "<!-- toc -->\n\n## Un"
+        let right = "<!-- toc -->\n- [Un](#un)\n\n## Un"
+        let e = Editor.new(text, "", 60, 20)
+        e.ext = "md"
+        e.home = "/h"
+        put("/h/b.md", "autre")
+        // Nothing moves before the answer about the file that is there.
+        e.folder = "/h"
+        save_as(mut e, "/h/b.md")
+        assert body(e) == text && read_back("/h/b.md") == "autre"
+        save(mut e)
+        assert read_back("/h/b.md") == right && body(e) == right
+        // A text that is no Markdown is left alone.
+        let t = Editor.new(text, "/h/c.txt", 60, 20)
+        save(mut t)
+        assert read_back("/h/c.txt") == text
+        // Leaving saves too.
+        let f = saved("$text\n")
+        f.key('x', 0)
+        f.key(terminal.KEY_BACKSPACE, 0)
+        f.key('q', CTRL)
+        assert f.prompt is .Leave
+        f.key('o', 0)
+        assert f.done && read_back("/h/a.md") == "$right\n"
+        // The text of the disk comes as it is, and the next save makes it right.
+        let g = saved("a")
+        put("/h/a.md", "$text\nb")
+        save(mut g)
+        assert body(g) == "$text\nb" && read_back("/h/a.md") == "$text\nb"
+        save(mut g)
+        assert read_back("/h/a.md") == "$right\nb"
+        // With changes on both sides, only once one has chosen.
+        g.key(terminal.KEY_END, CTRL)
+        g.key('y', 0)
+        rename(mut g, 3, "Un", "Deux")
+        put("/h/a.md", "encore")
+        save(mut g)
+        assert g.prompt is .Elsewhere { .. } && body(g).contains("[Un](#un)") && read_back("/h/a.md") == "encore"
+        g.key('g', 0)
+        assert read_back("/h/a.md").contains("[Deux](#deux)")
+    }
+}
+
+test "the line ends of the file stay, and a table at hand is lined up as before" {
+    provide { std.sys.MemFs } {
+        let e = saved("<!-- toc -->\r\n- [A](#a)\r\n\r\n## Un\r\n")
+        save(mut e)
+        assert read_back("/h/a.md") == "<!-- toc -->\r\n- [Un](#un)\r\n\r\n## Un\r\n"
+        let text = "<!-- toc -->\n\n## Un\n\n| a | b |\n|---|---|\n| c | d |\n\nfin"
+        // Not when it was only visited.
+        for typed in [false, true] {
+            let f = saved(text)
+            f.go(Pos { line: 6, col: 3 }, false)
+            f.key(terminal.KEY_LEFT, 0)
+            f.key(terminal.KEY_RIGHT, 0)
+            if typed { f.key('x', 0) }
+            save(mut f)
+            assert f.cur.line == 7 && f.doc.lines[7] == if typed { "| cx | d |" } else { "| c | d |" }
+            f.key(terminal.KEY_END, CTRL)
+            assert f.doc.lines[7] == if typed { "| cx  | d   |" } else { "| c | d |" }
+        }
+    }
+}
+
+test "whatever the titles are, each item is one link that goes to its heading" {
+    provide { std.sys.MemFs } {
+        let parts = ["a", "É", " ", "`", "``", "[", "]", "(", ")", "\\", "*", "_", "~~", "<b>", "<", ">", "!", "![i](p)", "[l](x)", "](", "#", "🎉", "<!-- c -->", "[^1]", "&amp;", "https://a.b", "1", "-"]
+        let r = std.rand.seeded(7)
+        for _round in 0..300u64 {
+            let text = "<!-- toc -->\n\nx\n"
+            for _h in 0..4u64 {
+                text.push("${std.text.repeat("#", 1 + r.below(4))} ")
+                for _k in 0..1 + r.below(7) { text.push(parts[r.below(parts.len())]) }
+                text.push("\n")
+            }
+            let e = saved(text)
+            save(mut e)
+            let (from, to) = list_under(e.doc, 0)
+            let all = headings(e.doc)
+            let anchors = anchors_of(e.doc, all)
+            for i in from..to {
+                let at = blank_len(e.doc.lines[i]) + 2
+                let .Some(link) = link_at(e.doc.lines[i], at) else { assert false; return }
+                // It leads to one heading only.
+                let found: u64 = 0
+                for k in 0..all.len() { if "#${anchors[k]}" == link { found += 1; e.follow_link(link); assert link == "#" || e.cur.line == all[k].line } }
+                assert found == 1 && e.doc.lines[i].ends_with("]($link)")
+            }
+            let n = e.doc.changes
+            save(mut e)
+            assert e.doc.changes == n && e.doc.lines[to] == ""
+        }
+    }
+}

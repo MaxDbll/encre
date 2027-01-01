@@ -301,23 +301,38 @@ fn heading_in(line: str, at: u64, run: u64) -> Option<str> {
     let s: [u8] = line
     let end = at + run
     if run > 6 || (end < s.len() && s[end] != ' ' && s[end] != '\t') { return .None }
-    let text = line[end..s.len()].trim()
+    .Some(plain_text(title_after(line, end)))
+}
+
+/// The title of a heading as it is written, without its `#`.
+fn title_of(line: str) -> str {
+    let (_, at, run) = opening(line)
+    title_after(line, at + run)
+}
+
+priv fn title_after(line: str, end: u64) -> str {
+    let text = line[end..line.len()].trim()
     // The `#` that may close it.
     let stop = text.len()
     let t: [u8] = text
     while stop > 0 && t[stop - 1] == '#' { stop -= 1 }
     if stop > 0 && t[stop - 1] != ' ' { stop = text.len() }
-    .Some(plain_text(text[0..stop]))
+    text[0..stop].trim_end().clone()
 }
 
-/// A heading as links name it: `My title, at last` is `my-title-at-last`.
+/// Words as links name them: `My title, at last` is `my-title-at-last`.
 priv fn slug_of(text: str) -> str {
     let out: str = ""
     for c in std.text.lower(text).chars() {
         if c == ' ' || c == '-' { out.push("-") }
-        else if c == '_' || std.text.is_alphanumeric(c) { out.push_scalar(c) }
+        else if c == '_' || (std.text.is_alphanumeric(c) && !is_sign_of_number(c)) || std.text.mark_kind(c).is_some() { out.push_scalar(c) }
     }
     out
+}
+
+/// Whether it is a number drawn as a sign, such as ², ½ or ①, which GitHub leaves out.
+priv fn is_sign_of_number(c: std.text.Char) -> bool {
+    !std.text.is_alphabetic(c) && ((c >= 0xb2 && c <= 0xbe) || (c >= 0x2070 && c <= 0x215f) || c == 0x2189 || (c >= 0x2460 && c <= 0x2793) || (c >= 0x3192 && c <= 0x32bf))
 }
 
 /// Goes to the heading a link names after its `#`.
@@ -325,9 +340,11 @@ fn Editor.go_heading(mut e: Editor, name: str) {
     let wanted: str = ""
     std.enc.push_percent_decode_lossy(mut wanted, name)
     wanted = slug_of(wanted)
-    for h in headings(e.doc) {
-        if slug_of(h.text) == wanted { e.show_line(h.line); return }
-    }
+    let all = headings(e.doc)
+    let anchors = anchors_of(e.doc, all)
+    for i in 0..all.len() { if anchors[i] == wanted { e.show_line(all[i].line); return } }
+    // A link may also have the words as they are written.
+    for h in all { if slug_of(h.text) == wanted { e.show_line(h.line); return } }
     e.note = e.t("Aucun titre pour #$name", "No heading for #$name")
 }
 

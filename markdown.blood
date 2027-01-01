@@ -155,7 +155,7 @@ priv fn Editor.quote_lines(mut e: Editor) {
 }
 
 /// Whether the lines `first` to `last` start or end in a block of code, its fences included.
-priv fn Editor.in_code(mut e: Editor, first: u64, last: u64) -> bool {
+fn Editor.in_code(mut e: Editor, first: u64, last: u64) -> bool {
     e.state_at(first, true).in_fence() || e.leaves_code(last)
 }
 
@@ -701,7 +701,7 @@ fn table_pad(side: Side, spare: u64) -> u64 {
 pub enum TableOp { RowAbove, RowBelow, RowDrop, RowUp, RowDown, ColLeft, ColRight, ColDrop, ColBack, ColOn, AlignLeft, AlignMiddle, AlignRight, Tidy }
 
 @derive(Copy, Eq)
-pub enum Act { RenamePicture, BringPicture, EditTable, Grid { op: TableOp }, Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Alerts, Alert { of: Alert }, Footnote, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Pictures, Lang { at: u64 }, Key { code: u32, mods: u8 }, Marks, FullPath, LineNumbers, Glide, Hint, Fonts, UseFont, Sizes, Larger, Smaller, Usual, Widths, Width { to: u64 }, Spacings, Space { spacing: Spacing }, Commands, Settings, Group, Looks, Wear { look: Look }, Report, Update, About, Updates, Updating { how: Updates }, Place { to: Infos }, Show { what: Info }, Infos, Bars, BarAs { bar: TopBar }, Tongues, Tongue { english: bool }, Folder, File, RecentFile, PictureFolder, Picture, Follow, Heading { line: u64 }, Forget, SaveHere }
+pub enum Act { RenamePicture, BringPicture, EditTable, Grid { op: TableOp }, Head1, Head2, Head3, Bullets, Numbers, Boxes, Quote, Alerts, Alert { of: Alert }, Footnote, Contents, Table, Fence, Rule, Bold, Italic, Strike, Mono, Link, Image, Pictures, Lang { at: u64 }, Key { code: u32, mods: u8 }, Marks, FullPath, LineNumbers, Glide, Hint, Fonts, UseFont, Sizes, Larger, Smaller, Usual, Widths, Width { to: u64 }, Spacings, Space { spacing: Spacing }, Commands, Settings, Group, Looks, Wear { look: Look }, Report, Update, About, Updates, Updating { how: Updates }, Place { to: Infos }, Show { what: Info }, Infos, Bars, BarAs { bar: TopBar }, Tongues, Tongue { english: bool }, Folder, File, RecentFile, PictureFolder, Picture, Follow, Heading { line: u64 }, Forget, SaveHere }
 
 pub struct Item {
     pub name: str,
@@ -728,6 +728,7 @@ fn Editor.all_items(e: Editor) -> Vec<Item> {
         Item { name: e.t("Titre 3", "Heading 3"), hint: "###", words: "heading h3", act: .Head3 },
         Item { name: e.t("Lien", "Link"), hint: "[ ]( )", words: "link url", act: .Link },
         Item { name: e.t("Note de bas de page", "Footnote"), hint: "[^1]", words: "footnote note reference renvoi", act: .Footnote },
+        Item { name: e.t("Table des matières", "Table of contents"), hint: "[ ](#)", words: "table des matieres toc sommaire contents index plan", act: .Contents },
         Item { name: e.t("Image (fichier)…", "Image file…"), hint: "▸", words: "photo picture", act: .Pictures },
         Item { name: e.t("Image (adresse)", "Image address"), hint: "![ ]( )", words: "photo picture url", act: .Image },
         Item { name: e.t("Séparateur", "Divider"), hint: "---", words: "separateur ligne", act: .Rule },
@@ -810,6 +811,7 @@ fn Editor.make(mut e: Editor, act: Act) {
         .Quote => e.quote_lines(),
         .Alert { of } => e.put_alert(of),
         .Footnote => e.footnote(),
+        .Contents => e.put_contents(),
         .Table => {
             // At the end of the text, one line to go on under it.
             let room = if e.cur.line + 1 == e.doc.lines.len() { "\n" } else { "" }
