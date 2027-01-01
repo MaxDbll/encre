@@ -155,8 +155,8 @@ test "after another name: another extension, and links that led nowhere or still
 }
 
 test "an accent written in two ways is the same name, where the disk minds neither that nor capitals" {
-    for (a, b) in [("été.md", "e\u{301}te\u{301}.md"), ("ÉTÉ", "été"), ("Việt", "Vie\u{323}\u{302}t"), ("façade", "fac\u{327}ade"), ("ặ ộ ợ", "a\u{323}\u{306} o\u{323}\u{302} o\u{31b}\u{323}")] { assert is_same_name(a, b) && is_same_name(b, a) }
-    for (a, b) in [("été", "ete"), ("été", "èté"), ("a", "b"), ("ß", "ss")] { assert !is_same_name(a, b) }
+    for (a, b) in [("été.md", "e\u{301}te\u{301}.md"), ("ÉTÉ", "été"), ("Việt", "Vie\u{323}\u{302}t"), ("façade", "fac\u{327}ade"), ("ặ ộ ợ", "a\u{323}\u{306} o\u{323}\u{302} o\u{31b}\u{323}")] { assert is_same_name(a, b, true) && is_same_name(b, a, true) && is_same_name(a, b, false) == std.text.eq_fold(a, b) }
+    for (a, b) in [("été", "ete"), ("été", "èté"), ("a", "b"), ("ß", "ss")] { assert !is_same_name(a, b, true) }
     for (_, whole, bare) in ACCENTS { assert [c for c in whole.chars()].len() == [c for c in bare.chars()].len() }
     provide { std.sys.MemFs } {
         shelf()
@@ -164,10 +164,15 @@ test "an accent written in two ways is the same name, where the disk minds neith
         let .Some(v) = std.mem.take(mut m.after) else { assert false; return }
         let other = "[a](mon%20e\u{301}te\u{301}.md)"
         assert !v.is_it("/h/n", "mon e\u{301}te\u{301}.md")
+        // Windows finds it in other capitals only.
         v.loose = true
-        assert v.is_it("/h/n", "mon e\u{301}te\u{301}.md") == !on_windows() && v.may(other) && !v.is_it("/h/n", "mon hiver.md") && v.is_it("/h/n", "MON ÉTÉ.md")
+        v.plain = false
+        assert !v.is_it("/h/n", "mon e\u{301}te\u{301}.md") && v.is_it("/h/n", "MON ÉTÉ.md")
+        v.plain = true
+        assert v.is_it("/h/n", "mon e\u{301}te\u{301}.md") && v.may(other) && !v.is_it("/h/n", "mon hiver.md") && v.is_it("/h/n", "MON ÉTÉ.md")
         m = Moved.guide(move v)
-        assert m.text("$other [b](mon%20hiver.md)").0 == (if on_windows() { "$other [b](mon%20hiver.md)" } else { "[a](mon%20hiver.md) [b](mon%20hiver.md)" })
+        assert m.text("$other [b](mon%20hiver.md)").0 == "[a](mon%20hiver.md) [b](mon%20hiver.md)"
+        assert rest_of("/h/Été", "/h/e\u{301}te\u{301}/A.md", true, true) == .Some("A.md") && rest_of("/h/Été", "/h/e\u{301}te\u{301}/A.md", true) is .None
     }
 }
 
@@ -664,5 +669,179 @@ test "on the real disk a note keeps its rights, one outside is not written, and 
         drag(mut e, "b.md", "top")
         agrees(mut e, 5)
         assert body(e) == "[b](b.md)\r\n" && !e.is_unsaved() && std.sys.Fs.read_text("$top/n/a.md")? == "[b](b.md)\r\n" && std.sys.Fs.stat("$top/n/sous/encore.md")?.kind == .Symlink
+    }
+}
+
+// --- After another name ---
+
+const SELF: Vec<(str, str)> = [("japon.md", "[moi](japon.md#nara) [i](idees.md)"), ("a.md", "[japon](japon.md) et [j](japon#nara)"), ("projet/b.md", "![j](../japon.md)")]
+
+test "after another name encre asks with both names, in both languages, and the Enter of the name is no answer" {
+    provide { std.sys.MemFs } {
+        let e = with_notes(SELF)
+        rename_to(mut e, "japon.md", "tokyo")
+        let was = all_notes()
+        assert is_there("/h/notes/tokyo.md") && e.note == "" && e.prompt is .None && e.has_mend_work() && !e.mend.touched
+        mends(mut e, 1)
+        assert e.prompt is .Mend && all_notes() == was && was.contains("[moi](japon.md#nara)")
+        assert asked_in(mut e, 100) == "japon.md s'appelle maintenant tokyo.md : corriger 4 liens dans 3 notes ? (o)ui, (n)on"
+        assert asked_in(mut e, 60) == "tokyo.md : corriger 4 liens dans 3 notes ? (o)ui, (n)on"
+        assert asked_in(mut e, 52).contains("… : corriger 4 liens dans 3 notes ? (o)ui, (n)on")
+        e.prefs.english = true
+        assert asked_in(mut e, 100) == "japon.md is now tokyo.md: update 4 links in 3 notes? (y)es, (n)o"
+        assert asked_in(mut e, 56) == "tokyo.md: update 4 links in 3 notes? (y)es, (n)o"
+        // An Enter that repeats is no yes.
+        mends(mut e, 2)
+        e.key(terminal.KEY_ENTER, 0)
+        assert all_notes() == was && e.mend_item().is_some()
+        for code in [110u32, terminal.KEY_ESCAPE] {
+            std.sys.Fs.remove_tree("/h")?
+            let f = with_notes(SELF)
+            rename_to(mut f, "japon.md", "tokyo")
+            mends(mut f, 1)
+            mends(mut f, 2)
+            f.key(code, 0)
+            assert f.prompt is .None && f.note == "" && f.mend_item() is .None && all_notes() == was && body(f) == "# Idées\n\nun texte"
+        }
+        // Nothing leads there: nothing is asked.
+        let g = with_notes([])
+        rename_to(mut g, "Courses.md", "achats")
+        mends(mut g, 1)
+        assert g.prompt is .None && g.mend.step is .Idle && g.note == ""
+    }
+}
+
+test "on a yes the links take the new name, that of the note to itself too, and give it back with it" {
+    provide { std.sys.MemFs } {
+        for (name, to) in [("japon", "tokyo"), ("japon", "L'été (2) #1, 100%"), ("japon", "Japon")] {
+            let e = with_notes(SELF)
+            let was = all_notes()
+            rename_to(mut e, "japon.md", to)
+            agrees(mut e, 1)
+            assert e.note == "4 liens corrigés dans 3 notes" && !e.is_unsaved() && body(e) == "# Idées\n\nun texte"
+            if to == "tokyo" { assert held("/h/notes/tokyo.md") == "[moi](tokyo.md#nara) [i](idees.md)" && held("/h/notes/a.md") == "[japon](tokyo.md) et [j](tokyo#nara)" && held("/h/notes/projet/b.md") == "![j](../tokyo.md)" }
+            e.prefs.english = true
+            rename_to(mut e, "$to.md", name)
+            agrees(mut e, 5)
+            if all_notes() != was { dbg(all_notes()) }
+            assert e.note == "4 links updated in 3 notes" && all_notes() == was
+            std.sys.Fs.remove_tree("/h")?
+        }
+    }
+}
+
+test "a folder and a picture with another name are put right in the same way" {
+    provide { std.sys.MemFs } {
+        let e = with_notes([("recettes/c.md", "[p](../recettes/crepes.md) [i](../idees.md) ![f](../photo.png)"), ("recettes/fin/d.md", "[p](../crepes.md)"), ("a.md", "[c](recettes/c.md) ![f](photo.png) [x](cuisine/c.md)")])
+        let was = all_notes()
+        rename_to(mut e, "recettes/", "cuisine")
+        mends(mut e, 1)
+        assert asked_in(mut e, 100) == "recettes s'appelle maintenant cuisine : corriger 2 liens dans 2 notes ? (o)ui, (n)on"
+        agrees(mut e, 2)
+        assert held("/h/notes/a.md") == "[c](cuisine/c.md) ![f](photo.png) [x](cuisine/c.md)" && held("/h/notes/cuisine/c.md") == "[p](../cuisine/crepes.md) [i](../idees.md) ![f](../photo.png)"
+        rename_to(mut e, "photo.png", "vue")
+        agrees(mut e, 5)
+        assert e.note == "2 liens corrigés dans 2 notes" && held("/h/notes/cuisine/c.md").ends_with("![f](../vue.png)")
+        rename_to(mut e, "vue.png", "photo")
+        agrees(mut e, 9)
+        // The link that led nowhere leads there now: it is one of them from now on.
+        rename_to(mut e, "cuisine/", "recettes")
+        agrees(mut e, 13)
+        assert all_notes() == was.replace("[x](cuisine/c.md)", "[x](recettes/c.md)")
+    }
+}
+
+test "after another name what comes under the hand is told, and the menu keeps it" {
+    provide { std.sys.MemFs } {
+        let e = with_notes(SELF)
+        rename_to(mut e, "japon.md", "tokyo")
+        e.key('o', 0)
+        mends(mut e, 1)
+        assert e.prompt is .None && e.note == "3 notes mènent encore à l'ancien nom de tokyo.md" && body(e).starts_with("o#")
+        assert e.mend_item() is .Some(it) && it.name == "Corriger les liens vers tokyo.md"
+        e.prefs.english = true
+        assert e.mend_told(e.mend) == "3 notes still lead to the old name of tokyo.md"
+        e.prefs.english = false
+        e.key(' ', CTRL)
+        e.key(terminal.KEY_ENTER, 0)
+        mends(mut e, 2)
+        assert e.note == "4 liens corrigés dans 3 notes" && held("/h/notes/a.md") == "[japon](tokyo.md) et [j](tokyo#nara)"
+        put("/h/notes/recettes/c.md", "[p](../recettes/crepes.md)")
+        rename_to(mut e, "recettes/", "cuisine")
+        e.key('o', 0)
+        mends(mut e, 3)
+        assert e.note == "1 note a des liens à corriger depuis que cuisine a changé de nom" && e.mend_item() is .Some(row) && row.name == "Corriger les liens de cuisine"
+        e.prefs.english = true
+        assert e.mend_told(e.mend) == "1 note has links to update since cuisine was renamed"
+    }
+}
+
+test "the open note with another name keeps its text until the yes, then takes it with one Ctrl+Z" {
+    provide { std.sys.MemFs } {
+        for dirty in [false, true] {
+            let e = with_notes(SELF)
+            open_from(mut e, "/h/notes/japon.md")
+            if dirty { e.key('é', 0) }
+            let was = body(e)
+            rename_to(mut e, "japon.md", "tokyo")
+            assert e.path == "/h/notes/tokyo.md" && body(e) == was && e.is_unsaved() == dirty
+            agrees(mut e, 1)
+            assert e.note == "4 liens corrigés dans 3 notes" && body(e) == was.replace("japon", "tokyo") && e.is_unsaved() == dirty
+            assert held("/h/notes/tokyo.md") == "[moi](tokyo.md#nara) [i](idees.md)" && !looks(mut e, 10) && !looks(mut e, 20)
+            e.key('z', CTRL)
+            assert body(e) == was && e.is_unsaved()
+            std.sys.Fs.remove_tree("/h")?
+        }
+    }
+}
+
+test "the copy that a crash left of a note with another name follows too" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let e = with_notes([("japon.md", "rien")])
+        open_from(mut e, "/h/notes/japon.md")
+        write_keys(mut e, "[moi](japon.md) ")
+        let k = Keeper.new()
+        let _ = e.pump_copy(mut k, 1)
+        let _ = e.pump_copy(mut k, 90_000_000_000)
+        k.free()
+        Keeper.leave(move k, Editor.new("", "", 80, 24))
+        let f = shown_panel()
+        rename_to(mut f, "japon.md", "tokyo")
+        agrees(mut f, 1)
+        assert f.note == "1 lien corrigé dans 1 note"
+        open_from(mut f, "/h/notes/tokyo.md")
+        let n = Keeper.new()
+        assert n.recover(mut f) && body(f) == "[moi](tokyo.md) rien"
+        Keeper.leave(move n, f)
+    }
+}
+
+test "a change of capitals on the real disk is asked about where the links break, and only there" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-capitales")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let top = slashed(std.sys.Fs.resolve(temp.path())?)
+        std.sys.Fs.make_dir_all("$top/n/projet")?
+        std.sys.write_text("$top/n/japon.md", "[moi](japon.md)")?
+        std.sys.write_text("$top/n/projet/b.md", "[j](../japon) [b](../projet/b.md)")?
+        let loose = is_there("$top/n/JAPON.md")
+        let e = Editor.open_in_window("$top/n")?
+        e.in_window = true
+        e.home = "$top/vrai"
+        let _ = rows_of(mut e, 100, 24)
+        e.start_side()
+        for (name, to, links) in [("japon.md", "Japon", 2u64), ("projet/", "Projet", 1)] {
+            rename_to(mut e, name, to)
+            mends(mut e, 1)
+            assert (e.prompt is .Mend) == !loose && (loose || e.mend_question(200).contains(" $links lien"))
+            if !loose { agrees(mut e, 2) }
+        }
+        assert std.sys.Fs.read_text("$top/n/Japon.md")? == (if loose { "[moi](japon.md)" } else { "[moi](Japon.md)" })
+        assert std.sys.Fs.read_text("$top/n/Projet/b.md")? == (if loose { "[j](../japon) [b](../projet/b.md)" } else { "[j](../Japon) [b](../Projet/b.md)" })
+        // Another name, for links in other letters too.
+        std.sys.write_text("$top/n/a.md", "[j](JAPON.md) [k](Japon.md)")?
+        rename_to(mut e, "Japon.md", "tokyo")
+        agrees(mut e, 5)
+        assert std.sys.Fs.read_text("$top/n/a.md")? == (if loose { "[j](tokyo.md) [k](tokyo.md)" } else { "[j](JAPON.md) [k](tokyo.md)" })
     }
 }

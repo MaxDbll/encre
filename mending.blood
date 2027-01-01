@@ -14,6 +14,8 @@ struct Moved {
     real_root: str,
     /// Whether the disk takes `A.md` for `a.md`.
     loose: bool,
+    /// And whether it takes an accent as a letter of its own for the one in its letter.
+    plain: bool,
     /// Whether it only took another name, in the same folder.
     named: bool,
     /// The names that an address to what moved has: its own, and those of the links of the disk that led to it.
@@ -33,13 +35,13 @@ struct Moved {
 }
 
 /// What is left of `path` after the folder `base`, empty for this very one. `None` when it is not in it.
-priv fn rest_of(base: str, path: str, loose: bool) -> Option<str> {
+fn rest_of(base: str, path: str, loose: bool, plain: bool = false) -> Option<str> {
     if path == base { return .Some("") }
     if is_under(base, path) { return .Some(path[base.len() + if base.ends_with("/") { 0 } else { 1 }..path.len()].clone()) }
     if !loose { return .None }
     let (a, b) = (base.split("/"), path.split("/"))
     if b.len() < a.len() { return .None }
-    for i in 0..a.len() { if !std.text.eq_fold(a[i], b[i]) { return .None } }
+    for i in 0..a.len() { if !is_same_name(a[i], b[i], plain) { return .None } }
     .Some(std.text.join(b.slice(a.len(), b.len()), "/"))
 }
 
@@ -62,7 +64,16 @@ priv fn is_loose(path: str) -> bool needs { std.sys.Fs } {
     let (folder, name) = parts_of(path)
     let other = if name.lower() != name { name.lower() } else { std.text.upper(name) }
     if other == name { return on_windows() || std.os.macos() }
-    real_at(joined(folder, other)).is_some() && !has_name(folder, other)
+    // Two files have both, and Linux may leave one its old capitals.
+    real_at(joined(folder, other)).is_some() && !(has_name(folder, other) && has_name(folder, name))
+}
+
+/// Whether the disk finds `path`, which it does not mind the capitals of, by its name with each accent apart.
+priv fn is_plain(path: str) -> bool needs { std.sys.Fs } {
+    let (folder, name) = parts_of(path)
+    let other = spelled(name)
+    if other == name.lower() { return std.os.macos() }
+    is_loose(path) && real_at(joined(folder, other)).is_some()
 }
 
 /// What is known of it once it has gone `from` a place `to` another. Both folders are there.
@@ -74,7 +85,7 @@ fn Moved.new(from: str, to: str, root: str) -> Option<Moved> needs { std.sys.Fs 
     let .Some(real_root) = real_at(root) else { return .None }
     let v = Moved {
         from: from.clone(), to: to.clone(), real_from: joined(holder, old), real_to: joined(folder, new),
-        root: root.clone(), real_root, loose: is_loose(to), named: is_renamed(from, to), names: [],
+        root: root.clone(), real_root, loose: is_loose(to), plain: is_plain(to), named: is_renamed(from, to), names: [],
     }
     v.add_name(old)
     .Some(v)
@@ -122,8 +133,8 @@ priv fn spelled(name: str) -> str {
     out
 }
 
-/// Whether two names are the same for a disk that minds neither capitals nor how an accent is written.
-fn is_same_name(a: str, b: str) -> bool { spelled(a) == spelled(b) }
+/// Whether two names are the same for a disk that does not mind capitals, nor with `plain` how an accent is written.
+fn is_same_name(a: str, b: str, plain: bool) -> bool { std.text.eq_fold(a, b) || (plain && !(is_ascii(a) && is_ascii(b)) && spelled(a) == spelled(b)) }
 
 /// Goes to the notes of `folder`, a path of the panel.
 fn Moved.enter(mut v: Moved, folder: str) needs { std.sys.Fs } {
@@ -132,7 +143,7 @@ fn Moved.enter(mut v: Moved, folder: str) needs { std.sys.Fs } {
     v.was = folder.clone()
     v.inside = false
     if rest_of(v.to, folder, false) is .Some(rest) { v.was = in_folder(v.from, rest); v.inside = true }
-    else if rest_of(v.real_to, v.real_own, v.loose) is .Some(rest) { v.was = in_folder(v.real_from, rest); v.inside = true }
+    else if rest_of(v.real_to, v.real_own, v.loose, v.plain) is .Some(rest) { v.was = in_folder(v.real_from, rest); v.inside = true }
 }
 
 /// Whether a text may have an address that no longer leads where it did. It costs little, and misses none.
@@ -164,12 +175,12 @@ priv fn Moved.real(mut v: Moved, path: str) -> Option<str> needs { std.sys.Fs } 
 /// Whether `name` in `holder`, a folder as it was, is what moved.
 fn Moved.is_it(v: Moved, holder: str, name: str) -> bool needs { std.sys.Fs } {
     let (folder, old) = parts_of(v.real_from)
-    if rest_of(folder, holder, v.loose) != .Some("") { return false }
-    if name == old || (v.loose && std.text.eq_fold(name, old)) { return true }
+    if rest_of(folder, holder, v.loose, v.plain) != .Some("") { return false }
+    if name == old || (v.loose && is_same_name(name, old, v.plain)) { return true }
     if !v.loose || is_ascii(name) { return false }
-    // An accent may be a letter of its own: the disk tells, where the name is now. It no longer can for another name.
+    // The disk knows more letters, where the name is now. It no longer tells for another one.
     let (now, new) = parts_of(v.real_to)
-    if !std.text.eq_fold(new, old) { return !on_windows() && is_same_name(name, old) }
+    if !is_same_name(new, old, v.plain) { return false }
     try { let id = std.sys.Fs.stat(joined(now, name))?.file_id(); id.is_some() && id == std.sys.Fs.stat(v.real_to)?.file_id() } catch { _ => false }
 }
 
@@ -189,9 +200,9 @@ priv fn Moved.look_back(mut v: Moved, path: str, deep: u64) -> Option<str> needs
     let place = joined(holder, name)
     let now = place.clone()
     if v.is_it(holder, name) { place = v.real_from.clone(); now = v.real_to.clone() }
-    else if rest_of(v.real_from, place, v.loose) is .Some(rest) { now = in_folder(v.real_to, rest) }
+    else if rest_of(v.real_from, place, v.loose, v.plain) is .Some(rest) { now = in_folder(v.real_to, rest) }
     // Its new name was free.
-    else if rest_of(v.real_to, place, v.loose).is_some() { return .None }
+    else if rest_of(v.real_to, place, v.loose, v.plain).is_some() { return .None }
     let kind = (std.sys.Fs.stat(now) catch { _ => return .None }).kind
     if kind != .Symlink { return .Some(place) }
     let way = slashed(std.sys.Fs.read_link(now) catch { _ => return .None })
@@ -224,7 +235,7 @@ priv fn Moved.leads(mut v: Moved, path: str, picture: bool) -> Option<str> needs
     if v.real(plain) is .Some(there) { .Some(there) } else { v.real("$plain.md") }
 }
 
-priv fn Moved.same(v: Moved, a: Option<str>, b: str) -> bool { a is .Some(path) && rest_of(b, path, v.loose) == .Some("") }
+priv fn Moved.same(v: Moved, a: Option<str>, b: str) -> bool { a is .Some(path) && rest_of(b, path, v.loose, v.plain) == .Some("") }
 
 /// `path` with the new name where it had the old one, and nothing else of it changed: it comes back as it was with the
 /// name. `bare` when its last name goes without `.md`, and `short` to keep it so.
@@ -252,7 +263,7 @@ fn Moved.way(mut v: Moved, path: str, picture: bool) -> Option<str> needs { std.
     if v.only is .Some(list) && !list.contains(path) { return .None }
     if !v.has_sign(path) { return .None }
     let .Some((before, bare)) = v.led_by(path, picture) else { return .None }
-    let went = rest_of(v.real_from, before, v.loose)
+    let went = rest_of(v.real_from, before, v.loose, v.plain)
     let goal = if went is .Some(rest) { in_folder(v.real_to, rest) } else { before.clone() }
     if v.same(v.leads(path, picture), goal) { return .None }
     if v.named {
@@ -263,7 +274,7 @@ fn Moved.way(mut v: Moved, path: str, picture: bool) -> Option<str> needs { std.
     }
     // First as it is written, then by the way of the panel, then without links of the disk.
     let near = "${tidy(joined(v.was, path))}${if bare { ".md" } else { "" }}"
-    if rest_of(v.from, near, v.loose) is .Some(rest) { near = in_folder(v.to, rest) }
+    if rest_of(v.from, near, v.loose, v.plain) is .Some(rest) { near = in_folder(v.to, rest) }
     let shown = if went is .Some(rest) { in_folder(v.to, rest) } else if rest_of(v.real_root, goal, false) is .Some(rest) { in_folder(v.root, rest) } else { goal.clone() }
     for (base, place) in [(v.own.clone(), near), (v.own.clone(), shown), (v.real_own.clone(), goal.clone())] {
         let way = between(base, place)
@@ -284,7 +295,7 @@ fn Moved.seek_link(mut v: Moved, path: str) needs { std.sys.Fs } {
     let (folder, name) = parts_of(path)
     v.enter(folder)
     let .Some(before) = v.led(joined(v.was, name), 0) else { return }
-    let goal = if rest_of(v.real_from, before, v.loose) is .Some(rest) { in_folder(v.real_to, rest) } else { before.clone() }
+    let goal = if rest_of(v.real_from, before, v.loose, v.plain) is .Some(rest) { in_folder(v.real_to, rest) } else { before.clone() }
     if !v.same(v.real(path), goal) { v.add_name(name) }
 }
 
