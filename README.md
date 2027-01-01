@@ -133,6 +133,8 @@ One click opens a file, or unfolds a folder in place. encre first asks what to d
 
 A right click on a file or a folder renames it, moves it to the bin, or makes a new document or a new folder there; the + at the top makes a document in the folder shown. After F4, the keys are N for a document, Shift+N for a folder, R and Delete (or ⌫ on macOS). The name is typed in the list: Enter accepts it and Escape gives it up. A new document gets `.md` unless you write another extension. encre never writes over a name that exists. When you rename the open file, or a folder it is in, the window follows it, with its unsaved changes. Links to it in other notes stay as they are.
 
+Drag a file or a folder onto a folder to move it there, onto a file to put it beside that one, or onto the name at the top or the empty part to put it in the folder shown. The folder that would take it stands out. One that is folded unfolds when you wait on it, and the list scrolls near its ends. Escape or the right button gives up. The open text follows, with its unsaved changes. Its pictures and links stay as they are written, as when you save under another name: those with a path from its old folder may need a new one. Nothing goes to another disk, or over a name that exists. To undo a move, drag it back.
+
 encre asks before the bin, and never deletes for good. A folder goes there whole, with all that is in it, and the question tells how many files that is; when the bin cannot take it, all stays in its place. A link to a folder goes alone. Your home folder, the bin, the folders that hold them and the folder that the panel shows stay as they are.
 
 Drag its right edge, which shows a line under the mouse, to make it wider or narrower, from 14 columns to half of the window. encre keeps that width; a double click on the edge gives the usual one back.
@@ -390,7 +392,7 @@ To release a version, change its number in `package.blood`, `desktop/package.blo
 | `editor.blood` | the state, edits, keys and mouse |
 | `screen.blood` | cutting lines into rows, and drawing |
 | `files.blood` | opening, saving, folders and recent files |
-| `side.blood`, `desktop/side.blood` | the panel of the folder, and its drawing in the window |
+| `side.blood`, `desktop/side.blood`, `desktop/drag.blood` | the panel of the folder, its drawing in the window, and what one drags there |
 | `unsaved.blood` | the copies of what is not saved |
 | `disk.blood` | the open file changed by another program |
 | `menus.blood` | the menu bar, the lists and the page of shortcuts |
