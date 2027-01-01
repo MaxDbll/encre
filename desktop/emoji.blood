@@ -1,4 +1,4 @@
-/// The emoji in their colours, on Linux. The library draws in one colour only: encre has `pango-view`
+/// The emoji in their colours, on Linux. The library cannot read every colour font: encre has `pango-view`
 /// draw them in the background, several at once, and keeps them side by side in one picture.
 namespace encre_desktop
 
