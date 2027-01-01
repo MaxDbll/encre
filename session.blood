@@ -43,11 +43,14 @@ pub fn set_up(mut e: Editor) needs { Win, std.sys.Env, std.sys.Fs } {
         e.home = slashed(std.sys.home_dir() ?? "")
         if std.sys.state_dir() is .Some(folder) { e.recents_file = "${slashed(folder)}/encre/recents" }
         if std.sys.config_dir() is .Some(folder) { e.config_file = "${slashed(folder)}/encre/config" }
+        e.bin = "${slashed(std.sys.Env.var("SystemDrive") ?? "C:")}/$$Recycle.Bin"
         e.prefs.english = !win_in_french()
         e.read_config()
         return
     }
     e.home = std.sys.Env.var("HOME") ?? ""
+    let data = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    if !e.home.is_empty() { e.bin = if std.os.macos() { "${e.home}/.Trash" } else if data.starts_with("/") { "$data/Trash" } else { "${e.home}/.local/share/Trash" } }
     let state = std.sys.Env.var("XDG_STATE_HOME") ?? ""
     if state.is_empty() && !e.home.is_empty() { state = "${e.home}/.local/state" }
     if !state.is_empty() { e.recents_file = "$state/encre/recents" }

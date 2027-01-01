@@ -328,7 +328,7 @@ fn Editor.side_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
     if code == terminal.KEY_ENTER { e.take_side(i); return true }
     let bins = code == terminal.KEY_DELETE || (e.on_mac && code == terminal.KEY_BACKSPACE)
     if bins || is_either(code, 'r') {
-        if it.folder { e.note = e.t("Seulement pour un fichier", "Only for a file") } else if bins { e.ask_bin(it.path) } else { e.ask_rename(it.path) }
+        if bins { e.ask_bin(it.path) } else { e.ask_rename(it.path) }
         return true
     }
     if code == terminal.KEY_UP { e.side.pick = i.saturating_sub(1) }
@@ -387,18 +387,22 @@ fn Editor.open_side_menu(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs }
         e.drop_name()
         e.next = .None
     }
-    let list: Vec<Item> = []
+    let own: Vec<Item> = []
     let folder = e.side.folder.clone()
+    let dir = true
     if under is .Some(path) && e.row_at(path) is .Some(i) {
         e.side.pick = i
         folder = e.new_place()
-        if !e.side.rows[i].folder {
-            list.push(Item { name: e.t("Renommer", "Rename"), hint: "R", words: "", act: RENAME_FILE, path: path.clone() })
-            list.push(Item { name: e.t("Mettre à la corbeille", "Move to the bin"), hint: if e.on_mac { "⌫" } else { e.t("Suppr", "Delete") }, words: "", act: BIN_FILE, path: path.clone() })
-        }
+        dir = e.side.rows[i].folder
+        own.push(Item { name: e.t("Renommer", "Rename"), hint: "R", words: "", act: RENAME_FILE, path: path.clone() })
+        own.push(Item { name: e.t("Mettre à la corbeille", "Move to the bin"), hint: if e.on_mac { "⌫" } else { e.t("Suppr", "Delete") }, words: "", act: BIN_FILE, path })
     }
-    list.push(Item { name: e.t("Nouveau document", "New document"), hint: "N", words: "", act: NEW_FILE, path: folder.clone() })
-    list.push(Item { name: e.t("Nouveau dossier", "New folder"), hint: e.keys(e.t("Maj N", "Shift N")), words: "", act: NEW_FOLDER, path: folder })
+    let list: Vec<Item> = [
+        Item { name: e.t("Nouveau document", "New document"), hint: "N", words: "", act: NEW_FILE, path: folder.clone() },
+        Item { name: e.t("Nouveau dossier", "New folder"), hint: e.keys(e.t("Maj N", "Shift N")), words: "", act: NEW_FOLDER, path: folder },
+    ]
+    // First what one most often does there: a folder gets new ones.
+    if dir { list.append_move(own) } else { own.append_move(list); list = own }
     e.open_menu(.Shelf { col, row }, move list, 0)
 }
 
@@ -417,6 +421,23 @@ fn Editor.do_in_side(mut e: Editor, it: Item) needs { std.sys.Fs } {
 priv fn Editor.pick_shows(e: Editor) -> bool {
     if e.side_has_keys() || e.prompt is .Bin { .. } { return true }
     e.menu is .Some(m) && m.kind is .Shelf { .. } && m.list[0].path == e.picked_path()
+}
+
+/// Why a folder has to stay as it is, `None` when it may go: it is, or holds, the one that the panel shows, the
+/// user's own or the bin. A link to one of them is only a link.
+priv fn Editor.folder_fault(e: Editor, path: str) -> Option<str> needs { std.sys.Fs } {
+    let link = (std.sys.Fs.stat(path) catch { _ => return .None }).kind == .Symlink
+    let real = std.sys.Fs.resolve(path) catch { _ => path.clone() }
+    for (place, why) in [
+        (e.home.clone(), e.t("Ton dossier personnel, ou celui qui le contient, reste comme il est", "Your home folder, or one that holds it, stays as it is")),
+        (e.bin.clone(), e.t("La corbeille, ou le dossier qui la contient, reste comme elle est", "The bin, or a folder that holds it, stays as it is")),
+        (e.side.folder.clone(), e.t("Le dossier que montre le panneau reste comme il est", "The folder that the panel shows stays as it is")),
+    ] {
+        if place.is_empty() { continue }
+        let there = std.sys.Fs.resolve(place) catch { _ => place.clone() }
+        if place == path || is_under(path, place) || (!link && (there == real || is_under(slashed(real), slashed(there)))) { return .Some(why.clone()) }
+    }
+    .None
 }
 
 // --- A name in the list ---
@@ -499,15 +520,17 @@ fn Editor.ask_new(mut e: Editor, folder: str, dir: bool) needs { std.sys.Fs } {
     let _ = e.reread_side()
 }
 
-/// Makes a field of the name of a file, selected without its extension.
-priv fn Editor.ask_rename(mut e: Editor, path: str) {
+/// Makes a field of the name of a file, selected without its extension, or of a folder, which has none.
+priv fn Editor.ask_rename(mut e: Editor, path: str) needs { std.sys.Fs } {
     let name = std.path.file_name(path) catch { _ => return }
     let folder = above(path) catch { _ => return }
     e.drop_name()
-    if e.row_at(path) is .None { return }
-    let ext = kind_of(name)
+    let .Some(i) = e.row_at(path) else { return }
+    let dir = e.side.rows[i].folder
+    if dir && e.folder_fault(path) is .Some(why) { e.note = why; return }
+    let ext = if dir { "" } else { kind_of(name) }
     let end = if ext.is_empty() { name.len() } else { name.len() - ext.len() - 1 }
-    e.side.field = .Some(NameField { path: path.clone(), folder, dir: false, text: name, at: end, back: path.clone(), keys: e.side.keys })
+    e.side.field = .Some(NameField { path: path.clone(), folder, dir, text: name, at: end, back: path.clone(), keys: e.side.keys })
     e.side.keys = true
     e.pick_path(path)
     e.show_pick()
@@ -626,11 +649,12 @@ priv fn Editor.take_name(mut e: Editor) needs { std.sys.Fs } {
         e.leave(.Create { path: to })
         return
     }
+    let rest: Option<str> = if f.dir { e.rest_in(f.path) } else { .None }
     try { move_file(f.path, to)? } catch {
-        error => { e.refuse(if error.kind == .Exists { e.taken(name) } else { e.t("Impossible de renommer : ${error.kind.message()}", "Could not rename: ${error.kind.message()}") }); return },
+        error => { if is_gone(f.path) { e.drop_name(); e.tell_gone(f.path) } else { e.refuse(if error.kind == .Exists { e.taken(name) } else { e.t("Impossible de renommer : ${error.kind.message()}", "Could not rename: ${error.kind.message()}") }) }; return },
     }
     e.drop_name()
-    e.file_moved(f.path, to)
+    if f.dir { e.folder_moved(f.path, to, rest) } else { e.file_moved(f.path, to) }
     let _ = e.reread_side()
     e.pick_path(to)
     e.show_pick()

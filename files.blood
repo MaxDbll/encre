@@ -103,6 +103,8 @@ priv fn Editor.write(mut e: Editor) -> Option<bool> needs { std.sys.Fs } fails {
             match e.before_writing(now) { .Write => {}, .Taken => return .Some(false), .Asked => return .None }
         }
     }
+    // A file that is gone may have gone with its folder: both are put back.
+    if !there && e.disk.is_some() { std.sys.Fs.make_dir_all(above(target) catch { _ => "." }) catch { _ => {} } }
     e.renew_contents()
     let left = false
     let done = false
@@ -229,6 +231,7 @@ fn Editor.become(mut e: Editor, move n: Editor) {
     n.seek_root_last = std.mem.take(mut e.seek_root_last)
     n.seek_last = std.mem.take(mut e.seek_last)
     n.home = e.home.clone()
+    n.bin = e.bin.clone()
     n.pictures_from = e.pictures_from.clone()
     n.prefs = e.prefs.clone()
     n.config_file = e.config_file.clone()
@@ -252,18 +255,22 @@ fn has_name(folder: str, name: str) -> bool needs { std.sys.Fs } {
     false
 }
 
-/// Gives a file a name that is free, never the one of another file.
+/// Gives a file or a folder a name that is free, never the one of another.
 fn move_file(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let old = std.path.file_name(from) catch { _ => fail std.sys.io(.Invalid, from) }
     let new = std.path.file_name(to) catch { _ => fail std.sys.io(.Invalid, to) }
-    let link = false
+    let kind: std.sys.FileKind = .File
     for d in std.sys.Fs.list(above(from) catch { _ => fail std.sys.io(.Invalid, from) })? {
         if d.name == new { fail std.sys.io(.Exists, to) }
-        if d.name == old { link = d.kind == .Symlink }
+        if d.name == old { kind = d.kind }
     }
-    if !link { move_picture(from, to)?; return }
-    // macOS would follow the link and move the file it leads to.
-    if std.sys.Fs.exists(to)? { fail std.sys.io(.Exists, to) }
+    if kind != .Dir && kind != .Symlink { move_picture(from, to)?; return }
+    // A folder has one name only, and for a link macOS would move the file it leads to. Where the disk does not
+    // tell capitals apart, the new name may be this very folder.
+    if std.sys.Fs.exists(to)? {
+        let own = std.sys.Fs.stat(from)?.file_id()
+        if from.lower() != to.lower() || own.is_none() || own != std.sys.Fs.stat(to)?.file_id() { fail std.sys.io(.Exists, to) }
+    }
     std.sys.Fs.rename(from, to)?
 }
 
@@ -304,6 +311,85 @@ fn Editor.file_moved(mut e: Editor, from: str, to: str) needs { std.sys.Fs } {
     if found { e.recents = list; e.write_recents() }
 }
 
+/// What is left of the path of the open file after the folder `path`, when it is in it, even by another way.
+fn Editor.rest_in(e: Editor, path: str) -> Option<str> needs { std.sys.Fs } {
+    if e.path.is_empty() { return .None }
+    let all = e.full.len()
+    if is_under(path, e.full) { return .Some(e.full[path.len() + 1..all].clone()) }
+    let name = std.path.file_name(path) catch { _ => return .None }
+    let holder = std.sys.Fs.resolve(above(path) catch { _ => return .None }) catch { _ => return .None }
+    // By another way to the folder.
+    let up = e.full.clone()
+    while up != top_of(up) {
+        up = above(up) catch { _ => break }
+        if (std.path.file_name(up) catch { _ => break }) != name { continue }
+        let there = std.sys.Fs.resolve(above(up) catch { _ => break }) catch { _ => continue }
+        if there == holder { return .Some(e.full[up.len() + 1..all].clone()) }
+    }
+    // By a link that leads somewhere in it.
+    let own = std.sys.Fs.resolve(above(e.full) catch { _ => return .None }) catch { _ => return .None }
+    let place = joined(slashed(holder), name)
+    let real = joined(slashed(own), std.path.file_name(e.full) catch { _ => return .None })
+    if is_under(place, real) { .Some(real[place.len() + 1..real.len()].clone()) } else { .None }
+}
+
+/// Where `path` is once `from` is `to`, `None` when it is not concerned.
+fn moved_path(from: str, to: str, path: str) -> Option<str> {
+    if path == from { .Some(to.clone()) } else if is_under(from, path) { .Some("$to${path[from.len()..path.len()]}") } else { .None }
+}
+
+/// A folder that goes from `from` to `to`, and the open file from `was` to `now`: by another way, it is not under `from`.
+priv struct Move { from: str, to: str, was: str, now: str }
+
+/// Where `path` is then.
+priv fn Move.at(m: Move, path: str) -> str { if path == m.was { m.now.clone() } else { moved_path(m.from, m.to, path) ?? path.clone() } }
+
+/// The folder `from` is now `to`, beside it: what knows it or something in it by its path follows. `rest` tells
+/// where the open file is in it.
+fn Editor.folder_moved(mut e: Editor, from: str, to: str, rest: Option<str>) needs { std.sys.Fs } {
+    let was = e.full.clone()
+    let m = if rest is .Some(r) { Move { from: from.clone(), to: to.clone(), was, now: joined(to, r) } } else { Move { from: from.clone(), to: to.clone(), was: from.clone(), now: to.clone() } }
+    for i in 0..e.beside.len() {
+        e.beside[i].full = m.at(e.beside[i].full)
+        e.beside[i].path = m.at(e.beside[i].path)
+    }
+    e.remembered = m.at(e.remembered)
+    e.chosen = m.at(e.chosen)
+    e.folder = m.at(e.folder)
+    e.name_root = m.at(e.name_root)
+    e.pictures_from = m.at(e.pictures_from)
+    e.seek_root_last = m.at(e.seek_root_last)
+    if e.seek_last.clone() is .Some(hit) { e.seek_last = .Some(SeekPlace { path: m.at(hit.path), at: hit.at, needle: hit.needle }) }
+    e.side.open = e.side.open.map(|p| m.at(p))
+    e.move_copies(from, to)
+    e.read_recents()
+    let list: Vec<Recent> = []
+    for r in e.recents {
+        let now = m.at(r.path)
+        // What the new name had before is gone.
+        if (now == r.path && is_under(to, now)) || list.any(|l| l.path == now) { continue }
+        list.push(Recent { path: now, at: r.at })
+    }
+    let told = list.len() != e.recents.len()
+    for i in 0..list.len() { if list[i].path != e.recents[i].path { told = true } }
+    if told { e.recents = list; e.write_recents() }
+    let folders = e.recent_folders()
+    let left: Vec<RecentFolder> = []
+    for f in folders {
+        let now = m.at(f.path)
+        let twice = false
+        for i in 0..left.len() { if left[i].path == now { twice = true; if f.base { left[i].base = true } } }
+        if !twice { left.push(RecentFolder { path: now, base: f.base }) }
+    }
+    if left != folders { e.write_folders(left) }
+    if rest is .Some(r) {
+        e.full = joined(to, r)
+        e.moved = true
+    }
+    // The folder encre was started from may be the one that moved.
+    if !e.path.is_empty() { e.path = e.full.clone() }
+}
+
 /// Takes a file that is gone out of the recent ones.
 fn Editor.forget_file(mut e: Editor, path: str) needs { std.sys.Fs } {
     let own = if e.is_file(path) { e.full.clone() } else { path.clone() }
@@ -330,20 +416,22 @@ pub fn Keeper.follow(mut k: Keeper, mut e: Editor) needs { std.sys.Fs, std.sys.C
     if (k.there || !e.is_unsaved()) && k.file != old { std.sys.Fs.remove(old) catch { _ => {} } }
 }
 
-/// The same for the copies that a crash left of a file which is not open.
+/// The same for the copies that a crash left of files which are not open: `from`, or those in it.
 priv fn Editor.move_copies(e: Editor, from: str, to: str) needs { std.sys.Fs } {
     let .Some(folder) = e.copies() else { return }
-    let mine = copy_of(from)
+    let nameless = copy_of(tidy(""))
+    // The name of a copy tells its file, but not the folder of this one.
+    let all = is_folder(to)
     for d in std.sys.Fs.list(folder) catch { _ => return } {
-        if !is_copy(d.name) || !(d.name.starts_with(mine) || d.name.starts_with(copy_of(tidy("")))) { continue }
+        if !is_copy(d.name) || !(all || d.name.starts_with(copy_of(from)) || d.name.starts_with(nameless)) { continue }
         let file = "$folder/${d.name}"
         // Another window still has it.
         let got = std.sys.Fs.try_lock_path(file) catch { _ => continue }
         if move got is .Some(lock) {
-            if read_copy(file) is .Some(c) && c.path == from {
+            if read_copy(file) is .Some(c) && moved_path(from, to, c.path) is .Some(now) {
                 let pics = (std.sys.Fs.read_text(file) catch { _ => "" }).starts_with(WITH_PICTURES)
-                let next = if d.name.starts_with(mine) { "$folder/${copy_of(to)}${time_of(d.name)}" } else { file.clone() }
-                let text = "${if pics { WITH_PICTURES } else { "encre 1" }}\n${c.at.line} ${c.at.col} ${c.modified} ${c.len} ${to.len()}\n${c.ext}\n$to\n${c.text}"
+                let next = if d.name.starts_with(nameless) { file.clone() } else { "$folder/${copy_of(now)}${time_of(d.name)}" }
+                let text = "${if pics { WITH_PICTURES } else { "encre 1" }}\n${c.at.line} ${c.at.col} ${c.modified} ${c.len} ${now.len()}\n${c.ext}\n$now\n${c.text}"
                 try { write_file(next, text, 0o600)?; if next != file { std.sys.Fs.remove(file)? } } catch { _ => {} }
             }
             std.sys.Fs.Lock.release(move lock)
@@ -663,6 +751,10 @@ priv fn Editor.note_folder(e: Editor, new: RecentFolder) needs { std.sys.Fs } {
         let _ = list.remove(out) catch { _ => return }
     }
     if list == was { return }
+    e.write_folders(list)
+}
+
+priv fn Editor.write_folders(e: Editor, list: Vec<RecentFolder>) needs { std.sys.Fs } {
     let text = ""
     for f in list { text.push("${if f.base { "* " } else { "" }}${f.path}\n") }
     write_list(e.beside_recents("folders"), text)

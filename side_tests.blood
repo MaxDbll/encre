@@ -1063,15 +1063,10 @@ test "r renames in place, with the name selected without its extension" {
             write_keys(mut e, "$typed\n")
             assert held("/h/notes/$name") == "du pain" && naming(e) == "" && shelf_text(e).contains(">$name")
         }
-        // The same name changes nothing, and a folder has none of this.
+        // The same name changes nothing.
         e.key('r', 0)
         e.key(terminal.KEY_ENTER, 0)
         assert naming(e) == "" && e.note == "" && held("/h/notes/LISTE.txt") == "du pain"
-        e.key(terminal.KEY_HOME, 0)
-        for code in [terminal.KEY_DELETE, 'r'] {
-            e.key(code, 0)
-            assert naming(e) == "" && e.prompt is .None && e.note == "Seulement pour un fichier"
-        }
     }
 }
 
@@ -1097,12 +1092,12 @@ test "a name that cannot be is refused with its reason, and the field stays" {
             assert is_there("/h/notes/projet.md") && naming(e) == ""
             std.sys.Fs.remove("/h/notes/projet.md")?
         }
-        // What the disk refuses is told as well.
+        // So is a file that is gone.
         let e = panel()
         e.key('r', 0)
         std.sys.Fs.remove("/h/notes/idees.md")?
         write_keys(mut e, "z\n")
-        assert e.note.starts_with("Impossible de renommer : ") && naming(e) == "z|.md"
+        assert e.note == "~/notes/idees.md n'existe plus" && naming(e) == "" && !shelf_text(e).contains("idees")
     }
 }
 
@@ -1488,7 +1483,7 @@ test "the right button opens what can be done, on a row or beside, and opens no 
         assert e.menu.is_some()
         e.mouse(terminal.MOUSE_PRESS, 70, 15, 0, 1)
         assert e.menu is .None && body(e) == "# Idées\n\nun texte" && !shelf_text(e).contains(">")
-        assert right(mut e, "projet/") == "Nouveau document N, Nouveau dossier Maj N" && shelf_text(e).contains(">▸projet/")
+        assert right(mut e, "projet/") == "Nouveau document N, Nouveau dossier Maj N, Renommer R, Mettre à la corbeille Suppr" && shelf_text(e).contains(">▸projet/")
         e.key('n', 0)
         assert naming(e) == "|" && shelf_text(e).starts_with("~/notes ▾projet/  ▸plus/")
         e.key(terminal.KEY_ESCAPE, 0)
@@ -1549,5 +1544,232 @@ test "the question of the bin keeps its answers in sight" {
                 assert wide_of(ask) < room && ask.contains(if english { "(y)es, Escape" } else { "(o)ui, Échap" })
             }
         }
+    }
+}
+
+// --- Folders with another name ---
+
+/// Gives the folder `name` of the panel the name `to`.
+priv fn rename_to(mut e: Editor, name: str, to: str) needs { std.sys.Fs } {
+    let _ = right(mut e, name)
+    e.key('r', 0)
+    write_keys(mut e, "$to\n")
+}
+
+test "a folder is renamed in place, with its whole name selected, and stays as it was unfolded" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h/notes/v1.2")?
+        let e = panel()
+        click(mut e, "projet/")
+        click(mut e, "plus/")
+        e.key(F4, 0)
+        e.key(F4, 0)
+        e.key(terminal.KEY_HOME, 0)
+        assert shelf_text(e) == "~/notes >▾projet/ ▾plus/ loin.md plan.md ▸recettes/ ▸v1.2/ Courses.md [idees.md] photo.png"
+        e.key('r', 0)
+        assert naming(e) == "[projet]" && shelf_text(e).starts_with("~/notes ▾projet ▾plus/") && e.shelf() is .Some(s) && s.field is .Some(f) && f.col == 3
+        write_keys(mut e, "v2.0\n")
+        assert shelf_text(e) == "~/notes ▸recettes/ ▸v1.2/ >▾v2.0/ ▾plus/ loin.md plan.md Courses.md [idees.md] photo.png"
+        assert held("/h/notes/v2.0/plus/loin.md") == "loin" && !is_there("/h/notes/projet") && e.note == "" && e.path == "/h/notes/idees.md" && !e.moved
+        e.key(terminal.KEY_UP, 0)
+        e.key('R', terminal.MOD_SHIFT)
+        assert naming(e) == "[v1.2]"
+        // Never over a name that exists, be it a file's.
+        for name in ["recettes", "v2.0", "idees.md"] {
+            e.key('a', CTRL)
+            write_keys(mut e, "$name\n")
+            assert e.note == "Ce nom existe déjà : $name" && naming(e) == "$name|" && is_folder("/h/notes/v1.2")
+        }
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert held("/h/notes/recettes/crepes.md") == "du lait"
+        // Gone meanwhile.
+        e.key('r', 0)
+        std.sys.Fs.remove_tree("/h/notes/v1.2")?
+        write_keys(mut e, "v3\n")
+        assert e.note == "~/notes/v1.2 n'existe plus" && naming(e) == "" && !shelf_text(e).contains("v1.2")
+    }
+}
+
+test "the open text follows its folder, with its changes, its undo and all that knows it" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let e = notes(100)
+        open_from(mut e, "/h/notes/projet/plus/loin.md")
+        put("/h/state/recents", "0:2 /h/notes/projet/plus/loin.md\n0:3 /h/notes/projet/plan.md\n0:1 /h/notes/idees.md\n0:0 /h/notes/projets/a.md\n0:4 /h/notes/travail/vieux.md\n")
+        put("/h/state/folders", "* /h/notes/projet\n/h/notes/projet/plus\n/h/notes/projets\n")
+        e.side.folder = "/h/notes"
+        e.side.shown = true
+        e.side.open = ["/h/notes/projet", "/h/notes/projet/plus"]
+        let _ = e.reread_side()
+        write_keys(mut e, "x")
+        let k = Keeper.new()
+        let _ = e.pump_copy(mut k, 1)
+        let _ = e.pump_copy(mut k, 90_000_000_000)
+        assert k.there
+        e.remembered = "/h/notes/projet/plus/loin.md"
+        let (at, era) = (e.cur, e.era)
+        rename_to(mut e, "projet/", "travail")
+        k.follow(mut e)
+        assert e.path == "/h/notes/travail/plus/loin.md" && e.full == e.path && e.title() == "loin.md •" && body(e) == "xloin" && e.cur == at && e.era == era && e.is_unsaved() && !e.side.keys
+        assert shelf_text(e).contains("▾travail/ ▾plus/ [loin.md•] plan.md") && e.prompt is .None
+        // The recent files and folders, without what the name had before. A name that only starts the same stays.
+        assert held("/h/state/recents") == "0:2 /h/notes/travail/plus/loin.md\n0:3 /h/notes/travail/plan.md\n0:1 /h/notes/idees.md\n0:0 /h/notes/projets/a.md\n"
+        assert held("/h/state/folders") == "* /h/notes/travail\n/h/notes/travail/plus\n/h/notes/projets\n"
+        assert e.remembered == e.full
+        let left = copies_left()
+        assert left.len() == 1 && left[0].starts_with(copy_of("/h/notes/travail/plus/loin.md"))
+        // One save is enough, and nothing comes back under the old name.
+        e.key('s', CTRL)
+        assert e.note == "Enregistré" && held("/h/notes/travail/plus/loin.md") == "xloin" && !is_there("/h/notes/projet")
+        e.key('z', CTRL)
+        assert body(e) == "loin"
+        // The previous file is there too.
+        e.key('s', CTRL)
+        e.key(terminal.KEY_TAB, CTRL)
+        assert e.path == "/h/notes/travail/plan.md"
+        k.free()
+        Keeper.leave(move k, e)
+    }
+}
+
+test "the unsaved copies that a crash left in a folder follow it" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let e = notes(100)
+        open_from(mut e, "/h/notes/projet/plan.md")
+        write_keys(mut e, "x")
+        let k = Keeper.new()
+        let _ = e.pump_copy(mut k, 1)
+        let _ = e.pump_copy(mut k, 90_000_000_000)
+        assert k.there
+        k.free()
+        let f = panel()
+        rename_to(mut f, "projet/", "travail")
+        let left = copies_left()
+        assert !f.moved && left.len() == 1 && left[0].starts_with(copy_of("/h/notes/travail/plan.md"))
+        let g = in_window("/h/notes/travail/plan.md")
+        let j = Keeper.new()
+        assert j.recover(mut g) && body(g) == "xle plan"
+        g.done = true
+        Keeper.leave(move j, g)
+        Keeper.leave(move k, g)
+    }
+}
+
+test "the open text follows a folder that it knows by another way" {
+    provide { std.sys.MemFs } {
+        for (way, now) in [("/h/lien/projet/plus/loin.md", "/h/notes/travail/plus/loin.md"), ("/h/plus/loin.md", "/h/notes/travail/plus/loin.md"), ("/h/ailleurs/autre.md", "/h/ailleurs/autre.md")] {
+            let e = notes(100)
+            try { std.sys.Fs.symlink("/h/notes", "/h/lien")?; std.sys.Fs.symlink("/h/notes/projet/plus", "/h/plus")? } catch { _ => {} }
+            open_from(mut e, way)
+            assert e.path == way
+            e.side = SidePanel { shown: true, folder: "/h/notes" }
+            let _ = e.reread_side()
+            write_keys(mut e, "x")
+            rename_to(mut e, "projet/", "travail")
+            assert e.path == now && e.full == now && is_there(now)
+            e.key('s', CTRL)
+            assert e.note == "Enregistré" && held(now).starts_with("x")
+            std.sys.Fs.remove_tree("/h/notes/travail")?
+        }
+        // A link to a folder has a name of its own: the folder keeps its name.
+        let e = notes(100)
+        std.sys.Fs.symlink("/h/ailleurs", "/h/notes/raccourci")?
+        open_from(mut e, "/h/notes/raccourci/autre.md")
+        e.side = SidePanel { shown: true, folder: "/h/notes" }
+        let _ = e.reread_side()
+        rename_to(mut e, "raccourci/", "court")
+        assert e.path == "/h/notes/court/autre.md" && std.sys.Fs.read_link("/h/notes/court")? == "/h/ailleurs" && is_there("/h/ailleurs/autre.md")
+    }
+}
+
+test "pictures of the open text still show once its folder has another name" {
+    provide { std.sys.MemFs } {
+        let png = image.png_encode(image.Image { w: 100, h: 20, pixels: Vec.filled<u8>(8000, 9) })?
+        put("/h/notes/projet/vu.md", "vu\n\n![a](a.png)\n\n![b](b.png)\n\nfin")
+        for name in ["a", "b"] { std.sys.Fs.write("/h/notes/projet/$name.png", png.clone())? }
+        let e = notes(100)
+        open_from(mut e, "/h/notes/projet/vu.md")
+        e.cell_w = 10
+        e.cell_h = 20
+        let _ = rows_of(mut e, 100, 24)
+        // One is loaded before, and the other after.
+        assert e.wants_picture() && e.load_picture() is .Some(_)
+        e.side = SidePanel { shown: true, folder: "/h/notes" }
+        let _ = e.reread_side()
+        rename_to(mut e, "projet/", "travail")
+        let _ = rows_of(mut e, 100, 24)
+        while e.wants_picture() { assert e.load_picture() is .Some(_) }
+        assert e.pics.len() == 2 && e.pics[0].state == .Ready && e.pics[1].state == .Ready && body(e).starts_with("vu\n\n![a](a.png)")
+    }
+}
+
+test "the user's own folder, the bin and the folder of the panel keep their names" {
+    provide { std.sys.MemFs } {
+        for path in ["/u/h/notes/a.md", "/u/data/Trash/files/b.md"] { put(path, "a") }
+        for (folder, name, why) in [("/u", "h/", "Ton dossier personnel, ou celui qui le contient, reste comme il est"), ("/u", "data/", "La corbeille, ou le dossier qui la contient, reste comme elle est"),
+            ("/u/data", "Trash/", "La corbeille, ou le dossier qui la contient, reste comme elle est")] {
+            let e = in_window(folder)
+            e.home = "/u/h"
+            e.bin = "/u/data/Trash"
+            let _ = rows_of(mut e, 100, 24)
+            e.start_side()
+            let _ = right(mut e, name)
+            e.key('r', 0)
+            assert e.note == why && naming(e) == "" && e.menu is .None
+        }
+        // By a link that goes up, the panel shows its own folder in itself. The link can go.
+        std.sys.Fs.symlink("/u/h", "/u/h/notes/haut")?
+        let e = in_window("/u/h/notes")
+        e.home = "/v"
+        let _ = rows_of(mut e, 100, 24)
+        e.start_side()
+        click(mut e, "haut/")
+        let _ = right(mut e, "notes/")
+        e.key('r', 0)
+        assert e.note == "Le dossier que montre le panneau reste comme il est" && naming(e) == ""
+        rename_to(mut e, "haut/", "dessus")
+        assert e.note == "" && std.sys.Fs.read_link("/u/h/notes/dessus")? == "/u/h" && is_there("/u/h/notes/a.md")
+    }
+}
+
+test "another window with a file in the folder keeps its text, and its save puts both back" {
+    provide { std.sys.MemFs } {
+        let other = notes(100)
+        open_from(mut other, "/h/notes/projet/plus/loin.md")
+        write_keys(mut other, "x")
+        let e = panel()
+        rename_to(mut e, "projet/", "travail")
+        other.look_now()
+        let _ = other.pump_disk(10_000_000_000)
+        assert other.pump_disk(10_300_000_000).0 && other.note == "Le fichier n'est plus sur le disque. Ctrl+S le remet"
+        assert other.path == "/h/notes/projet/plus/loin.md" && body(other) == "xloin" && other.is_unsaved()
+        other.key('s', CTRL)
+        assert other.note == "Enregistré" && held("/h/notes/projet/plus/loin.md") == "xloin" && held("/h/notes/travail/plus/loin.md") == "loin"
+    }
+}
+
+test "a folder of the real disk takes a free name, and a change of capitals writes over nothing" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-folders")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let root = slashed(std.sys.Fs.resolve(temp.path())?)
+        std.sys.Fs.make_dir_all("$root/Projet/dedans")?
+        std.sys.Fs.make_dir_all("$root/vide")?
+        std.sys.write_text("$root/Projet/dedans/a.md", "a")?
+        for (from, taken) in [("$root/Projet", "$root/vide"), ("$root/vide", "$root/Projet")] {
+            let got = try move_file(from, taken)
+            assert got is .Err(error) && error.kind == .Exists
+        }
+        move_file("$root/Projet", "$root/projet")?
+        assert has_name(root, "projet") && !has_name(root, "Projet") && std.sys.Fs.read_text("$root/projet/dedans/a.md")? == "a"
+        // Two names where the disk tells them apart, one where it does not.
+        let apart = !is_there("$root/PROJET")
+        if apart { std.sys.Fs.make_dir_all("$root/PROJET")? }
+        let again = try move_file("$root/vide", "$root/PROJET")
+        assert again is .Err(error) && error.kind == .Exists && is_folder("$root/vide") && std.sys.Fs.read_text("$root/projet/dedans/a.md")? == "a"
+        assert std.sys.Fs.list(root)?.len() == (if apart { 3 } else { 2 })
+        move_file("$root/projet", "$root/été 2.0")?
+        assert std.sys.Fs.read_text("$root/été 2.0/dedans/a.md")? == "a"
+        let gone = try move_file("$root/projet", "$root/x")
+        assert gone is .Err(_)
     }
 }

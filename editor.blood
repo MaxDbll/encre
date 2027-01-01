@@ -90,6 +90,8 @@ pub struct Editor {
     /// The folder of the last pictures listed.
     pub pictures_from: str = "",
     pub home: str = "",
+    /// The bin of the system, which stays in its place.
+    bin: str = "",
     pub recents: Vec<Recent> = [],
     /// Where they are kept, empty for nowhere, and the last file added.
     pub recents_file: str = "",
