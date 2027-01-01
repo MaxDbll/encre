@@ -255,15 +255,18 @@ fn has_name(folder: str, name: str) -> bool needs { std.sys.Fs } {
     false
 }
 
-/// Gives a file or a folder a name that is free, never the one of another.
+/// Gives a file or a folder a name that is free, there or in another folder, never the one of another.
 fn move_file(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let old = std.path.file_name(from) catch { _ => fail std.sys.io(.Invalid, from) }
     let new = std.path.file_name(to) catch { _ => fail std.sys.io(.Invalid, to) }
+    let holder = above(from) catch { _ => fail std.sys.io(.Invalid, from) }
+    let folder = above(to) catch { _ => fail std.sys.io(.Invalid, to) }
     let kind: std.sys.FileKind = .File
-    for d in std.sys.Fs.list(above(from) catch { _ => fail std.sys.io(.Invalid, from) })? {
-        if d.name == new { fail std.sys.io(.Exists, to) }
+    for d in std.sys.Fs.list(holder)? {
+        if d.name == new && holder == folder { fail std.sys.io(.Exists, to) }
         if d.name == old { kind = d.kind }
     }
+    if holder != folder { for d in std.sys.Fs.list(folder)? { if d.name == new { fail std.sys.io(.Exists, to) } } }
     if kind != .Dir && kind != .Symlink { move_picture(from, to)?; return }
     // A folder has one name only, and for a link macOS would move the file it leads to. Where the disk does not
     // tell capitals apart, the new name may be this very folder.
@@ -285,17 +288,20 @@ fn Editor.is_file(e: Editor, path: str) -> bool needs { std.sys.Fs } {
     here == own
 }
 
-/// The file `from` is now `to`, in the same folder: what knows it by its path follows.
+/// The file `from` is now `to`: what knows it by its path follows.
 fn Editor.file_moved(mut e: Editor, from: str, to: str) needs { std.sys.Fs } {
     let was = from.clone()
     let now = to.clone()
     if e.is_file(from) {
         was = e.full.clone()
-        now = joined(above(e.full) catch { _ => return }, std.path.file_name(to) catch { _ => return })
+        let stays = (above(from) catch { _ => "" }) == (above(to) catch { _ => "" })
+        // By the way to its folder that is its own.
+        if stays { now = joined(above(e.full) catch { _ => return }, std.path.file_name(to) catch { _ => return }) }
         let ext = ext_of(now)
         // A language chosen in the menu stays, unless the kind of the file changes.
         if ext != ext_of(was) && !ext.is_empty() { e.ext = ext; e.forget_colours(0); e.states.clear(); e.aim() }
-        for i in 0..e.beside.len() { if e.beside[i].full == was { e.beside[i].full = now.clone() } }
+        // In another folder, a save writes its kept pictures again, as under another name.
+        if stays { for i in 0..e.beside.len() { if e.beside[i].full == was { e.beside[i].full = now.clone() } } }
         if e.remembered == was { e.remembered = now.clone() }
         e.path = now.clone()
         e.full = now.clone()
@@ -344,7 +350,7 @@ priv struct Move { from: str, to: str, was: str, now: str }
 /// Where `path` is then.
 priv fn Move.at(m: Move, path: str) -> str { if path == m.was { m.now.clone() } else { moved_path(m.from, m.to, path) ?? path.clone() } }
 
-/// The folder `from` is now `to`, beside it: what knows it or something in it by its path follows. `rest` tells
+/// The folder `from` is now `to`: what knows it or something in it by its path follows. `rest` tells
 /// where the open file is in it.
 fn Editor.folder_moved(mut e: Editor, from: str, to: str, rest: Option<str>) needs { std.sys.Fs } {
     let was = e.full.clone()

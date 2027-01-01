@@ -55,6 +55,9 @@ struct SidePanel {
     /// What goes to the bin, once the answer was yes, and whether the open text goes with it.
     bin: Option<str> = .None,
     mine: bool = false,
+    /// The row that the mouse holds, and whether the picked one has just been dropped there: it then stands out.
+    pull: Option<Pull> = .None,
+    landed: bool = false,
 }
 
 // --- The list ---
@@ -364,7 +367,8 @@ fn Editor.side_mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8 = 0) 
     }
     let first = e.side_first()
     if press && e.prompt is .None {
-        if under is .Some(path) { e.take_side(e.row_at(path) ?? e.side.rows.len()) }
+        // It acts as the button goes up: until then, one may drag it.
+        if under is .Some(path) { e.side.pull = .Some(Pull { path }) }
         else if row == e.head() && e.plus_at() is .Some(at) && col + 1 >= at && col <= at + 1 { e.ask_new(e.side.folder.clone(), false) }
     }
     else if kind == terminal.MOUSE_SCROLL_UP { e.side.first = first.saturating_sub(SIDE_WHEEL) }
@@ -420,7 +424,7 @@ fn Editor.do_in_side(mut e: Editor, it: Item) needs { std.sys.Fs } {
 
 /// Whether the picked row stands out: for the keys, or while the menu or the question is about it.
 priv fn Editor.pick_shows(e: Editor) -> bool {
-    if e.side_has_keys() || e.prompt is .Bin { .. } { return true }
+    if e.side_has_keys() || e.side.landed || e.prompt is .Bin { .. } { return true }
     e.menu is .Some(m) && m.kind is .Shelf { .. } && m.list[0].path == e.picked_path()
 }
 
@@ -687,6 +691,164 @@ fn Editor.refuse(mut e: Editor, why: str) {
     if e.side.field.is_some() { e.show_pick() }
 }
 
+// --- Dragging ---
+
+/// A row that the mouse holds. Once one drags it: the folder under the mouse, the same when it would go there, and
+/// why it has to stay, if so.
+struct Pull { path: str, over: Option<str> = .None, into: Option<str> = .None, stays: Option<str> = .None }
+
+/// Whether a press holds a row of the panel, moved or not.
+pub fn Editor.holds_row(e: Editor) -> bool { e.side.pull.is_some() }
+
+/// The button goes up where it went down: the row does its work.
+fn Editor.release_row(mut e: Editor) needs { std.sys.Fs } {
+    let pull = std.mem.take(mut e.side.pull)
+    e.end_mouse()
+    if pull is .Some(p) && !e.is_open() && e.prompt is .None { e.take_side(e.row_at(p.path) ?? e.side.rows.len()); e.leave_table() }
+}
+
+/// Starts to drag the row. What to write beside the mouse, `None` when the row is gone.
+pub fn Editor.lift_row(mut e: Editor) -> Option<str> needs { std.sys.Fs } {
+    let .Some(p) = e.side.pull.clone() else { return .None }
+    let .Some(i) = e.row_at(p.path) else { e.side.pull = .None; return .None }
+    let it = e.side.rows[i].clone()
+    e.side.pull = .Some(Pull { path: p.path.clone(), stays: if it.folder { e.folder_fault(p.path) } else { .None } })
+    .Some(if it.folder { "${it.name}/" } else { it.name })
+}
+
+/// The folder that takes what is dropped at a cell: that of the row, or the one of a file, else the one shown.
+priv fn Editor.folder_at(e: Editor, cell: Option<(u64, u64)>) -> Option<str> {
+    let .Some((col, row)) = cell else { return .None }
+    if !e.on_side(col, row) { return .None }
+    let .Some(path) = e.under_mouse(col, row) else { return .Some(e.side.folder.clone()) }
+    let .Some(i) = e.row_at(path) else { return .None }
+    if e.side.rows[i].folder { return .Some(path) }
+    .Some(above(path) catch { _ => return .None })
+}
+
+/// Brings the row over a cell, `None` out of the window. Whether another folder would take it.
+pub fn Editor.drag_row(mut e: Editor, cell: Option<(u64, u64)>) -> bool needs { std.sys.Fs } {
+    let .Some(p) = e.side.pull.clone() else { return false }
+    let over = e.folder_at(cell)
+    // The disk is asked once for each folder.
+    if over == p.over { return false }
+    let into: Option<str> = if p.stays is .None && over is .Some(folder) && goes_in(p.path, folder) { .Some(folder.clone()) } else { .None }
+    let changed = into != p.into
+    e.side.pull = .Some(Pull { over, into, ..p })
+    changed
+}
+
+/// Whether `path` would be elsewhere once in `folder`: it is not there already, nor is `folder` this one or in it.
+priv fn goes_in(path: str, folder: str) -> bool needs { std.sys.Fs } {
+    let own = above(path) catch { _ => return false }
+    if folder == own || folder == path || is_under(path, folder) { return false }
+    // The same by another way.
+    let here = slashed(std.sys.Fs.resolve(own) catch { _ => return true })
+    let there = slashed(std.sys.Fs.resolve(folder) catch { _ => return true })
+    let real = joined(here, std.path.file_name(path) catch { _ => return false })
+    there != here && there != real && !is_under(real, there)
+}
+
+/// The folded folder at a cell, which unfolds when one waits there with a row.
+pub fn Editor.folded_at(e: Editor, cell: Option<(u64, u64)>) -> Option<str> {
+    let (.Some((col, row)), .Some(p)) = (cell, e.side.pull.clone()) else { return .None }
+    let .Some(path) = e.under_mouse(col, row) else { return .None }
+    let .Some(i) = e.row_at(path) else { return .None }
+    if e.side.rows[i].folder && !e.side.rows[i].open && path != p.path { .Some(path) } else { .None }
+}
+
+pub fn Editor.unfold(mut e: Editor, path: str) needs { std.sys.Fs } {
+    let .Some(i) = e.row_at(path) else { return }
+    let on = e.picked_path()
+    e.fold(i, true)
+    e.pick_path(on)
+}
+
+/// Moves the list by one row. False at its end.
+pub fn Editor.scroll_side(mut e: Editor, down: bool) -> bool {
+    let was = e.side_first()
+    e.side.first = if down { was + 1 } else { was.saturating_sub(1) }
+    e.side.first = e.side_first()
+    e.side.first != was
+}
+
+/// Lets go of the row over a cell: it goes in the folder there, if any.
+pub fn Editor.drop_row(mut e: Editor, cell: Option<(u64, u64)>) needs { std.sys.Fs } {
+    let _ = e.drag_row(cell)
+    let pull = std.mem.take(mut e.side.pull)
+    e.end_mouse()
+    let .Some(p) = pull else { return }
+    e.note = ""
+    if p.into is .Some(folder) { e.move_to(p.path, folder) }
+    else if p.stays is .Some(why) && p.over is .Some(folder) && goes_in(p.path, folder) { e.note = why }
+}
+
+/// Moves a file or a folder in `folder`, by one rename: all of it goes, or nothing.
+priv fn Editor.move_to(mut e: Editor, path: str, folder: str) needs { std.sys.Fs } {
+    let name = std.path.file_name(path) catch { _ => return }
+    let to = joined(folder, name)
+    let dir = is_folder(path)
+    let rest: Option<str> = if dir { e.rest_in(path) } else { .None }
+    try {
+        let from = std.sys.Fs.stat(path)?
+        let real = std.sys.Fs.resolve(folder)?
+        if std.sys.Fs.stat(real)?.dev != from.dev { fail std.sys.io(.Other { code: std.os.EXDEV }, path) }
+        if from.kind == .Symlink {
+            let way = slashed(std.sys.Fs.read_link(path)?)
+            // One that is written from its folder leads elsewhere from another one.
+            if !is_rooted(way) && (std.sys.Fs.resolve(joined(slashed(real), way)) catch { _ => "" }) != std.sys.Fs.resolve(path)? {
+                e.note = e.t("$name est un lien, qui ne mènerait plus au même endroit : il reste à sa place", "$name is a link, which would no longer lead to the same place: it stays where it is")
+                return
+            }
+        }
+        move_file(path, to)?
+    } catch {
+        error => {
+            if is_gone(path) { e.tell_gone(path) } else if is_gone(folder) { e.tell_gone(folder) }
+            else if error.kind == .Exists { e.note = e.taken(name) }
+            else if error.kind is .Other { code } && code == std.os.EXDEV { e.note = e.t("$name reste à sa place : ${e.place_name(folder)} est sur un autre disque", "$name stays where it is: ${e.place_name(folder)} is on another disk") }
+            else { e.note = e.t("Impossible de déplacer $name : ${error.kind.message()}", "Could not move $name: ${error.kind.message()}") }
+            return
+        },
+    }
+    if dir {
+        // One that was there before may have been unfolded.
+        e.side.open.retain(|p| p != to && !is_under(to, p))
+        e.folder_moved(path, to, rest)
+    } else { e.file_moved(path, to) }
+    // Unfolded down to it.
+    let up = folder.clone()
+    while up != e.side.folder && is_under(e.side.folder, up) {
+        if !e.side.open.contains(up) { e.side.open.push(up.clone()) }
+        up = above(up) catch { _ => break }
+    }
+    let _ = e.reread_side()
+    e.pick_path(to)
+    e.show_pick()
+    e.side.landed = true
+    e.note = e.t("$name est dans ${e.place_name(folder)}", "$name is now in ${e.place_name(folder)}")
+}
+
+/// What to call a folder in a few words.
+priv fn Editor.place_name(e: Editor, folder: str) -> str {
+    if folder == e.home { return "~" }
+    let name = std.path.file_name(folder) catch { _ => "" }
+    if name.is_empty() { folder.clone() } else { name }
+}
+
+/// The lines of the panel that a folder which would take the row has in sight, from the first to the last.
+priv fn Editor.lit_lines(e: Editor) -> Option<(u64, u64)> {
+    let .Some(p) = e.side.pull else { return .None }
+    let .Some(folder) = p.into else { return .None }
+    if folder == e.side.folder { return .Some((0, e.side_rows() - 1)) }
+    let .Some(i) = e.row_at(folder) else { return .None }
+    let end = i + 1
+    while end < e.side.rows.len() && e.side.rows[end].deep > e.side.rows[i].deep { end += 1 }
+    let first = e.side_first()
+    let (from, to) = (std.num.max(i, first), std.num.min(end, first + e.side_room()))
+    if from < to { .Some((from - first + 1, to - first)) } else { .None }
+}
+
 // --- To the bin ---
 
 /// What goes with a folder: nothing with a link to one, else its files, as far as they are quickly counted.
@@ -897,6 +1059,8 @@ pub struct Shelf {
     /// The column of the + on the first line, which makes a new document.
     pub plus: Option<u64> = .None,
     pub field: Option<ShelfField> = .None,
+    /// The first and the last line of the folder that would take what one drags.
+    pub into: Option<(u64, u64)> = .None,
 }
 
 /// The name that is typed in line `line`, `wide` columns from `col`: its cursor and its selection, counted from there.
@@ -917,7 +1081,7 @@ pub fn Editor.shelf(e: Editor) -> Option<Shelf> {
     let room = wide - if plus.is_some() { 6 } else { 3 }
     while wide_of(name) - x_of(name, from) > room && from < name.len() { from = next_cluster(name, from) }
     let title = if from == 0 { name } else { "…${name[from..name.len()]}" }
-    let shelf = Shelf { wide, top: e.head(), tall: e.side_rows(), high: e.prefs.bar == .Burger && !e.shows_bar(), lines: [Line { bits: [Bit { col: 1, text: title, ink: .Faint }] }], plus }
+    let shelf = Shelf { wide, top: e.head(), tall: e.side_rows(), high: e.prefs.bar == .Burger && !e.shows_bar(), lines: [Line { bits: [Bit { col: 1, text: title, ink: .Faint }] }], plus, into: e.lit_lines() }
     let first = e.side_first()
     let last = std.num.min(first + e.side_room(), e.side.rows.len())
     for i in first..last {

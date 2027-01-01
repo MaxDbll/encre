@@ -1110,9 +1110,11 @@ pub fn Editor.link_under(mut e: Editor, col: u64, row: u64) -> bool {
     link_at(e.doc.lines[p.line], p.col).is_some()
 }
 
-/// Drops the table display held by a press.
+/// Drops what a press holds: the table display, or a row of the panel.
 pub fn Editor.end_mouse(mut e: Editor) {
     e.mouse_hold = .None
+    e.side.pull = .None
+    e.side.landed = false
     e.meet_table()
 }
 
@@ -1145,7 +1147,7 @@ pub fn Editor.right_click(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs 
 pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: u64) needs { std.sys.Fs } {
     let press = kind == terminal.MOUSE_PRESS
     let drag = kind == terminal.MOUSE_DRAG
-    if kind == terminal.MOUSE_RELEASE { e.end_mouse(); return }
+    if kind == terminal.MOUSE_RELEASE { e.release_row(); return }
     // A terminal can miss a release. Read the new press on the old frame before ending its hold.
     let old: Option<Pos> = .None
     if press {
@@ -1153,6 +1155,8 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
             row >= e.head() && row < e.head() + e.text_rows() { old = .Some(e.at_cell(col, row)) }
         // The table left before waits for this release: `old` is a place in the text as it is.
         e.mouse_hold = .None
+        e.side.pull = .None
+        e.side.landed = false
     }
     if drag && (e.mouse_hold is .None || (e.mouse_hold is .Some(held) && held.cell == .Some((col, row)))) { return }
     if kind == terminal.MOUSE_MOVE { e.hover(col, row); return }

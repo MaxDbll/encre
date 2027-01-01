@@ -113,6 +113,27 @@ test "Linux bin takes a folder whole, and it can be put back" {
     }
 }
 
+test "Linux bin takes a folder before its own place is there" {
+    if std.os.target() != .Linux { return }
+    provide { std.sys.Host, WindowsBin.Unused } {
+        for deep in ["", ".local", ".local/share"] {
+            let temp = std.r#test.TempDir.with_prefix("encre-bin")?
+            defer { std.r#test.TempDir.close_quiet(move temp) }
+            let home = std.sys.Fs.resolve(temp.path())?
+            std.sys.Fs.make_dir_all("$home/$deep")?
+            let env = std.sys.EnvMap.from([("HOME", home.clone())])?
+            provide { std.sys.Env.Fixed(move env) } {
+                // What would hold the bin stays, whether the bin is there or not.
+                if !deep.is_empty() { assert !move_to_bin("$home/.local") && std.sys.Fs.exists("$home/$deep")? && !std.sys.Fs.exists("$home/.local/share/Trash")? }
+                std.sys.Fs.make_dir_all("$home/projet/plus")?
+                std.sys.write_text("$home/projet/plus/a.md", "a")?
+                assert move_to_bin("$home/projet")
+                assert !std.sys.Fs.exists("$home/projet")? && std.sys.Fs.read_text("$home/.local/share/Trash/files/projet/plus/a.md")? == "a"
+            }
+        }
+    }
+}
+
 test "the user's own folder and those above it never go to the bin" {
     provide { std.Unsafe } {
         provide { std.sys.Host, WinBinNative, WinBinCalls, WindowsBin.Live } {

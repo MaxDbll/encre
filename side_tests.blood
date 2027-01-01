@@ -637,7 +637,7 @@ test "a long list scrolls with the wheel and with the keys" {
         assert shelf_text(e).contains(">note 100")
         // The rows under the mouse are those that show.
         for _k in 0..2u64 { e.mouse(terminal.MOUSE_SCROLL_DOWN, 5, 5, 0, 1) }
-        e.mouse(terminal.MOUSE_PRESS, 5, e.head() + 1, 0, 1)
+        for kind in [terminal.MOUSE_PRESS, terminal.MOUSE_RELEASE] { e.mouse(kind, 5, e.head() + 1, 0, 1) }
         assert body(e) == "106"
     }
 }
@@ -1926,5 +1926,277 @@ test "the bin takes neither itself nor the user's own folder, and asks again abo
         put("/h/notes/Courses.md/a.md", "a")
         e.key('o', 0)
         assert e.take_bin() is .None && asked_last(mut e).contains("« Courses.md » et son contenu (1 fichier)")
+    }
+}
+
+// --- Dragging ---
+
+/// Presses the row of `name`, and holds it over another line of the panel: that of `to`, or line `to` from the top.
+priv fn pull_over(mut e: Editor, name: str, to: str) needs { std.sys.Fs } {
+    e.mouse(terminal.MOUSE_PRESS, 5, row_of_name(e, name), 0, 1)
+    let _ = e.lift_row()
+    let _ = e.drag_row(line_of(e, to))
+}
+
+priv fn line_of(e: Editor, to: str) -> Option<(u64, u64)> {
+    if to == "nowhere" { return .None }
+    .Some((5, if to == "top" { e.head() } else if to == "empty" { e.head() + e.side_rows() - 1 } else { row_of_name(e, to) }))
+}
+
+priv fn drag(mut e: Editor, name: str, to: str) needs { std.sys.Fs } {
+    pull_over(mut e, name, to)
+    e.drop_row(line_of(e, to))
+}
+
+/// The names of the lines that stand out.
+priv fn lit(e: Editor) -> str {
+    let .Some(s) = e.shelf() else { return "" }
+    let .Some((a, b)) = s.into else { return "" }
+    let out: Vec<str> = []
+    for i in a..std.num.min(b + 1, s.lines.len()) { out.push(s.lines[i].bits[s.lines[i].bits.len() - 1].text.clone()) }
+    std.text.join(out, " ")
+}
+
+priv fn shown_panel() -> Editor needs { std.sys.Fs } {
+    let e = panel()
+    e.key(terminal.KEY_ESCAPE, 0)
+    e
+}
+
+test "a press acts as the button goes up, and nothing of it is left once it is given up" {
+    provide { std.sys.MemFs } {
+        let e = shown_panel()
+        let row = row_of_name(e, "Courses.md")
+        e.mouse(terminal.MOUSE_PRESS, 5, row, 0, 1)
+        assert e.holds_row() && e.path == "/h/notes/idees.md" && lit(e) == ""
+        e.mouse(terminal.MOUSE_RELEASE, 5, row, 0, 1)
+        assert !e.holds_row() && e.path == "/h/notes/Courses.md"
+        let at = row_of_name(e, "projet/")
+        e.mouse(terminal.MOUSE_PRESS, 5, at, 0, 1)
+        assert shelf_text(e).contains("▸projet/")
+        e.mouse(terminal.MOUSE_RELEASE, 5, at, 0, 1)
+        assert shelf_text(e).contains("▾projet/")
+        // A key, the right button, the window that is left, another press.
+        for way in 0..4u64 {
+            pull_over(mut e, "idees.md", "recettes/")
+            assert lit(e) == "recettes/"
+            if way == 0 { e.key(terminal.KEY_ESCAPE, 0) } else if way == 1 { e.right_click(60, 5) } else if way == 2 { e.end_mouse() } else { e.mouse(terminal.MOUSE_PRESS, 60, 5, 0, 1) }
+            assert !e.holds_row() && lit(e) == ""
+            e.mouse(terminal.MOUSE_RELEASE, 5, row, 0, 1)
+            assert e.path == "/h/notes/Courses.md" && is_there("/h/notes/idees.md")
+        }
+        // The row may go while it is held.
+        e.mouse(terminal.MOUSE_PRESS, 5, row_of_name(e, "photo.png"), 0, 1)
+        std.sys.Fs.remove("/h/notes/photo.png")?
+        let _ = e.reread_side()
+        assert e.lift_row() is .None && !e.holds_row()
+    }
+}
+
+test "what one drags goes in the folder under the mouse, which stands out with what it shows" {
+    provide { std.sys.MemFs } {
+        let e = shown_panel()
+        click(mut e, "projet/")
+        // On a folder, on a file in one, and back in the folder shown.
+        pull_over(mut e, "Courses.md", "projet/")
+        assert lit(e) == "projet/ plus/ plan.md" && is_there("/h/notes/Courses.md")
+        let _ = e.drag_row(line_of(e, "recettes/"))
+        assert lit(e) == "recettes/"
+        let _ = e.drag_row(line_of(e, "nowhere"))
+        assert lit(e) == ""
+        e.drop_row(line_of(e, "plan.md"))
+        assert held("/h/notes/projet/Courses.md") == "du pain" && is_gone("/h/notes/Courses.md") && e.note == "Courses.md est dans projet"
+        assert shelf_text(e) == "~/notes ▾projet/ ▸plus/ >Courses.md plan.md ▸recettes/ [idees.md] photo.png" && e.path == "/h/notes/idees.md" && !e.side.keys
+        e.key('x', 0)
+        assert !shelf_text(e).contains(">")
+        for to in ["top", "empty", "photo.png"] {
+            pull_over(mut e, "Courses.md", to)
+            assert lit(e) == "~/notes projet/ plus/ Courses.md plan.md recettes/ • photo.png" && e.shelf() is .Some(s) && s.into == .Some((0, e.side_rows() - 1))
+            e.drop_row(line_of(e, to))
+            assert held("/h/notes/Courses.md") == "du pain" && e.note == "Courses.md est dans notes"
+            drag(mut e, "Courses.md", "projet/")
+            assert held("/h/notes/projet/Courses.md") == "du pain"
+        }
+        // A folded folder takes it too, and unfolds to show it.
+        e.prefs.english = true
+        drag(mut e, "projet/", "recettes/")
+        assert e.note == "projet is now in recettes" && shelf_text(e) == "~/notes ▾recettes/ >▾projet/ ▸plus/ Courses.md plan.md crepes.md [idees.md•] photo.png"
+        assert held("/h/notes/recettes/projet/plus/loin.md") == "loin" && is_gone("/h/notes/projet")
+    }
+}
+
+test "nothing happens where it is already, nor for a folder in itself, nor out of the panel" {
+    provide { std.sys.MemFs } {
+        let e = shown_panel()
+        std.sys.Fs.symlink("/h/notes", "/h/notes/ici")?
+        std.sys.Fs.symlink("/h/notes/projet/plus", "/h/notes/raccourci")?
+        let _ = e.reread_side()
+        click(mut e, "projet/")
+        let was = shelf_text(e)
+        for (name, to) in [
+            ("idees.md", "idees.md"), ("idees.md", "photo.png"), ("idees.md", "top"), ("idees.md", "empty"), ("idees.md", "nowhere"), ("idees.md", "ici/"),
+            ("plan.md", "projet/"), ("plan.md", "plan.md"), ("projet/", "projet/"), ("projet/", "plus/"), ("projet/", "plan.md"), ("projet/", "raccourci/"), ("projet/", "top"), ("plus/", "raccourci/"), ("raccourci/", "raccourci/"),
+        ] {
+            pull_over(mut e, name, to)
+            assert lit(e) == ""
+            e.drop_row(line_of(e, to))
+            assert shelf_text(e) == was && e.note == "" && !e.holds_row() && e.path == "/h/notes/idees.md"
+        }
+    }
+}
+
+test "a name that is taken, a folder that has to stay and what is gone are told, and all stays" {
+    provide { std.sys.MemFs } {
+        let e = shown_panel()
+        put("/h/notes/projet/idees.md", "une autre")
+        put("/h/notes/recettes/projet/a.md", "a")
+        std.sys.Fs.symlink("/h/absent", "/h/notes/recettes/Courses.md")?
+        for (name, to, taken) in [("idees.md", "projet/", "idees.md"), ("projet/", "recettes/", "projet"), ("Courses.md", "recettes/", "Courses.md")] {
+            drag(mut e, name, to)
+            assert e.note == "Ce nom existe déjà : $taken" && shelf_text(e) == "~/notes ▸projet/ ▸recettes/ Courses.md [idees.md] photo.png"
+        }
+        assert held("/h/notes/projet/idees.md") == "une autre" && held("/h/notes/recettes/projet/a.md") == "a" && held("/h/notes/projet/plan.md") == "le plan"
+        // The user's own folder.
+        e.home = "/h/notes/recettes/projet"
+        pull_over(mut e, "recettes/", "projet/")
+        assert lit(e) == ""
+        e.drop_row(line_of(e, "projet/"))
+        assert e.note.starts_with("Ton dossier personnel") && is_there("/h/notes/recettes/projet/a.md")
+        e.home = "/h"
+        // Gone as one drags: the folder, then the file.
+        pull_over(mut e, "Courses.md", "projet/")
+        std.sys.Fs.remove_tree("/h/notes/projet")?
+        e.drop_row(line_of(e, "projet/"))
+        assert e.note == "~/notes/projet n'existe plus" && held("/h/notes/Courses.md") == "du pain" && !shelf_text(e).contains("projet")
+        pull_over(mut e, "photo.png", "recettes/")
+        std.sys.Fs.remove("/h/notes/photo.png")?
+        e.drop_row(line_of(e, "recettes/"))
+        assert e.note == "~/notes/photo.png n'existe plus" && !shelf_text(e).contains("photo")
+    }
+}
+
+test "the open text follows what one drags, with its changes, its undo and all that knows it" {
+    provide { std.sys.MemFs } {
+        // The file itself, then a folder that holds it.
+        for (from, what, to, now) in [("/h/notes/idees.md", "idees.md", "projet/", "/h/notes/projet/idees.md"), ("/h/notes/projet/plus/loin.md", "projet/", "recettes/", "/h/notes/recettes/projet/plus/loin.md")] {
+            let e = notes(100)
+            open_from(mut e, from)
+            e.side = SidePanel { shown: true, folder: "/h/notes" }
+            let _ = e.reread_side()
+            put("/h/state/recents", "0:2 $from\n0:0 /h/ailleurs/autre.md\n")
+            put("/h/state/folders", "* ${above(from)?}\n")
+            let was = body(e)
+            e.key('x', 0)
+            drag(mut e, what, to)
+            assert e.path == now && e.full == now && e.is_unsaved() && body(e) == "x$was" && e.moved && e.title().contains(std.path.file_name(now)?)
+            assert held("/h/state/recents").contains(" $now\n") && !held("/h/state/recents").contains(" $from\n")
+            assert held("/h/state/folders") == (if what.ends_with("/") { "* ${above(now)?}\n" } else { "* ${above(from)?}\n" })
+            assert e.shelf() is .Some(s) && s.lines.any(|l| l.on) == !what.ends_with("/")
+            e.key('z', CTRL)
+            assert body(e) == was
+            e.key('y', CTRL)
+            e.save()
+            assert held(now) == "x$was" && is_gone(from) && !e.is_unsaved()
+            std.sys.Fs.remove_tree("/h")?
+        }
+    }
+}
+
+test "the unsaved copy follows the open text that one drags elsewhere" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let e = notes(100)
+        e.remember()
+        e.key('x', 0)
+        let k = Keeper.new()
+        let _ = e.pump_copy(mut k, 1)
+        let _ = e.pump_copy(mut k, 90_000_000_000)
+        assert k.there && copies_left().len() == 1
+        e.key(F4, 0)
+        drag(mut e, "idees.md", "projet/")
+        k.follow(mut e)
+        let files = copies_left()
+        assert files.len() == 1 && read_copy("/h/state/unsaved/${files[0]}") is .Some(c) && c.path == "/h/notes/projet/idees.md" && c.text == "x# Idées\n\nun texte"
+        Keeper.leave(move k, e)
+    }
+}
+
+test "a text that goes elsewhere keeps its links as they are written, as under another name" {
+    provide { std.sys.MemFs } {
+        let text = "début\n\n![a](photo.png)\n\n[plan](projet/plan.md)\n"
+        for way in 0..2u64 {
+            let e = shown_panel()
+            put("/h/notes/note.md", text)
+            put("/h/notes/autre.md", "[n](note.md)")
+            let _ = e.reread_side()
+            open_from(mut e, "/h/notes/note.md")
+            if way == 0 { drag(mut e, "note.md", "recettes/") } else {
+                e.ask_save("note")
+                e.folder = "/h/notes/recettes"
+                e.key(terminal.KEY_ENTER, 0)
+            }
+            assert e.path == "/h/notes/recettes/note.md" && body(e) == text && !e.is_unsaved() && held("/h/notes/recettes/note.md") == text
+            // A note that is not open is never written.
+            assert held("/h/notes/autre.md") == "[n](note.md)"
+            std.sys.Fs.remove_tree("/h")?
+        }
+    }
+}
+
+test "a folded folder unfolds and the list scrolls while one drags, and the pick stays" {
+    provide { std.sys.MemFs } {
+        let e = panel()
+        for i in 0..40u64 { put("/h/notes/z$i.md", "") }
+        let _ = e.reread_side()
+        pull_over(mut e, "Courses.md", "projet/")
+        let at = line_of(e, "projet/")
+        assert e.folded_at(at) == .Some("/h/notes/projet") && e.folded_at(line_of(e, "idees.md")) is .None && e.folded_at(line_of(e, "top")) is .None
+        e.unfold("/h/notes/projet")
+        assert e.folded_at(at) is .None && shelf_text(e).contains(">[idees.md]") && e.holds_row() && lit(e) == "projet/ plus/ plan.md"
+        assert !e.scroll_side(false) && e.scroll_side(true) && e.side.first == 1
+        // Its own row is out of sight: the rest of it still stands out.
+        assert lit(e) == "plus/ plan.md"
+        while e.scroll_side(true) {}
+        assert lit(e) == "" && e.side.first + e.side_room() == e.side.rows.len()
+        // A row that is dragged does not unfold under itself.
+        while e.scroll_side(false) {}
+        pull_over(mut e, "recettes/", "recettes/")
+        assert e.folded_at(line_of(e, "recettes/")) is .None
+    }
+}
+
+test "on the real disk nothing is written over, a folder goes whole and a link keeps where it leads" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-tire")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let top = slashed(std.sys.Fs.resolve(temp.path())?)
+        std.sys.Fs.make_dir_all("$top/projet/plus")?
+        std.sys.Fs.make_dir_all("$top/recettes/projet")?
+        std.sys.Fs.make_dir_all("$top/vide")?
+        std.sys.write_text("$top/projet/plus/a.md", "a")?
+        std.sys.write_text("$top/note.md", "note")?
+        let e = Editor.open_in_window(top)?
+        e.in_window = true
+        e.home = "$top/vide"
+        let _ = rows_of(mut e, 100, 24)
+        e.start_side()
+        // Even an empty folder keeps its place.
+        drag(mut e, "projet/", "recettes/")
+        assert e.note.ends_with(": projet") && std.sys.Fs.read_text("$top/projet/plus/a.md")? == "a" && std.sys.Fs.list("$top/recettes/projet")?.is_empty()
+        std.sys.Fs.remove_tree("$top/recettes/projet")?
+        let id = std.sys.Fs.stat("$top/projet")?.file_id()
+        drag(mut e, "projet/", "recettes/")
+        assert std.sys.Fs.stat("$top/recettes/projet")?.file_id() == id && std.sys.Fs.read_text("$top/recettes/projet/plus/a.md")? == "a" && is_gone("$top/projet")
+        drag(mut e, "note.md", "recettes/")
+        assert std.sys.Fs.read_text("$top/recettes/note.md")? == "note" && is_gone("$top/note.md")
+        // Windows asks for a right to make links.
+        if on_windows() { return }
+        std.sys.Fs.symlink("recettes", "$top/court")?
+        std.sys.Fs.symlink("$top/recettes", "$top/long")?
+        let _ = e.reread_side()
+        drag(mut e, "court/", "recettes/")
+        assert e.note.contains("court") && !is_gone("$top/court") && is_gone("$top/recettes/court")
+        drag(mut e, "long/", "recettes/projet/")
+        drag(mut e, "long/", "projet/")
+        assert is_gone("$top/long") && std.sys.Fs.read_link("$top/recettes/projet/long")? == "$top/recettes" && std.sys.Fs.read_text("$top/recettes/note.md")? == "note"
     }
 }
