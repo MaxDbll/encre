@@ -5,6 +5,7 @@ What each version brings. The programs are on the [releases page](https://github
 ## Next
 
 - **Drag the scroll bar** at the right of the text, in the window, to go through a long note fast. It shows when the mouse comes to it, and a click above or below it brings it there.
+- **The headings of a note at the right of its text**, in the window: F5 or the View menu shows a small stroke for each, with the one where you are in colour. Under the mouse they become the headings themselves, and a click goes to one. Hidden until you ask for them.
 
 ## 0.10.0 (2027-01-01)
 

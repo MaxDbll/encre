@@ -137,6 +137,12 @@ Drag its right edge, which shows a line under the mouse, to make it wider or nar
 
 `encreui ~/notes` opens a folder, and so does **File → Open a folder…**: the panel then shows for that time only.
 
+### The headings beside the text
+
+In the window, F5 or **View → Headings** shows the headings of a Markdown note at the right of its text: a small stroke for each, shorter for the deeper ones, with the one where you are in colour. Move the mouse over them to read them, and click one to go there; the wheel goes through a long list. encre starts without them, and keeps your last choice. They need about 50 columns of text.
+
+### Searching the folder
+
 **Edit → Find in the folder…** searches the folder shown and its subfolders when it contains the open text or when the text has no file. Otherwise it starts from the text's folder. Ctrl+O uses the same folder for name matches.
 
 ### Updates
@@ -207,6 +213,7 @@ F1 shows the main ones inside encre, with its version. `encre --version` prints 
 | Ctrl+N, Ctrl+O, Ctrl+R | new text, open a file, recent files |
 | Ctrl+Tab | back to the previous file |
 | F4 | show or hide the files of the folder, in the window |
+| F5 | show or hide the headings of the note at the right of its text, in the window |
 | Ctrl+, (Cmd+, on macOS) | the settings, in the window |
 | Ctrl+S, Ctrl+Shift+S | save, save under another name |
 | Ctrl+Q or Ctrl+W | quit |
@@ -271,11 +278,11 @@ Click, drag, double-click for a word, triple-click for a line, Shift+click, whee
 | Group | Settings |
 |---|---|
 | Text | font, text size, text width, line spacing, Markdown marks, line numbers |
-| Appearance | colours, menu bar, folder panel, smooth motion, full path |
+| Appearance | colours, menu bar, folder panel, headings, smooth motion, full path |
 | Info shown | where the line, column and file type show, and which of them |
 | General | language of the interface (English or French), updates, hint at start |
 
-In a terminal, the font, the size, the width, the line spacing, the colours, the folder panel and the smooth motion have no row: they are the terminal's, or for the window only. encre follows the language of your system until you choose.
+In a terminal, the font, the size, the width, the line spacing, the colours, the folder panel, the headings and the smooth motion have no row: they are the terminal's, or for the window only. encre follows the language of your system until you choose.
 
 A choice applies at once and the page stays open, with some of your text in sight, so that you can change several in a row.
 
@@ -305,6 +312,7 @@ width = 120
 spacing = airy
 colours = dark
 folder = off
+headings = off
 language = en
 updates = tell
 ```
@@ -320,6 +328,7 @@ updates = tell
 - `colours`: the colours of the window: `system` for light or dark as your system goes, `dark`, `light`, `catppuccin`, `tokyo-night` or `nord`; a terminal keeps its own
 - `folder`: `on` shows the panel of the folder when the window opens
 - `folder-width`: how many columns this panel has, from 14 to 400, but half of the window at most; without this line, 28, or a third of a small window
+- `headings`: `on` shows the headings of a note at the right of its text, in the window
 - `size`: the size of the text in the window, from 8 to 32
 - `font`: an installed fixed-width family for the window, for example `font = Liberation Mono`. Omit this line to use the system font. If the saved family is unavailable, the window uses the system font until that family is available again.
 - `width`: how many characters a line of Markdown has at most in the window, from 40 to 400, or `full`; the text is in the middle, and code keeps all the width
