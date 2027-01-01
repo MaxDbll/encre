@@ -1,0 +1,85 @@
+/// The headings of a note at the right of its text, in the window only: what they are, the one where one is,
+/// and the columns they take. The window draws them.
+namespace encre
+
+const F5: u32 = terminal.KEY_F1 + 4
+
+/// Its row in the menus, which does what its key does.
+const HEADINGS: Act = .Key { code: F5, mods: 0 }
+
+/// The columns that the text needs beside them.
+const HEADINGS_BESIDE: u64 = 50
+
+/// The headings as last read, when the text had changed `changes` times, and how wide the widest is.
+struct Outline { list: Vec<Heading> = [], read: bool = false, changes: u64 = 0, widest: Option<f32> = .None }
+
+/// The columns kept free at the right of the text: even before the first heading, which then moves nothing.
+pub fn Editor.kept(e: Editor) -> u64 {
+    if !e.in_window || !e.prefs.headings || !e.wraps() { return 0 }
+    if e.cols > e.beside() + e.numbers_wide() + HEADINGS_BESIDE + e.strip { e.strip } else { 0 }
+}
+
+/// How many headings show, 0 when they have no room. They are read again only after the text changed.
+pub fn Editor.heading_count(mut e: Editor) -> u64 {
+    if e.kept() == 0 { return 0 }
+    if !e.outline.read || e.outline.changes != e.doc.changes {
+        let list = headings(e.doc)
+        list.retain(|h| !h.text.is_empty())
+        e.outline = Outline { list, read: true, changes: e.doc.changes }
+    }
+    e.outline.list.len()
+}
+
+/// The heading where one is: the last one at or above the cursor, or the first row while the window moves the text.
+pub fn Editor.heading_here(e: Editor) -> Option<u64> {
+    let line = if e.rolling { e.top } else { e.cur.line }
+    let (low, high) = (0u64, e.outline.list.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if e.outline.list[mid].line <= line { low = mid + 1 } else { high = mid }
+    }
+    if low > 0 { .Some(low - 1) } else { .None }
+}
+
+/// `n` headings at most, from the one at `from`.
+pub fn Editor.headings_at(e: Editor, from: u64, n: u64) -> Vec<Heading> {
+    let out: Vec<Heading> = []
+    for i in from..std.num.min(from + n, e.outline.list.len()) { out.push(e.outline.list[i].clone()) }
+    out
+}
+
+/// The levels of `n` headings at most, from the one at `from`.
+pub fn Editor.heading_levels(e: Editor, from: u64, n: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in from..std.num.min(from + n, e.outline.list.len()) { out.push(e.outline.list[i].level) }
+    out
+}
+
+/// The columns of the widest, each level being `step` columns further.
+pub fn Editor.widest_heading(mut e: Editor, step: f32) -> f32 {
+    if e.outline.widest is .Some(wide) { return wide }
+    let most: f32 = 0.0
+    for h in e.outline.list { most = std.num.max(most, wide_of(h.text).to_f32() + step * (h.level - 1).to_f32()) }
+    e.outline.widest = .Some(most)
+    most
+}
+
+/// Goes to heading `i`, on the first row when what comes after fills the screen.
+pub fn Editor.take_heading(mut e: Editor, i: u64) {
+    e.end_mouse()
+    defer e.leave_table()
+    let _ = e.drop_hint()
+    e.drop_name()
+    e.side.keys = false
+    if i >= e.heading_count() { return }
+    let line = e.outline.list[i].line
+    e.go(Pos { line, col: 0 }, false)
+    let rows = e.text_rows()
+    let tall: u64 = 0
+    let last = line
+    while last < e.doc.lines.len() && tall < rows { tall += e.height(last); last += 1 }
+    let top = line
+    while tall < rows && top > 0 { top -= 1; tall += e.height(top) }
+    e.top = top
+    e.skip = if top < line { tall.saturating_sub(rows) } else { 0 }
+}

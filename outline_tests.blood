@@ -1,0 +1,174 @@
+namespace encre
+
+/// A note in the window, with the headings shown, once drawn.
+priv fn outlined(text: str, cols: u64) -> Editor needs { std.sys.Fs } {
+    put("/h/notes/plan.md", text)
+    let e = in_window("/h/notes/plan.md")
+    e.prefs.headings = true
+    let _ = rows_of(mut e, cols, 20)
+    e
+}
+
+/// The last column with something in it, on each row of the text.
+priv fn last_columns(rows: Vec<str>) -> u64 {
+    let most: u64 = 0
+    for i in 1..rows.len() - 1 { most = std.num.max(most, wide_of(rows[i].trim_end())) }
+    most
+}
+
+test "F5, the menu and the settings show the headings, and the choice is kept" {
+    provide { std.sys.MemFs } {
+        let e = notes(100)
+        assert !e.prefs.headings && e.kept() == 0 && e.heading_count() == 0 && !e.outline.read
+        e.key(F5, 0)
+        assert e.prefs.headings && kept().contains("headings = on") && e.kept() == 3 && e.heading_count() == 1
+        e.open_bar(0)
+        e.key(F5, 0)
+        assert !e.prefs.headings && e.menu is .None && kept().contains("headings = off")
+        e.key(F5, terminal.MOD_ALT)
+        assert !e.prefs.headings
+        // The row comes just after the panel of the folder, and its menu stays open.
+        e.open_bar(3)
+        assert names(e).contains("☐ Panneau du dossier, ☐ Titres, ")
+        go_to(mut e, "☐ Titres")
+        assert e.menu is .Some(m) && m.list[m.pick].hint == "F5"
+        e.key(terminal.KEY_ENTER, 0)
+        assert picked(e) == "☑ Titres" && e.prefs.headings
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.open_settings()
+        click_row(mut e, "Titres")
+        assert !e.prefs.headings && kept().contains("headings = off")
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.list_commands()
+        write_keys(mut e, "headings\n")
+        assert e.prefs.headings && e.menu is .None
+        // The next window has them from the start, and the next text of this one too.
+        let f = in_window("/h/notes/idees.md")
+        f.read_config()
+        assert f.prefs.headings
+        open_from(mut e, "/h/notes/Courses.md")
+        assert e.prefs.headings && e.heading_count() == 0 && e.kept() == 3
+        // A question keeps the key.
+        e.key('g', terminal.MOD_CTRL)
+        e.key(F5, 0)
+        assert e.prefs.headings
+    }
+}
+
+test "a terminal has no key nor row for the headings, and leaves the setting of the window" {
+    provide { std.sys.MemFs } {
+        put("/h/c/config", "headings = on\nsize = 14\n")
+        let e = notes(100)
+        e.in_window = false
+        e.floating = false
+        e.read_config()
+        let was = rows_of(mut e, 100, 24)
+        e.key(F5, 0)
+        assert !e.prefs.headings && e.kept() == 0 && e.note.is_empty() && rows_of(mut e, 100, 24) == was
+        for at in 0..e.bar_words().len() { e.open_bar(at); assert e.menu is .Some(m) && !m.list.any(|it| it.act == HEADINGS) }
+        assert !e.page_items().any(|it| it.act == HEADINGS)
+        e.write_config()
+        assert kept().contains("headings = on")
+    }
+}
+
+test "three columns stay free at the right, with or without a heading" {
+    provide { std.sys.MemFs } {
+        let long = "un deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize dix-sept dix-huit dix-neuf vingt et encore bien d'autres mots pour aller plus loin"
+        for text in [long.clone(), "# Un\n\n$long", "```\n${long.replace(" ", "")}\n```", "| a | b |\n|---|---|\n| $long | 2 |\n\n---"] {
+            for cols in [59u64, 60, 80, 120, 127, 128, 129, 130, 131, 200] {
+                let e = outlined(text, cols)
+                let rows = rows_of(mut e, cols, 20)
+                assert e.kept() == 3 && e.text_end() + 3 <= cols
+                assert last_columns(rows) + 3 <= cols
+                // A first heading moves nothing.
+                let end = e.text_end()
+                e.insert("# ", true)
+                assert e.text_end() == end
+            }
+        }
+        // Not when the text would have too little room, nor for what is not Markdown.
+        let e = outlined(long, 58)
+        assert e.kept() == 0 && e.text_end() == 58 && e.heading_count() == 0
+        e.cols = 80
+        e.ext = "py"
+        assert e.kept() == 0 && e.text_end() == 80
+        // A wide window keeps the text in the middle.
+        let wide = outlined(long, 200)
+        let was = wide.gutter()
+        wide.prefs.headings = false
+        assert wide.gutter() == was
+        // The panel of the folder leaves less room.
+        let f = outlined(long, 80)
+        f.key(F4, 0)
+        assert f.beside() > 0 && f.kept() == 0
+        let _ = rows_of(mut f, 100, 20)
+        assert f.beside() > 0 && f.kept() == 3
+    }
+}
+
+test "the headings are read again only after the text changed" {
+    provide { std.sys.MemFs } {
+        let e = outlined("# Un\n\n## Deux **gras**\n\n```\n# code\n```\n\n#\n\n### [Trois](a.md) é 🙂", 100)
+        assert e.heading_count() == 3
+        let list = e.headings_at(0, 9)
+        assert list[1].text == "Deux gras" && list[1].level == 2 && list[2].text == "Trois é 🙂"
+        assert e.headings_at(1, 1).len() == 1 && e.headings_at(3, 5).is_empty()
+        // What is read stays as it is through draws and moves.
+        e.outline.list[0].text = "lu"
+        for code in [terminal.KEY_DOWN, terminal.KEY_PAGE_DOWN, terminal.KEY_UP] { e.key(code, 0); let _ = rows_of(mut e, 100, 20); let _ = e.heading_count() }
+        assert e.headings_at(0, 1)[0].text == "lu"
+        e.go(Pos { line: 0, col: 4 }, false)
+        e.key('s', 0)
+        assert e.heading_count() == 3 && e.headings_at(0, 1)[0].text == "Uns"
+        assert e.widest_heading(1.5) == 13.0
+        e.insert("\n# Une autre, bien plus longue", false)
+        assert e.heading_count() == 4 && e.widest_heading(1.5) == 27.0
+        e.key('z', terminal.MOD_CTRL)
+        e.key('z', terminal.MOD_CTRL)
+        assert e.heading_count() == 3 && e.headings_at(0, 1)[0].text == "Un"
+    }
+}
+
+test "where one is follows the cursor, and the first row while the text rolls" {
+    provide { std.sys.MemFs } {
+        let text = "avant\n"
+        for i in 0..20u64 { text.push("\n# Titre $i\n\nun\n\ndeux\n") }
+        let e = outlined(text, 100)
+        assert e.heading_count() == 20 && e.heading_here() is .None
+        for (line, here) in [(1u64, Option<u64>.None), (2, .Some(0)), (7, .Some(0)), (8, .Some(1)), (121, .Some(19))] {
+            e.go(Pos { line, col: 0 }, false)
+            assert e.heading_here() == here
+        }
+        e.go(Pos { line: 0, col: 0 }, false)
+        let _ = rows_of(mut e, 100, 20)
+        e.rolling = true
+        for _k in 0..8u64 { let _ = e.roll(true) }
+        assert e.cur.line == 0 && e.heading_here() == .Some(1)
+        e.land()
+        assert e.heading_here() == .Some(1)
+    }
+}
+
+test "a heading that is taken goes on the first row, and near the end the screen stays full" {
+    provide { std.sys.MemFs } {
+        let text = ""
+        for i in 0..20u64 { text.push("# Titre $i\n\nun\n\ndeux\n\n") }
+        text.push("fin")
+        let e = outlined(text, 100)
+        for i in [5u64, 3, 12, 0] {
+            e.take_heading(i)
+            let rows = rows_of(mut e, 100, 20)
+            assert e.cur == Pos { line: i * 6, col: 0 } && e.anchor is .None && e.heading_here() == .Some(i)
+            assert rows[1].contains("# Titre $i") && e.skip == 0
+        }
+        // Already in sight, it goes up all the same.
+        e.take_heading(1)
+        assert rows_of(mut e, 100, 20)[1].contains("# Titre 1")
+        e.take_heading(19)
+        let rows = rows_of(mut e, 100, 20)
+        assert e.cur.line == 114 && rows[18].contains("fin") && rows.any(|r| r.contains("# Titre 19"))
+        e.take_heading(99)
+        assert e.cur.line == 114
+    }
+}

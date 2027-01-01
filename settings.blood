@@ -71,20 +71,22 @@ pub struct Prefs {
     pub folder: bool = false,
     /// How many columns it was given, 0 for the usual width.
     pub folder_width: u64 = 0,
+    /// Whether the headings of a note show at the right of its text, in the window.
+    pub headings: bool = false,
     /// What encre does by itself about a new version.
     pub updates: Updates = .Tell,
 }
 
 /// The settings the file may hold, one a line as `name = value`. The window keeps the place of the
 /// infos apart, as `window-infos`: its own buttons already take the top row.
-const SETTINGS: [str; 17] = ["infos", "show", "bar", "words", "numbers", "hint", "marks", "glide", "size", "font", "width", "spacing", "colours", "folder", "folder-width", "language", "updates"]
+const SETTINGS: [str; 18] = ["infos", "show", "bar", "words", "numbers", "hint", "marks", "glide", "size", "font", "width", "spacing", "colours", "folder", "folder-width", "headings", "language", "updates"]
 
 /// The name a line of the file sets, empty when it sets none of `SETTINGS`, then its value. The
 /// place of the infos in the other of the terminal and the `window` is none of them.
 priv fn setting_in(line: str, window: bool) -> (str, str) {
     let at = line.find("=") catch { _ => return ("", "") }
     let name: str = line[0..at].trim().clone()
-    if !window && (name == "font" || name == "folder" || name == "folder-width") { return ("", "") }
+    if !window && (name == "font" || name == "folder" || name == "folder-width" || name == "headings") { return ("", "") }
     if window && name == "infos" { return ("", "") }
     if window && name == "window-infos" { name = "infos" }
     for known in SETTINGS { if name == known { return (name.clone(), line[at + 1..line.len()].trim().clone()) } }
@@ -129,6 +131,7 @@ pub fn Editor.read_config(mut e: Editor) needs { std.sys.Fs } {
             let wide = std.num.parse_u64(v) ?? 0
             e.prefs.folder_width = if wide >= SIDE_LEAST && wide <= SIDE_MOST { wide } else { 0 }
         }
+        else if name == "headings" { e.prefs.headings = v == "on" }
         else if name == "updates" { e.prefs.updates = if v == "install" { .Install } else if v == "off" { .Off } else { .Tell } }
         else if name == "language" {
             e.prefs.english = v != "fr"
@@ -155,6 +158,7 @@ fn Editor.write_config(mut e: Editor) needs { std.sys.Fs } {
     if e.in_window && font_name(p.font) { text.push("font = ${p.font}\n") }
     if e.in_window { text.push("folder = ${on_off(p.folder)}\n") }
     if e.in_window && p.folder_width != 0 { text.push("folder-width = ${p.folder_width}\n") }
+    if e.in_window { text.push("headings = ${on_off(p.headings)}\n") }
     text.push("updates = ${match p.updates { .Tell => "tell", .Install => "install", .Off => "off" }}\n")
     text.push("width = ${if p.width == 0 { "full" } else { "${p.width}" }}\n")
     for (spacing, known) in SPACINGS { if spacing == p.spacing { text.push("spacing = $known\n") } }

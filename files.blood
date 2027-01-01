@@ -234,6 +234,7 @@ fn Editor.become(mut e: Editor, move n: Editor) {
     n.in_window = e.in_window
     n.on_mac = e.on_mac
     n.floating = e.floating
+    n.strip = e.strip
     n.side = std.mem.replace(mut e.side, SidePanel {})
     n.news = std.mem.take(mut e.news)
     n.recents_file = e.recents_file.clone()

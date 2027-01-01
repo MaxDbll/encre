@@ -97,7 +97,7 @@ test "the menus of the other systems and of a terminal keep their text" {
     provide { std.sys.MemFs } {
         for (english, shift) in [(false, "Maj"), (true, "Shift")] {
             let e = window_on(false, english, "/h/a.md")
-            let view = "^E|F4|14 ▸|▸|^$shift L|^,|F1|^$shift P"
+            let view = "^E|F4|F5|14 ▸|▸|^$shift L|^,|F1|^$shift P"
             // In a terminal of a Mac, Format has no key to tell.
             let format = if std.os.macos() { "" } else { "|Alt $shift F" }
             let seek = if std.os.macos() { if english { "^F then ^F" } else { "^F puis ^F" } } else { "^$shift F" }

@@ -166,6 +166,9 @@ pub struct Editor {
     priv indent: str,
     pub cols: u64,
     pub rows: u64,
+    /// The columns kept free at the right of a note for its headings, as many as the window draws them on.
+    pub strip: u64 = 3,
+    outline: Outline = Outline {},
     /// The panel of the folder.
     side: SidePanel = SidePanel {},
     /// Whether the file has another name, which the copy of the unsaved text does not know yet.
@@ -861,7 +864,8 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
     // GNOME's terminals keep F10 for their own menu.
     let bar = code == terminal.KEY_F1 + 1 || code == terminal.KEY_F1 + 9
     let folder = e.in_window && code == F4 && mods == 0
-    if code >= terminal.KEY_F1 && code <= 0xF8FF && !f1 && !f3 && !bar && !folder { return }
+    let titles = e.in_window && code == F5 && mods == 0
+    if code >= terminal.KEY_F1 && code <= 0xF8FF && !f1 && !f3 && !bar && !folder && !titles { return }
     if !e.word_stays(code, mods) { e.note = "" }
     e.hint = false
     e.news.line = ""
@@ -893,6 +897,13 @@ pub fn Editor.key(mut e: Editor, code: u32, mods: u8) needs { std.sys.Fs } {
         e.next = .None
         e.menu = .None
         e.flip_side(true)
+        return
+    }
+    if titles {
+        e.next = .None
+        e.menu = .None
+        e.prefs.headings = !e.prefs.headings
+        e.write_config()
         return
     }
     if ctrl && code == terminal.KEY_TAB {
@@ -1199,7 +1210,7 @@ pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: 
 }
 
 /// Takes away what the bottom told at the start. Whether there was something.
-priv fn Editor.drop_hint(mut e: Editor) -> bool {
+fn Editor.drop_hint(mut e: Editor) -> bool {
     if !e.shows_hint() && !e.shows_news() { return false }
     e.hint = false
     e.news.line = ""

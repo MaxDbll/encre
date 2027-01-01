@@ -13,7 +13,7 @@ const PAGE_WHEEL: u64 = 3
 priv fn groups() -> Vec<(str, str, Vec<Act>)> {
     [
         ("Texte", "Text", [.Fonts, .Sizes, .Widths, .Spacings, .Marks, .LineNumbers]),
-        ("Apparence", "Appearance", [.Looks, .Bars, FOLDER_PANEL, .Glide, .FullPath]),
+        ("Apparence", "Appearance", [.Looks, .Bars, FOLDER_PANEL, HEADINGS, .Glide, .FullPath]),
         ("Infos affichées", "Info shown", [.Infos, .Show { what: .Line }, .Show { what: .Total }, .Show { what: .Column }, .Show { what: .Lang }, .Show { what: .Words }]),
         ("Général", "General", [.Tongues, .Updates, .Hint]),
     ]
@@ -43,6 +43,7 @@ priv fn setting_name(act: Act) -> (str, str, str) {
         .Tongues => ("Langue de l'interface", "Interface language", ""),
         .Updates => ("Mises à jour", "Updates", "version"),
         .Hint => ("Aide au départ", "Hint at start", ""),
+        .Key { code, .. } if code == F5 => ("Titres", "Headings", "plan sommaire outline contents"),
         .Key { .. } => ("Panneau du dossier", "Folder panel", "fichiers files sidebar"),
         _ => ("", "", ""),
     }
@@ -65,7 +66,7 @@ priv fn Editor.is_on(e: Editor, act: Act) -> Option<bool> {
         .Glide => .Some(e.prefs.glide),
         .FullPath => .Some(e.title_full),
         .Hint => .Some(e.prefs.hint),
-        .Key { .. } => .Some(e.side.shown),
+        .Key { code, .. } => .Some(if code == F5 { e.prefs.headings } else { e.side.shown }),
         .Show { what } => .Some(match what {
             .Line => e.prefs.line,
             .Total => e.prefs.total,
@@ -321,7 +322,7 @@ fn Editor.place_list(mut e: Editor, m: Menu, count: u64, mut b: Frame) {
 }
 
 /// `s` in `room` columns, with an ellipsis when it is cut.
-priv fn cut_to(s: str, room: u64) -> str { if wide_of(s) <= room { s.clone() } else if room == 0 { "" } else { "${fitted(s, room - 1)}…" } }
+pub fn cut_to(s: str, room: u64) -> str { if wide_of(s) <= room { s.clone() } else if room == 0 { "" } else { "${fitted(s, room - 1)}…" } }
 
 /// Tells on the first line which way the page goes on, when it does not all show.
 fn page_more(b: Frame, count: u64, mut line: Line) {

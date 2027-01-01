@@ -346,25 +346,25 @@ test "the mouse opens the choices beside a row of the View menu, and leaves them
         for cols in [100u64, 70, 20] {
             let e = open_at("/h/a.md")
             e.in_window = true
-            let _ = rows_of(mut e, cols, 14)
+            let _ = rows_of(mut e, cols, 15)
             e.open_bar(3)
-            let _ = rows_of(mut e, cols, 14)
+            let _ = rows_of(mut e, cols, 15)
             let x = if cols == 20 { 2u64 } else { 38 }
-            e.mouse(terminal.MOUSE_MOVE, x, 6, 0, 0)
+            e.mouse(terminal.MOUSE_MOVE, x, 7, 0, 0)
             assert e.menu is .Some(m) && m.kind is .Sub { .. }
             let right = if cols == 100 { 65u64 } else { cols - 5 }
             // A choice by a click keeps it open.
-            e.mouse(terminal.MOUSE_MOVE, right, 9, 0, 0)
-            e.mouse(terminal.MOUSE_PRESS, right, 9, 0, 0)
+            e.mouse(terminal.MOUSE_MOVE, right, 10, 0, 0)
+            e.mouse(terminal.MOUSE_PRESS, right, 10, 0, 0)
             assert e.prefs.look == .Catppuccin && e.menu is .Some(m) && m.kind is .Sub { .. } && m.pick == 3
-            let _ = rows_of(mut e, cols, 14)
+            let _ = rows_of(mut e, cols, 15)
             if cols > 20 {
                 // Its own row keeps it, another row of the first menu closes it, a click there runs.
-                e.mouse(terminal.MOUSE_MOVE, x, 6, 0, 0)
+                e.mouse(terminal.MOUSE_MOVE, x, 7, 0, 0)
                 assert e.menu is .Some(m) && m.kind is .Sub { .. }
                 e.mouse(terminal.MOUSE_PRESS, x, 2, 0, 0)
                 assert !e.prefs.numbers && e.menu is .Some(m) && m.kind is .Bar { .. } && m.pick == 1
-                e.mouse(terminal.MOUSE_MOVE, x, 6, 0, 0)
+                e.mouse(terminal.MOUSE_MOVE, x, 7, 0, 0)
                 e.mouse(terminal.MOUSE_MOVE, x, 1, 0, 0)
                 assert e.menu is .Some(m) && m.kind is .Bar { .. } && m.pick == 0
             }
@@ -785,13 +785,13 @@ test "in the window, the text grows and shrinks, and the size is kept once it se
         e.key(terminal.KEY_ESCAPE, 0)
         // From the menu, which stays open and shows the size.
         e.open_bar(3)
-        for _k in 0..4u64 { e.key(terminal.KEY_DOWN, 0) }
-        assert rows_of(mut e, 100, 24)[5].ends_with("15 ▸")
+        for _k in 0..5u64 { e.key(terminal.KEY_DOWN, 0) }
+        assert rows_of(mut e, 100, 24)[6].ends_with("15 ▸")
         e.key(terminal.KEY_RIGHT, 0)
         e.key(terminal.KEY_ENTER, 0)
         e.key(terminal.KEY_ENTER, 0)
         let r = rows_of(mut e, 100, 24)
-        assert e.prefs.size == 17 && r[5].contains("17 ▸") && r[5].contains("Plus grand") && r[7].contains("Normal")
+        assert e.prefs.size == 17 && r[6].contains("17 ▸") && r[6].contains("Plus grand") && r[8].contains("Normal")
         // A size that makes no sense in the file is brought back.
         put("/h/c/config", "size = 900\n")
         f.read_config()
@@ -1454,7 +1454,7 @@ test "every list of choices stays open on the one just taken, with its dot" {
         click_row(mut e, "Plus petit")
         assert e.prefs.size == 12 && picked(e) == "Plus petit"
         let first = e.sheets()[0].clone()
-        assert first.lines[4].bits[1].text == "12 ▸"
+        assert first.lines[5].bits[1].text == "12 ▸"
         e.open_choices(.Infos)
         click_row(mut e, "Cachées")
         e.key(terminal.KEY_LEFT, 0)

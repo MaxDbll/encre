@@ -321,14 +321,14 @@ pub fn Editor.gutter(e: Editor) -> u64 { e.beside() + e.margin() + e.numbers_wid
 priv fn Editor.margin(e: Editor) -> u64 {
     if !e.is_narrow() { return 0 }
     let free = (e.cols - e.beside() - e.prefs.width) / 2
-    free - std.num.min(e.numbers_wide(), free)
+    std.num.min(free - std.num.min(e.numbers_wide(), free), e.cols - e.beside() - e.numbers_wide() - e.prefs.width - 1 - e.kept())
 }
 
 /// Whether the window is wider than the text may be: for Markdown, in encre's own window.
-priv fn Editor.is_narrow(e: Editor) -> bool { e.in_window && e.wraps() && e.prefs.width > 0 && e.cols > e.beside() + e.numbers_wide() + e.prefs.width + 1 }
+priv fn Editor.is_narrow(e: Editor) -> bool { e.in_window && e.wraps() && e.prefs.width > 0 && e.cols > e.beside() + e.numbers_wide() + e.prefs.width + 1 + e.kept() }
 
 /// The column after the last one the text may take. That one is kept for the cursor.
-fn Editor.text_end(e: Editor) -> u64 { if e.is_narrow() { e.gutter() + e.prefs.width + 1 } else { e.cols } }
+fn Editor.text_end(e: Editor) -> u64 { if e.is_narrow() { e.gutter() + e.prefs.width + 1 } else { e.cols - e.kept() } }
 
 /// Whether this cell is in the text or in what a prompt asks the user to type.
 pub fn Editor.text_cell(e: Editor, g: terminal.Grid, col: u64, row: u64) -> bool {
@@ -345,7 +345,7 @@ pub fn Editor.text_cell(e: Editor, g: terminal.Grid, col: u64, row: u64) -> bool
 }
 
 /// The numbers of the lines, with a blank on each side.
-priv fn Editor.numbers_wide(e: Editor) -> u64 {
+fn Editor.numbers_wide(e: Editor) -> u64 {
     if !e.prefs.numbers { return 1 }
     let digits: u64 = 1
     let n = e.doc.lines.len()
@@ -388,7 +388,7 @@ pub struct View { pub era: u64 = 0, pub top: u64 = 0, pub skip: u64 = 0, pub lef
 /// The view last drawn, `None` when something else than the text has the cursor.
 pub fn Editor.view(e: Editor) -> Option<View> {
     if !(e.menu is .None) || !(e.prompt is .None) || e.panel != .None || e.mouse_hold.is_some() || e.side_has_keys() { return .None }
-    .Some(View { era: e.era, top: e.top, skip: e.skip, left: e.left, cols: e.cols - e.beside(), rows: e.rows })
+    .Some(View { era: e.era, top: e.top, skip: e.skip, left: e.left, cols: e.cols - e.beside() - e.kept(), rows: e.rows })
 }
 
 // --- The rows of the whole text, for the bar at its right ---
