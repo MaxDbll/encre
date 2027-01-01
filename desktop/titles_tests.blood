@@ -322,13 +322,20 @@ test "the list stops at both ends, and leaves them again" {
     }
 }
 
+/// What the fingers send to go down by `points`, as each system counts it.
+priv fn fingers(points: f32, tall: f32) -> ui.engine.HostEvent {
+    let b = if std.os.target() == .Windows { points / tall * 1600.0 / 3.0 } else { points * 16.0 }
+    scroll_event(-(b.round().to_i32()), ui.engine.WHEEL_PRECISE)
+}
+
 test "a touchpad moves the list point by point, and a press takes the title really under the mouse" {
     provide { std.sys.MemFs } {
         let (face, editor, mouse) = long_list(3)
         let (first, tall) = (face.titles.first, title_tall(face))
         let t = START + 1000 * MS
-        for i in 1..5u64 { assert titles_event(mut mouse, mut face, mut editor, scroll_event(-48, 0), t + i * 10 * MS) }
-        assert (list_at(face) - first.to_f32() - 12.0 / tall).abs() < 0.001 && face.titles.roll.fingers == .Loose
+        for i in 1..5u64 { assert titles_event(mut mouse, mut face, mut editor, fingers(3.0, tall), t + i * 10 * MS) }
+        // The events are in whole units, which are large on Windows.
+        assert (list_at(face) - first.to_f32() - 12.0 / tall).abs() < 0.005 && face.titles.roll.fingers == .Loose
         // Under the mouse, in the middle of row 3, there is now the next one.
         assert face.titles.over == .Some(4)
         assert titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_DOWN, mouse.x, mouse.y), t + 50 * MS)
@@ -338,12 +345,12 @@ test "a touchpad moves the list point by point, and a press takes the title real
         // Quiet, the fingers are gone and it settles; closed on its way, it is at rest when it opens again.
         let _ = titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_UP, mouse.x, mouse.y), t + 260 * MS)
         t += 1000 * MS
-        assert titles_event(mut mouse, mut face, mut editor, scroll_event(-32, 0), t)
+        assert titles_event(mut mouse, mut face, mut editor, fingers(2.0, tall), t)
         assert face.titles.roll.on && face.titles.roll.part > 0.0
         list_on(mut face, mut editor, t + 121 * MS)
         list_on(mut face, mut editor, t + 400 * MS)
         assert list_at(face) == (first + 1).to_f32() && face.titles.wait(t) is .None
-        assert titles_event(mut mouse, mut face, mut editor, scroll_event(-32, 0), t + 500 * MS)
+        assert titles_event(mut mouse, mut face, mut editor, fingers(2.0, tall), t + 500 * MS)
         let _ = titles_event(mut mouse, mut face, mut editor, at_point(ui.engine.EV_MOVE, 200.0, 200.0), t + 510 * MS)
         let _ = face.titles.step(t + 700 * MS, true)
         titles_draw(mut face, mut editor)
