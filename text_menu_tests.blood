@@ -1,0 +1,164 @@
+namespace encre
+
+priv fn text_rows_of(e: Editor) -> Vec<Item> {
+    if e.menu is .Some(m) { m.items() } else { [] }
+}
+
+priv fn take_text_row(mut e: Editor, act: Act) needs { std.sys.Fs } {
+    let list = text_rows_of(e)
+    let i = row_of(list, act)
+    assert i < list.len() && list[i].act == act
+    for _ in 0..i { e.key(terminal.KEY_DOWN, 0) }
+    e.key(terminal.KEY_ENTER, 0)
+}
+
+test "text menu follows the selection and the link under the mouse" {
+    provide { std.sys.MemFs } {
+        let e = Editor.new("prefix [word](https://a.fr) end\nlast", "n.md", 80, 24)
+        e.in_window = true
+        e.on_mac = true
+        e.prefs.english = false
+        e.go(Pos { line: 0, col: 7 }, false)
+        e.go(Pos { line: 1, col: 2 }, true)
+        let selected = e.range()
+        let x = e.gutter() + 9
+        e.right_click(x, e.head())
+        let items = text_rows_of(e)
+        assert e.range() == selected && items.len() == 10
+        assert items[0].name == "Tout sélectionner" && items[0].hint == "⌘A"
+        assert items[1].name == "Couper" && items[1].hint == "⌘X"
+        assert items[6].act == .Link && items[7].act == .Follow && items[7].hint == "⌥⏎"
+        assert items[8].name == "Copier l'adresse" && items[9].name == "Plus…" && items[9].hint == "⌃Espace"
+        e.key('j', 0)
+        assert e.range() == selected && e.menu is .Some(m) && m.typed == "" && m.pick == 0
+        take_text_row(mut e, .CopyAddress)
+        assert e.clip_out == .Some("https://a.fr") && e.range() == selected
+
+        e.go(Pos { line: 1, col: 0 }, false)
+        e.go(Pos { line: 1, col: 3 }, true)
+        e.right_click(x, e.head())
+        assert e.cur == Pos { line: 0, col: 9 } && e.range() is .None
+        assert text_rows_of(e).len() == 5
+        take_text_row(mut e, .Follow)
+        assert std.mem.take(mut e.open_out) == .Some("https://a.fr")
+        e.right_click(x, e.head())
+        e.key(terminal.KEY_ENTER, terminal.MOD_ALT)
+        assert e.open_out == .Some("https://a.fr")
+    }
+}
+
+test "text menu stays inside the window and uses the left click position" {
+    provide { std.sys.MemFs } {
+        for (text, path) in [("**bold** and a very long line of words that wraps twice around this window\n\n```\ncode\n```", "n.md"), ("a\nlast", "n.txt"), ("before\n\n![pic](pic.png)\n\nafter", "n.md")] {
+            for marks in [false, true] {
+                for (col, row) in [(0u64, 1u64), (34, 1), (0, 12), (34, 12), (8, 2), (25, 4), (7, 5)] {
+                    let right = Editor.new(text, path, 35, 14)
+                    let left = Editor.new(text, path, 35, 14)
+                    right.prefs.marks = marks
+                    left.prefs.marks = marks
+                    let _ = rows_of(mut right, 35, 14)
+                    let _ = rows_of(mut left, 35, 14)
+                    left.mouse(terminal.MOUSE_PRESS, col, row, 0, 1)
+                    left.end_mouse()
+                    right.right_click(col, row)
+                    assert right.cur == left.cur && right.range() is .None
+                    let sheets = right.sheets()
+                    assert sheets.len() == 1
+                    let menu = sheets[0]
+                    assert menu.left + menu.wide <= 35 && menu.top >= 1 && menu.top + menu.lines.len() <= 13
+                    if row == 1 && col == 0 { assert menu.top == row + 1 && menu.left == col }
+                    right.mouse(terminal.MOUSE_PRESS, 34, 0, 0, 2)
+                    assert right.menu is .None
+                    right.mouse(terminal.MOUSE_DRAG, 5, 8, 0, 3)
+                    assert right.range() is .None
+                }
+            }
+        }
+        let blank = Editor.new("", "", 80, 24)
+        blank.right_click(15, 3)
+        assert blank.menu is .None
+        let question = Editor.new("text", "n.md", 80, 24)
+        question.key('f', CTRL)
+        question.right_click(15, 3)
+        assert question.prompt is .Find && question.menu is .None
+    }
+}
+
+test "text menu edit rows use the same selection and undo as their shortcuts" {
+    provide { std.sys.MemFs } {
+        let shortcuts: Vec<u32> = ['a', 'c', 'x', 'v', 'b', 'i', ' ']
+        for code in shortcuts {
+            let from_menu = Editor.new("a word here", "n.md", 80, 24)
+            let from_key = Editor.new("a word here", "n.md", 80, 24)
+            from_menu.in_window = true
+            from_key.in_window = true
+            from_menu.go(Pos { line: 0, col: 2 }, false)
+            from_menu.go(Pos { line: 0, col: 6 }, true)
+            from_key.go(Pos { line: 0, col: 2 }, false)
+            from_key.go(Pos { line: 0, col: 6 }, true)
+            from_menu.right_click(from_menu.gutter() + 3, from_menu.head())
+            take_text_row(mut from_menu, .Key { code, mods: CTRL })
+            from_key.key(code, CTRL)
+            assert from_menu.clip_out == from_key.clip_out && from_menu.clip_wanted == from_key.clip_wanted
+            if code == 'v' {
+                assert from_menu.clip_wanted && from_menu.takes_picture()
+                from_menu.paste_clip(.Some("replacement"))
+                from_key.paste_clip(.Some("replacement"))
+            }
+            assert body(from_menu) == body(from_key) && from_menu.range() == from_key.range() && from_menu.cur == from_key.cur
+            if code == ' ' {
+                assert from_menu.menu is .Some(m) && m.kind == .Insert
+            } else if code == 'x' || code == 'v' || code == 'b' || code == 'i' {
+                assert body(from_menu) != "a word here"
+                from_menu.key('z', CTRL)
+                assert body(from_menu) == "a word here"
+            }
+        }
+        let link = Editor.new("a word here", "n.md", 80, 24)
+        link.go(Pos { line: 0, col: 2 }, false)
+        link.go(Pos { line: 0, col: 6 }, true)
+        link.right_click(link.gutter() + 3, link.head())
+        take_text_row(mut link, .Link)
+        assert link.prompt is .Link
+        write_keys(mut link, "https://a.fr\n")
+        assert body(link) == "a [word](https://a.fr) here"
+        link.key('z', CTRL)
+        assert body(link) == "a word here"
+    }
+}
+
+test "text menu table rows stay first and paste follows host clipboard support" {
+    provide { std.sys.MemFs } {
+        for can_paste in [false, true] {
+            let e = Editor.new("| a | b |\n|---|---|\n| c | d |", "n.md", 80, 24)
+            e.terminal_clipboard = can_paste
+            e.go(Pos { line: 0, col: 0 }, false)
+            e.go(Pos { line: 2, col: 4 }, true)
+            let selected = e.range()
+            e.right_click(e.gutter() + 2, e.head())
+            let list = text_rows_of(e)
+            assert list[0].act == .Grid { op: .RowBelow } && e.range() == selected
+            assert list.any(|it| it.act is .Key { code: 'x', .. })
+            assert list.any(|it| it.act is .Key { code: 'c', .. })
+            assert list.any(|it| it.act is .Key { code: 'v', .. }) == can_paste
+            take_text_row(mut e, .Grid { op: .RowBelow })
+            assert e.doc.lines.len() == 4 && !e.doc.lines[2].contains("c") && e.doc.lines[3].contains("c")
+        }
+    }
+}
+
+test "text menu paste requests a picture through the usual clipboard path" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/note")?
+        let e = Editor.new("text", "/note/n.md", 80, 24)
+        e.in_window = true
+        e.right_click(e.gutter(), e.head())
+        take_text_row(mut e, .Key { code: 'v', mods: CTRL })
+        assert e.clip_wanted && e.takes_picture()
+        e.paste_png("picture")
+        assert !e.clip_wanted && body(e).contains("![n-image-1](n-image-1.png)")
+        assert std.sys.Fs.read_text("/note/n-image-1.png")? == "picture"
+        e.key('z', CTRL)
+        assert body(e) == "text"
+    }
+}

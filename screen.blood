@@ -253,7 +253,7 @@ fn Editor.shows_hint(e: Editor) -> bool { e.hint && e.prefs.hint && e.rows >= 6 
 fn Editor.shows_news(e: Editor) -> bool { !e.news.line.is_empty() && e.rows >= 6 && e.prompt is .None && e.note.is_empty() }
 
 /// Whether the window has room for the welcome.
-priv fn Editor.has_welcome(e: Editor) -> bool { e.rows >= 20 && e.cols - e.beside() >= 50 }
+fn Editor.has_welcome(e: Editor) -> bool { e.rows >= 20 && e.cols - e.beside() >= 50 }
 
 /// The column where `w` columns start, to be in the middle of what the panel leaves.
 priv fn Editor.centred(e: Editor, w: u64) -> u64 { e.beside() + (e.cols - e.beside() - w) / 2 }

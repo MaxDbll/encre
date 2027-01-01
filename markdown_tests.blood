@@ -937,18 +937,18 @@ test "the table menu adds, drops, moves and aligns, one undo each" {
     }
 }
 
-test "the table menu opens by the right button, and only in a table" {
+test "the right button offers table rows only in a table" {
     provide { std.sys.MemFs } {
         let e = md("ici\n\n| a | b |\n|---|---|\n| c | d |\n\n```\n| x |\n```")
         let _ = rows_of(mut e, 60, 24)
         e.right_click(9, 5)
-        assert e.menu is .Some(m) && m.kind is .Table
-        assert e.cur.line == 4 && rows_of(mut e, 60, 24)[6].contains("Tableau :")
+        assert e.menu is .Some(m) && m.kind is .Text { .. } && m.list[0].act == .Grid { op: .RowBelow }
+        assert e.cur.line == 4 && rows_of(mut e, 60, 24)[6].contains("Ligne en dessous")
         e.right_click(5, 1)
-        assert e.menu is .None && e.cur.line == 4
+        assert e.menu is .Some(m) && m.list[0].act is .Key { code: 'a', .. } && e.cur.line == 0
         e.right_click(5, 8)
-        assert e.menu is .None
-        for row in [0u64, 23, 90] { e.right_click(5, row); assert e.menu is .None }
+        assert e.menu is .Some(m) && m.list[0].act is .Key { code: 'a', .. } && e.cur.line == 7
+        for row in [0u64, 24, 90] { e.right_click(5, row); assert e.menu is .None }
         // Elsewhere, the usual menu.
         e.go(Pos { line: 0, col: 0 }, false)
         e.key(' ', CTRL)
@@ -1171,7 +1171,7 @@ test "the copy of a picture is only offered where it helps, by a right click too
             e.go(Pos { line: 0, col: 0 }, false)
             let _ = rows_of(mut e, 80, 20)
             e.right_click(8, e.head() + 1)
-            assert e.menu.is_some() == offers && copy_is_second(e) == offers && e.cur.line == (if offers { 1u64 } else { 0u64 })
+            assert e.menu.is_some() && copy_is_second(e) == offers && e.cur.line == 1
         }
     }
 }

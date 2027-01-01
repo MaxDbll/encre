@@ -109,6 +109,8 @@ pub struct Editor {
     pub config_file: str = "",
     /// Whether encre has a window of its own, rather than a terminal.
     pub in_window: bool = false,
+    /// Whether the terminal can read the system clipboard.
+    terminal_clipboard: bool = false,
     /// Whether that window is on macOS, where Cmd does what Ctrl does elsewhere.
     pub on_mac: bool = false,
     /// Whether the window draws the menus itself, over the text.
@@ -595,6 +597,12 @@ priv fn Editor.pick_line(mut e: Editor) {
     e.doc.break_group()
 }
 
+/// Gives text to both the editor and its host.
+fn Editor.send_clip(mut e: Editor, move text: str) {
+    e.clip_out = .Some(text.clone())
+    e.clip = text
+}
+
 /// The answer to `clip_wanted`: the system clipboard, or `None` to use the editor's own.
 pub fn Editor.paste_clip(mut e: Editor, system: Option<str>) needs { std.sys.Fs } {
     e.meet_table()
@@ -621,8 +629,7 @@ priv fn Editor.to_clip(mut e: Editor, cut: bool) {
         .Some((a, b)) => e.doc.text_range(a, b),
         .None => "${e.doc.lines[e.cur.line]}\n",
     }
-    e.clip_out = .Some(text.clone())
-    e.clip = text
+    e.send_clip(move text)
     if !cut { e.note = e.t("Copié", "Copied") }
     else if e.clip_line { e.delete_lines() }
     else { e.insert("", false) }
@@ -1123,31 +1130,24 @@ pub fn Editor.end_mouse(mut e: Editor) {
     e.meet_table()
 }
 
-/// The right button in a table opens its menu on the cell under the mouse. On a picture from another
-/// folder, it opens what can be done to it.
+/// What can be done under the right button.
 pub fn Editor.right_click(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs } {
     defer e.end_mouse()
     e.touch()
     if e.panel != .None || !(e.prompt is .None) { return }
+    let settings = e.menu is .Some(m) && in_page(m.kind)
     e.menu = .None
     let head = e.head()
     if e.on_side(col, row) { e.open_side_menu(col, row); return }
+    let naming = e.is_naming()
     e.drop_name()
     if row < head || row >= head + e.text_rows() { return }
     e.side.keys = false
+    if settings || naming || (e.is_blank() && e.has_welcome()) { return }
     let p = e.at_cell(col, row)
-    if !is_markdown(e.ext) { return }
-    if picture_in(e.doc.lines[p.line]).is_some() {
-        let was = e.cur
-        e.cur = p
-        let far = e.far_picture().is_some()
-        e.cur = was
-        if far { e.go(p, false); e.open_insert() }
-        return
-    }
-    if !e.doc.lines[p.line].trim().starts_with("|") { return }
-    e.go(p, false)
-    let _ = e.open_table()
+    let selected = e.range() is .Some((a, b)) && !p.before(a) && p.before(b)
+    if !selected { e.go(p, false) }
+    e.open_text_menu(col, row, p, selected)
 }
 
 pub fn Editor.mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8, now: u64) needs { std.sys.Fs } {

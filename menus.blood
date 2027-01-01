@@ -18,6 +18,8 @@ pub enum MenuKind {
     ToFolder,
     /// What can be done in the panel, under the cell the right button pressed.
     Shelf { col: u64, row: u64 },
+    /// What can be done to the text under the right button.
+    Text { col: u64, row: u64, at: Pos },
     Recents,
     /// The headings of the text, to go to one.
     Outline,
@@ -200,6 +202,9 @@ fn Editor.take_row(mut e: Editor, move m: Menu, i: u64) needs { std.sys.Fs } {
     let items = m.items()
     if i >= items.len() { return }
     if m.kind is .Shelf { .. } { e.do_in_side(items[i]); return }
+    if m.kind is .Text { at, .. } && items[i].act is .Grid { .. } | .RenamePicture | .BringPicture {
+        e.go(at, false)
+    }
     if m.kind == .Recents && items[i].act is .Folder { e.go_folder(items[i].path); return }
     if m.kind is .Page | .Insert && leads(items[i].act) {
         m.pick = i
@@ -318,6 +323,12 @@ priv fn Editor.choose(mut e: Editor, it: Item) needs { std.sys.Fs } {
         .File => e.leave(.Open { path: it.path.clone(), heading: "", recent: false }),
         .RecentFile => e.leave(.Open { path: it.path.clone(), heading: "", recent: true }),
         .Follow => e.follow_link(it.path),
+        .CopyAddress => {
+            e.clip_line = false
+            let address = it.path.clone()
+            e.send_clip(move address)
+            e.note = e.t("Adresse copiée", "Address copied")
+        },
         .Heading { line } => e.show_line(line),
         .Forget => {
             e.clear_recents()
@@ -352,6 +363,10 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
         e.save_key(move m, code, mods)
         return true
     }
+    if m.kind is .Text { .. } && code == terminal.KEY_ENTER && mods & terminal.MOD_ALT != 0 {
+        for it in items { if it.act == .Follow { e.choose(it); return true } }
+        return false
+    }
     if code == terminal.KEY_ENTER || code == terminal.KEY_TAB {
         if n > 0 { let i = std.num.min(m.pick, n - 1); e.take_row(move m, i) }
         return true
@@ -370,7 +385,7 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
     // Nothing to narrow there, and a letter must not end up in the text.
     let arrow = code == terminal.KEY_UP || code == terminal.KEY_DOWN
     let types = m.kind is .Fonts && (code == terminal.KEY_BACKSPACE || is_text(code))
-    if (bar_of(m.kind).is_some() || in_page(m.kind) || m.kind is .Shelf { .. }) && !arrow && !types {
+    if (bar_of(m.kind).is_some() || in_page(m.kind) || m.kind is .Shelf { .. } | .Text { .. }) && !arrow && !types {
         let shortcut = mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0
         if !shortcut { e.menu = .Some(m); return true }
         if !(m.kind is .Fonts) { return false }
@@ -413,7 +428,7 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
 /// has nothing to narrow, then closes.
 fn Editor.paste_in_list(mut e: Editor, text: str) -> bool needs { std.sys.Fs } {
     let .Some(m) = std.mem.take(mut e.menu) else { return false }
-    if bar_of(m.kind).is_some() || m.kind is .Choices { .. } | .Shelf { .. } { return false }
+    if bar_of(m.kind).is_some() || m.kind is .Choices { .. } | .Shelf { .. } | .Text { .. } { return false }
     if m.kind == .Seek {
         let typed = if m.fresh { "" } else { m.typed.clone() }
         typed.push(text.replace("\n", " ").replace("\r", " "))
@@ -490,6 +505,44 @@ fn Editor.top_start(e: Editor) -> u64 { std.num.min(e.signs_end(), e.top_end()) 
 
 priv fn Editor.key_item(e: Editor, name: str, hint: str, code: u32, mods: u8) -> Item {
     Item { name: name.clone(), hint: e.keys(hint), words: "", act: .Key { code, mods } }
+}
+
+/// The short menu of the text, with the old table or picture rows first.
+fn Editor.open_text_menu(mut e: Editor, col: u64, row: u64, at: Pos, selected: bool) needs { std.sys.Fs } {
+    let list: Vec<Item> = []
+    let md = is_markdown(e.ext)
+    if md {
+        let cur = e.cur
+        e.cur = at
+        if picture_in(e.doc.lines[at.line]).is_some() && e.far_picture() is .Some(path) {
+            if e.mend_item() is .Some(it) { list.push(it) }
+            let rename = path.clone()
+            list.push(e.rename_picture_item(move rename))
+            list.push(e.bring_picture_item(move path))
+        } else if e.doc.lines[at.line].trim().starts_with("|") && e.read_table() is .Some(t) {
+            list = e.table_items(t)
+        }
+        e.cur = cur
+    }
+    let ctrl = terminal.MOD_CTRL
+    list.push(e.key_item(e.t("Tout sélectionner", "Select all"), "^A", 'a', ctrl))
+    if selected {
+        list.push(e.key_item(e.t("Couper", "Cut"), "^X", 'x', ctrl))
+        list.push(e.key_item(e.t("Copier", "Copy"), "^C", 'c', ctrl))
+    }
+    if e.in_window || e.terminal_clipboard { list.push(e.key_item(e.t("Coller", "Paste"), "^V", 'v', ctrl)) }
+    if selected && md {
+        list.push(e.key_item(e.t("Gras", "Bold"), "^B", 'b', ctrl))
+        list.push(e.key_item(e.t("Italique", "Italic"), "^I", 'i', ctrl))
+        list.push(e.link_item())
+    }
+    if link_at(e.doc.lines[at.line], at.col) is .Some(to) {
+        let follow = to.clone()
+        list.push(e.follow_item(move follow))
+        list.push(Item { name: e.t("Copier l'adresse", "Copy the address"), hint: "", words: "", act: .CopyAddress, path: to })
+    }
+    list.push(e.key_item(e.t("Plus…", "More…"), e.t("^Espace", "^Space"), ' ', ctrl))
+    e.open_menu(.Text { col, row, at }, move list, 0)
 }
 
 priv fn box_of(on: bool) -> str { if on { "☑" } else { "☐" } }
@@ -910,7 +963,7 @@ fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Frame {
     let width = if m.kind is .Files | .Pictures | .Recents | .Outline | .SaveTo | .ToFolder | .Commands | .Seek { FILES_WIDTH }
         else if bar_of(m.kind) == .Some(1) { 42u64 }
         // The name of what moved is in it.
-        else if m.kind == .Insert && !m.list.is_empty() && m.list[0].act is .Mend { MEND_WIDTH } else { MENU_WIDTH }
+        else if m.kind is .Insert | .Text { .. } && !m.list.is_empty() && m.list[0].act is .Mend { MEND_WIDTH } else { MENU_WIDTH }
     let wide = std.num.min(width, e.cols)
     let most = e.cols - wide
     let room = bottom - head
@@ -924,7 +977,7 @@ fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Frame {
             b.shown = std.num.min(count, room)
             b.left = std.num.min(e.word_at(at), most)
         },
-        .Shelf { col, row } => {
+        .Shelf { col, row } | .Text { col, row, .. } => {
             b.ask = 0
             b.shown = std.num.min(count, room)
             b.left = std.num.min(col, most)

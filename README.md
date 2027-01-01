@@ -238,6 +238,10 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 
 ### Editing
 
+Right-click the text to open its menu, or Control-click in the macOS window. A click inside the selection keeps it. A click elsewhere puts the cursor under the mouse. Cut and Copy appear when text is selected. Paste appears in the window and in terminals where encre can read the system clipboard.
+
+On a Markdown selection, the menu also offers Bold, Italic and Link. On a link, it offers Open the link and Copy the address. In Markdown, More… opens the Ctrl+Space menu.
+
 | Keys | Action |
 |---|---|
 | Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z | undo, redo |
@@ -277,7 +281,7 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 | Ctrl+Space then Enter in a table, or a right click | add, delete, move or align its rows and columns, or format it |
 | Alt+←/→ (Option on a Mac) on a picture | make it smaller or larger; the width is kept in the text, as `![name\|400](photo.png)` |
 | A click under a web picture | load it |
-| Ctrl+click on a link, or Alt+Enter in it | open it: a website in your browser, a note or a heading in encre. In the window, the pointer is a hand over a link while Ctrl is down |
+| Ctrl+click on a link (Cmd+click in the macOS window), or Alt+Enter in it | open it in your browser or in encre. In the window, the pointer is a hand while you hold the modifier over a link |
 | Ctrl+E | show or hide the marks, as `**` and `>`. The `#` of titles stay |
 
 ### A table of contents

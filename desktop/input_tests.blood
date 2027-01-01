@@ -139,3 +139,15 @@ test "Cmd counts as Ctrl for the mouse on macOS only" {
     let both = vt.KeyMods { shift: true, alt: false, ctrl: true, super_key: false }
     assert pointer_mods(both, true) == terminal.MOD_CTRL | terminal.MOD_SHIFT
 }
+
+test "the context button includes macOS Control-click and keeps link modifiers elsewhere" {
+    let press = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: 0, b: 0, t_ns: 0 }
+    let right = 1u32 << ui.engine.BUTTON_SHIFT
+    assert ui.engine.button_from_mods(right) == .Right
+    assert context_press(ui.engine.HostEvent { mods: right, ..press }, false)
+    assert context_press(ui.engine.HostEvent { mods: right | 8, ..press }, true)
+    assert context_press(ui.engine.HostEvent { mods: 8, ..press }, true)
+    assert !context_press(ui.engine.HostEvent { mods: 1, ..press }, true)
+    assert !context_press(ui.engine.HostEvent { mods: 1, ..press }, false)
+    assert !context_press(ui.engine.HostEvent { kind: ui.engine.EV_UP, mods: 8, ..press }, true)
+}

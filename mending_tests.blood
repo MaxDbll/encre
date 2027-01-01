@@ -337,6 +337,7 @@ test "the question never comes under the hand: a key, a click or a paste since t
             drag(mut e, "japon.md", "recettes/")
             let _ = e.mend_slice(S, true, 0)
             if way == 0 { e.key('o', 0) } else if way == 1 { e.mouse(terminal.MOUSE_PRESS, 60, 5, 0, 1); e.end_mouse() } else if way == 2 { e.paste("o") } else { e.right_click(60, 5) }
+            if way == 3 { e.key(terminal.KEY_ESCAPE, 0) }
             mends(mut e, 1)
             assert e.prompt is .None && e.note == "3 notes mènent encore à l'ancienne place de japon.md"
             // It stays while one types, and the letters go in the text.
