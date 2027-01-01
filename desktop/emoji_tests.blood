@@ -19,9 +19,11 @@ priv fn ready_colors() -> Colors {
 
 priv fn push_chunk(mut out: std.bytes.Bytes, name: str, data: [u8]) {
     out.push_u32_be(data.len.to_u32())
+    let at = out.len()
     out.push_str(name)
     out.push_bytes(data)
-    out.push_u32_be(0)
+    let crc = std.hash.crc32(out.view_of()[at..out.len()])
+    out.push_u32_be(crc)
 }
 
 /// A PNG of `lines`, each with how it is written first.

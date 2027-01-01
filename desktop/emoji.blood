@@ -84,43 +84,14 @@ fn is_emoji(text: str) -> bool {
 /// A picture, four bytes a dot.
 struct Raster { w: u64, h: u64, dots: Vec<u8> }
 
-priv fn number(b: [u8], at: u64) -> u64 { b[at].to_u64() << 24 | b[at + 1].to_u64() << 16 | b[at + 2].to_u64() << 8 | b[at + 3].to_u64() }
-
 /// Reads a PNG as `pango-view` writes it: four bytes a dot, line after line. `None` for any other.
 fn raster_of(png: [u8]) -> Option<Raster> {
-    if png.len < 33 || number(png, 0) != 0x89504E47 || number(png, 12) != 0x49484452 { return .None }
-    let (w, h) = (number(png, 16), number(png, 20))
+    if png.len < 33 || !png[0..8].eq(b"\x89PNG\x0d\x0a\x1a\x0a") { return .None }
+    let (w, h) = (std.bytes.load_u32_be(png, 16).to_u64(), std.bytes.load_u32_be(png, 20).to_u64())
     if png[24] != 8 || png[25] != 6 || png[28] != 0 || w == 0 || h == 0 || w > 4096 || h > 32768 { return .None }
-    let packed = std.bytes.Bytes.new()
-    let at: u64 = 8
-    while at + 12 <= png.len {
-        let long = number(png, at)
-        if long > png.len - at - 12 { return .None }
-        if number(png, at + 4) == 0x49444154 { packed.push_bytes(png[at + 8..at + 8 + long]) }
-        at += long + 12
-    }
-    let line = w * 4
-    let raw = std.compress.deflate.inflate_zlib(packed.view_of(), std.compress.deflate.Options { max_out: h * (line + 1) }) catch { _ => return .None }
-    if raw.len() != h * (line + 1) { return .None }
-    let dots = Vec.filled<u8>(h * line, 0)
-    for y in 0..h {
-        let from = y * (line + 1)
-        let how = raw[from]
-        if how > 4 { return .None }
-        for x in 0..line {
-            let left = if x >= 4 { dots[y * line + x - 4].to_i32() } else { 0i32 }
-            let up = if y > 0 { dots[(y - 1) * line + x].to_i32() } else { 0i32 }
-            let corner = if x >= 4 && y > 0 { dots[(y - 1) * line + x - 4].to_i32() } else { 0i32 }
-            let guess = match how { 0 => 0i32, 1 => left, 2 => up, 3 => (left + up) / 2, _ => nearest(left, up, corner) }
-            dots[y * line + x] = ((raw[from + 1 + x].to_i32() + guess) & 255).to_u8()
-        }
-    }
-    .Some(Raster { w, h, dots })
-}
-
-priv fn nearest(left: i32, up: i32, corner: i32) -> i32 {
-    let (a, b, c) = ((up - corner).abs(), (left - corner).abs(), (left + up - 2 * corner).abs())
-    if a <= b && a <= c { left } else if b <= c { up } else { corner }
+    let picture = image.png_decode(png, image.Caps { max_pixels: 4096 * 32768 }, .Libpng) catch { _ => return .None }
+    let image.Image { pixels, .. } = move picture
+    .Some(Raster { w, h, dots: move pixels })
 }
 
 struct Kept { slot: u64, used: u64 }
