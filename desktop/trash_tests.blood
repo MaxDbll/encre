@@ -73,6 +73,66 @@ test "Linux bin escapes odd names and moves a dangling link itself" {
     }
 }
 
+test "Linux bin takes a folder whole, and it can be put back" {
+    if std.os.target() != .Linux { return }
+    provide { std.sys.Host, WindowsBin.Unused } {
+        let temp = std.r#test.TempDir.with_prefix("encre-bin")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let home = std.sys.Fs.resolve(temp.path())?
+        let bin = "$home/data/Trash"
+        let env = std.sys.EnvMap.from([("HOME", home.clone()), ("XDG_DATA_HOME", "$home/data")])?
+        provide { std.sys.Env.Fixed(move env) } {
+            let from = "$home/été v1.2"
+            std.sys.Fs.make_dir_all("$from/plus/vide")?
+            std.sys.write_text("$from/plus/a.md", "a")?
+            std.sys.write_text("$from/.b", "b")?
+            std.sys.Fs.symlink("$home/absent", "$from/lien")?
+            let id = std.sys.Fs.stat(from)?.file_id()
+            // An empty folder and a lone record have the first two names: they stay.
+            std.sys.Fs.make_dir_all("$bin/files/été v1.2")?
+            std.sys.Fs.make_dir_all("$bin/info")?
+            std.sys.write_text("$bin/info/été v1.2.1.trashinfo", "occupied")?
+            assert move_to_bin(from)
+            let there = "$bin/files/été v1.2.2"
+            assert !std.sys.Fs.exists(from)? && std.sys.Fs.stat(there)?.file_id() == id && std.sys.Fs.list("$bin/files/été v1.2")?.is_empty()
+            assert std.sys.Fs.read_text("$there/plus/a.md")? == "a" && std.sys.Fs.read_text("$there/.b")? == "b" && std.sys.Fs.exists("$there/plus/vide")? && std.sys.Fs.read_link("$there/lien")? == "$home/absent"
+            assert std.sys.Fs.read_text("$bin/info/été v1.2.2.trashinfo")?.contains("/%C3%A9t%C3%A9%20v1.2\nDeletionDate=")
+            assert !std.sys.Fs.exists("$bin/info/été v1.2.trashinfo")? && std.sys.Fs.list("$bin/info")?.len() == 2
+            std.sys.Fs.rename(there, from)?
+            assert std.sys.Fs.read_text("$from/plus/a.md")? == "a"
+
+            // A link goes alone, even one to the folder that holds the bin.
+            for target in [from.clone(), home.clone()] {
+                let link = "$home/raccourci"
+                std.sys.Fs.symlink(target, link)?
+                assert move_to_bin(link)
+                assert (try std.sys.Fs.stat(link)).is_err() && std.sys.Fs.read_text("$from/plus/a.md")? == "a"
+            }
+            assert std.sys.Fs.read_link("$bin/files/raccourci")? == from && std.sys.Fs.read_link("$bin/files/raccourci.1")? == home
+        }
+    }
+}
+
+test "the user's own folder and those above it never go to the bin" {
+    provide { std.Unsafe } {
+        provide { std.sys.Host, WinBinNative, WinBinCalls, WindowsBin.Live } {
+            let temp = std.r#test.TempDir.with_prefix("encre-bin")?
+            defer { std.r#test.TempDir.close_quiet(move temp) }
+            // A made-up one, in a made-up folder: the real one is never named here.
+            let above = encre.slashed(std.sys.Fs.resolve(temp.path())?)
+            let (home, other) = ("$above/u/moi", "$above/u/autre")
+            std.sys.Fs.make_dir_all("$home/notes")?
+            std.sys.Fs.make_dir_all(other)?
+            let env = std.sys.EnvMap.from([("HOME", home.clone()), ("USERPROFILE", home.clone())])?
+            provide { std.sys.Env.Fixed(move env) } {
+                assert holds_home(home) && holds_home("$above/u") && !holds_home("$home/notes") && !holds_home(other) && !holds_home("$above/u/mo")
+                if !std.sys.Fs.exists("$above/U")? { assert !holds_home("$above/U") || std.os.target() != .Linux } else { assert holds_home("$above/U") }
+                for path in [home.clone(), "$above/u"] { assert !move_to_bin(path) && std.sys.Fs.stat(path)?.kind == .Dir }
+            }
+        }
+    }
+}
+
 test "Linux bin keeps the source on refusal" {
     if std.os.target() != .Linux { return }
     provide { std.sys.Host, WindowsBin.Unused } {
@@ -83,15 +143,22 @@ test "Linux bin keeps the source on refusal" {
         let env = std.sys.EnvMap.from([("HOME", home.clone()), ("XDG_DATA_HOME", data.clone())])?
         provide { std.sys.Env.Fixed(move env) } {
             assert !move_to_bin("$home/absent")
-            assert !move_to_bin(home)
             assert !std.sys.Fs.exists(data)?
             let from = "$home/keep"
             std.sys.write_text(from, "keep")?
             std.sys.Fs.make_dir_all("$data/Trash")?
             std.sys.write_text("$data/Trash/info", "blocks the bin")?
-            assert !move_to_bin(from)
-            assert std.sys.Fs.read_text(from)? == "keep"
+            let folder = "$home/projet"
+            std.sys.Fs.make_dir_all("$folder/plus")?
+            std.sys.write_text("$folder/plus/a.md", "a")?
+            for path in [from.clone(), folder.clone()] { assert !move_to_bin(path) }
+            assert std.sys.Fs.read_text(from)? == "keep" && std.sys.Fs.read_text("$folder/plus/a.md")? == "a"
             assert std.sys.Fs.list("$data/Trash/files")?.is_empty()
+            // The bin itself, and what holds it.
+            std.sys.Fs.remove("$data/Trash/info")?
+            for path in ["$data/Trash", data.clone(), "$data/Trash/files"] { assert !move_to_bin(path) && std.sys.Fs.exists(path)? }
+            assert std.sys.Fs.list("$data/Trash/files")?.is_empty()
+            assert !std.sys.Fs.exists("$data/Trash/info")? || std.sys.Fs.list("$data/Trash/info")?.is_empty()
         }
     }
 }
@@ -109,7 +176,6 @@ test "macOS bin moves and restores only the test file and link" {
         let source = "$folder/$name"
         let trashed = "$bin/$name"
         assert !move_to_bin("$folder/missing")
-        assert !move_to_bin(folder)
         std.sys.write_text(source, "test file")?
         if !std.sys.Fs.exists("/usr/bin/trash")? {
             assert !move_to_bin(source)
@@ -134,6 +200,17 @@ test "macOS bin moves and restores only the test file and link" {
         assert mac_bin_round_trip(link, "$bin/$tag-link")?
         assert std.sys.Fs.read_link(link)? == target
         assert !std.sys.Fs.exists(target)?
+
+        // A folder goes whole, and a link to it alone.
+        let whole = "$folder/$tag-folder v1.2"
+        std.sys.Fs.make_dir_all("$whole/plus")?
+        std.sys.write_text("$whole/plus/a.md", "a")?
+        assert mac_bin_round_trip(whole, "$bin/$tag-folder v1.2")?
+        assert std.sys.Fs.read_text("$whole/plus/a.md")? == "a"
+        let way = "$folder/$tag-way"
+        std.sys.Fs.symlink(whole, way)?
+        assert mac_bin_round_trip(way, "$bin/$tag-way")?
+        assert std.sys.Fs.read_link(way)? == whole && std.sys.Fs.read_text("$whole/plus/a.md")? == "a"
     }
 }
 
@@ -161,7 +238,7 @@ priv extern service WinBinTest {
     fn close(handle: u64) -> i32 = "CloseHandle"
 }
 
-test "Windows bin moves files given either slash and refuses a missing file or folder" {
+test "Windows bin moves files and folders given either slash, and refuses what is missing or the user's own folder" {
     if std.os.target() != .Windows { return }
     provide { std.Unsafe } {
         provide { std.sys.Host, WinBinNative, WinBinCalls, WindowsBin.Live } {
@@ -169,8 +246,6 @@ test "Windows bin moves files given either slash and refuses a missing file or f
             defer { std.r#test.TempDir.close_quiet(move temp) }
             let folder = encre.slashed(std.sys.Fs.resolve(temp.path())?)
             assert !move_to_bin("$folder/missing")
-            assert !move_to_bin(folder)
-            assert std.sys.Fs.stat(folder)?.kind == .Dir
 
             let plain = "$folder/plain.txt"
             std.sys.write_text(plain, "")?
@@ -181,18 +256,41 @@ test "Windows bin moves files given either slash and refuses a missing file or f
             std.sys.write_text(odd, "")?
             assert move_to_bin(odd)
             assert bin_source_gone(odd)
+
+            for name in ["vide", "-café 🗑 v1.2"] {
+                let whole = "$folder/$name"
+                std.sys.Fs.make_dir_all(whole)?
+                if name != "vide" { std.sys.Fs.make_dir_all("$whole/plus")?; std.sys.write_text("$whole/plus/a.md", "a")? }
+                assert move_to_bin(whole)
+                assert bin_source_gone(whole)
+            }
+
+            // A link to a folder never takes what it leads to. Windows may not let one be made.
+            let (there, way) = ("$folder/loin", "$folder/raccourci")
+            std.sys.Fs.make_dir_all(there)?
+            std.sys.write_text("$there/a.md", "a")?
+            let made = try std.sys.Fs.symlink(there.replace("/", "\\"), way)
+            if made.is_ok() { assert move_to_bin(way) == bin_source_gone(way) }
+            assert std.sys.Fs.read_text("$there/a.md")? == "a"
         }
     }
 }
 
-test "Windows bin leaves a file held open without delete sharing" {
+test "Windows bin aborts what would be deleted for good" {
+    if std.os.target() == .Windows { assert bin_pre_delete(0, 0, 0) == ABORT && bin_pre_delete(0, DELETE_RECYCLE_IF_POSSIBLE, 0) == 0 }
+}
+
+test "Windows bin leaves a file held open without delete sharing, and the folder it is in" {
     if std.os.target() != .Windows { return }
     provide { std.Unsafe } {
         provide { std.sys.Host, WinBinNative, WinBinCalls, WinBinTest, WindowsBin.Live } {
             let temp = std.r#test.TempDir.with_prefix("encre-bin")?
             defer { std.r#test.TempDir.close_quiet(move temp) }
             let folder = encre.slashed(std.sys.Fs.resolve(temp.path())?)
-            let source = "$folder/locked.txt"
+            let whole = "$folder/tenu"
+            std.sys.Fs.make_dir_all("$whole/plus")?
+            for name in ["a.md", "z.md"] { std.sys.write_text("$whole/$name", name)? }
+            let source = "$whole/plus/locked.txt"
             std.sys.write_text(source, "still here")?
             let wide = std.utf16.utf8_to_utf16(source.replace("/", "\\"))
             wide.push(0)
@@ -200,8 +298,9 @@ test "Windows bin leaves a file held open without delete sharing" {
             let handle = WinBinTest.open(wide.view_of(), 0x80000000, 1, 0, 3, 0x80, 0)
             assert handle != std.u64.MAX
             defer { let _ = WinBinTest.close(handle) }
-            assert !move_to_bin(source)
+            for path in [source.clone(), whole.clone()] { assert !move_to_bin(path) }
             assert std.sys.Fs.read_text(source)? == "still here"
+            for name in ["a.md", "z.md"] { assert std.sys.Fs.read_text("$whole/$name")? == name }
         }
     }
 }

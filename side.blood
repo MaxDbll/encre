@@ -52,8 +52,9 @@ struct SidePanel {
     pressed: u64 = 0,
     /// The name one types in the list.
     field: Option<NameField> = .None,
-    /// The file that goes to the bin, once the answer was yes.
+    /// What goes to the bin, once the answer was yes, and whether the open text goes with it.
     bin: Option<str> = .None,
+    mine: bool = false,
 }
 
 // --- The list ---
@@ -688,25 +689,67 @@ fn Editor.refuse(mut e: Editor, why: str) {
 
 // --- To the bin ---
 
-/// Asks before a file goes to the bin.
-priv fn Editor.ask_bin(mut e: Editor, path: str) needs { std.sys.Fs } {
-    e.ask(.Bin { path: path.clone(), lost: e.is_unsaved() && e.is_file(path) })
+/// What goes with a folder: nothing with a link to one, else its files, as far as they are quickly counted.
+@derive(Copy, Eq)
+pub enum Inside { Link, Files { n: u64 }, Many, Unknown }
+
+/// The most files counted in a folder, and the most folders read for that.
+const MOST_COUNTED: u64 = 1000
+const MOST_WALKED: u64 = 200
+
+/// Counts the files of a folder and of those in it, without going through links.
+fn inside_of(folder: str) -> Inside needs { std.sys.Fs } {
+    let left: Vec<str> = [folder.clone()]
+    let (n, walked) = (0u64, 0u64)
+    while !left.is_empty() {
+        walked += 1
+        if walked > MOST_WALKED { return .Unknown }
+        let at = left.pop() catch { _ => break }
+        for d in std.sys.Fs.list(at) catch { _ => return .Unknown } {
+            if d.kind == .Dir { left.push(joined(at, d.name)) } else { n += 1 }
+            if n > MOST_COUNTED { return .Many }
+        }
+    }
+    .Files { n }
 }
 
-/// The file that the window has to put in the bin: the answer was yes. It then tells `binned`.
+/// Asks before a file or a folder goes to the bin.
+priv fn Editor.ask_bin(mut e: Editor, path: str) needs { std.sys.Fs } {
+    let kind = (std.sys.Fs.stat(path) catch { _ => { e.binned(path, false); return } }).kind
+    let dir = kind == .Dir || is_folder(path)
+    if dir && e.folder_fault(path) is .Some(why) { e.note = why; return }
+    let inside: Option<Inside> = if kind == .Dir { .Some(inside_of(path)) } else if dir { .Some(.Link) } else { .None }
+    e.ask(.Bin { path: path.clone(), lost: e.is_unsaved() && (e.is_file(path) || (dir && e.rest_in(path).is_some())), inside })
+}
+
+/// The answer was yes. Something else may have taken the name since: that is another question.
+fn Editor.send_to_bin(mut e: Editor, path: str, was: Option<Inside>) needs { std.sys.Fs } {
+    let kind = (std.sys.Fs.stat(path) catch { _ => { e.binned(path, false); return } }).kind
+    let link = was == .Some(.Link)
+    if (kind == .Dir) != (was.is_some() && !link) || (link && kind != .Symlink) { e.ask_bin(path); return }
+    // Once it is gone, its folder no longer tells.
+    e.side.mine = e.is_file(path) || (was.is_some() && e.rest_in(path).is_some())
+    // The folder encre was started from may go: the path from there would then lead into the bin.
+    if was.is_some() && !e.path.is_empty() { e.path = e.full.clone() }
+    e.side.bin = .Some(path.clone())
+}
+
+/// The file or the folder that the window has to put in the bin: the answer was yes. It then tells `binned`.
 pub fn Editor.take_bin(mut e: Editor) -> Option<str> { std.mem.take(mut e.side.bin) }
 
-/// What became of the file `path`, `done` when it is in the bin.
+/// What became of `path`, `done` when it is in the bin.
 pub fn Editor.binned(mut e: Editor, path: str, done: bool) needs { std.sys.Fs } {
     let name = std.path.file_name(path) catch { _ => path.clone() }
+    let mine = std.mem.take(mut e.side.mine)
     if done {
-        e.forget_file(path)
-        if e.is_file(path) {
+        e.forget_path(path, mine)
+        if mine {
             // The window lets go of the file, so that nothing writes it back.
             let fresh = Editor.open("") catch { _ => return }
             e.become(move fresh)
         }
     }
+    if !done && is_gone(path) { e.tell_gone(path); return }
     let _ = e.reread_side()
     e.show_pick()
     e.note = if done { e.t("« $name » est dans la corbeille", "“$name” is in the bin") }
@@ -714,13 +757,26 @@ pub fn Editor.binned(mut e: Editor, path: str, done: bool) needs { std.sys.Fs } 
 }
 
 /// What is asked first, with the name cut to fit `room`.
-fn Editor.bin_question(e: Editor, path: str, lost: bool, room: u64) -> str {
+fn Editor.bin_question(e: Editor, path: str, lost: bool, inside: Option<Inside>, room: u64) -> str {
     let name = std.path.file_name(path) catch { _ => path.clone() }
-    let long = if lost { (e.t("Mettre « ", "Move “"), e.t(" » à la corbeille et perdre ses changements ? (o)ui, Échap pour garder", "” to the bin and lose its changes? (y)es, Escape to keep")) }
-        else { (e.t("Mettre « ", "Move “"), e.t(" » à la corbeille ? (o)ui, Échap pour garder", "” to the bin? (y)es, Escape to keep")) }
-    if wide_of(long.0) + wide_of(name) + wide_of(long.1) < room { return "${long.0}$name${long.1}" }
-    let end = if lost { e.t(" » et ses changements : corbeille ? (o)ui, Échap", "” and its changes: bin? (y)es, Escape") } else { e.t(" » : corbeille ? (o)ui, Échap", "”: bin? (y)es, Escape") }
-    let start = e.t("« ", "“")
+    let what = match inside {
+        .None | .Some(.Link) => "",
+        .Some(.Files { n }) => if n == 0 { e.t(" (aucun fichier)", " (no files)") } else if n == 1 { e.t(" et son contenu (1 fichier)", " and its contents (1 file)") }
+            else { e.t(" et son contenu ($n fichiers)", " and its contents ($n files)") },
+        .Some(.Many) => e.t(" et son contenu (plus de $MOST_COUNTED fichiers)", " and its contents (over $MOST_COUNTED files)"),
+        .Some(.Unknown) => e.t(" et son contenu", " and its contents"),
+    }
+    let (loses, also) = if !lost { ("", "") } else if inside is .None { (e.t(" et perdre ses changements", " and lose its changes"), e.t(" et ses changements", " and its changes")) }
+        else { (e.t(" et perdre les changements du texte ouvert", " and lose the changes of the open text"), e.t(" et tes changements", " and your changes")) }
+    let start = e.t("Mettre « ", "Move “")
+    let end = e.t(" »$what à la corbeille$loses ? (o)ui, Échap pour garder", "”$what to the bin$loses? (y)es, Escape to keep")
+    if wide_of(start) + wide_of(name) + wide_of(end) < room { return "$start$name$end" }
+    start = e.t("« ", "“")
+    end = e.t(" »$what$also : corbeille ? (o)ui, Échap", "”$what$also: bin? (y)es, Escape")
+    // A name cut too short tells less than the number of files.
+    if !what.is_empty() && wide_of(start) + wide_of(end) + std.num.min(wide_of(name), 12) >= room {
+        end = if lost { e.t(" », contenu, changements : corbeille ? (o)ui, Échap", "”, contents, changes: bin? (y)es, Escape") } else { e.t(" » et son contenu : corbeille ? (o)ui, Échap", "” and its contents: bin? (y)es, Escape") }
+    }
     "$start${cut_to(name, room.saturating_sub(wide_of(start) + wide_of(end) + 1))}$end"
 }
 

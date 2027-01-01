@@ -2,7 +2,7 @@
 namespace encre
 
 /// What the bottom row asks for. Replacing asks what to look for with `Find`, then `With`.
-pub enum Prompt { None, Find, With, Goto, Link, RenamePicture { path: str }, Leave, Bin { path: str, lost: bool }, Elsewhere { seen: Sight } }
+pub enum Prompt { None, Find, With, Goto, Link, RenamePicture { path: str }, Leave, Bin { path: str, lost: bool, inside: Option<Inside> }, Elsewhere { seen: Sight } }
 
 /// The same as in `package.blood`, which a program cannot read once built. A test compares them.
 pub const VERSION: str = "0.10.0"
@@ -784,10 +784,10 @@ priv fn Editor.prompt_key(mut e: Editor, code: u32, ctrl: bool, shift: bool, alt
         if !ctrl && !alt { e.choose_text(seen, code) }
         return
     }
-    if e.prompt is .Bin { path, .. } {
-        let path = path.clone()
+    if e.prompt is .Bin { path, inside, .. } {
+        let (path, was) = (path.clone(), inside)
         e.prompt = .None
-        if !ctrl && !alt && (is_either(code, 'o') || is_either(code, 'y')) { e.side.bin = .Some(path) }
+        if !ctrl && !alt && (is_either(code, 'o') || is_either(code, 'y')) { e.send_to_bin(path, was) }
         return
     }
     if e.prompt is .Leave {

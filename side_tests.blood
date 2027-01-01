@@ -1540,8 +1540,17 @@ test "the question of the bin keeps its answers in sight" {
         e.prefs.english = english
         for lost in [false, true] {
             for room in 54..=140u64 {
-                let ask = e.bin_question("/h/une note avec un nom vraiment très très long.md", lost, room)
-                assert wide_of(ask) < room && ask.contains(if english { "(y)es, Escape" } else { "(o)ui, Échap" })
+                let kinds: [Option<Inside>; 7] = [.None, .Some(.Link), .Some(.Files { n: 0 }), .Some(.Files { n: 1 }), .Some(.Files { n: 987 }), .Some(.Many), .Some(.Unknown)]
+                for inside in kinds {
+                    for name in ["p", "projet", "une note avec un nom vraiment très très long.md"] {
+                        let ask = e.bin_question("/h/$name", lost, inside, room)
+                        assert wide_of(ask) < room && ask.contains(if english { "(y)es, Escape" } else { "(o)ui, Échap" })
+                        // Whatever the room, it says that more than the name goes.
+                        let more = inside is .Some(.Files { n: 1 } | .Files { n: 987 } | .Many | .Unknown)
+                        assert !more || ask.contains(if english { "contents" } else { "contenu" })
+                        assert !lost || ask.contains(if english { "changes" } else { "changements" })
+                    }
+                }
             }
         }
     }
@@ -1771,5 +1780,151 @@ test "a folder of the real disk takes a free name, and a change of capitals writ
         assert std.sys.Fs.read_text("$root/été 2.0/dedans/a.md")? == "a"
         let gone = try move_file("$root/projet", "$root/x")
         assert gone is .Err(_)
+    }
+}
+
+// --- Folders in the bin ---
+
+/// What the bin of the system does with a folder or a link, in a test.
+priv fn use_bin_whole(mut e: Editor) needs { std.sys.Fs } {
+    let .Some(path) = e.take_bin() else { return }
+    let link = (std.sys.Fs.stat(path) catch { _ => return }).kind == .Symlink
+    if link { std.sys.Fs.remove(path) catch { _ => {} } } else { std.sys.Fs.remove_tree(path) catch { _ => {} } }
+    e.binned(path, true)
+}
+
+priv fn asked_last(mut e: Editor) -> str { let r = rows_of(mut e, 130, 24); r[23].clone() }
+
+test "a folder goes to the bin after a question that counts what is in it" {
+    provide { std.sys.MemFs } {
+        let e = panel()
+        put("/h/notes/projet/.caché", "x")
+        put("/h/state/recents", "0:0 /h/notes/projet/plan.md\n0:1 /h/notes/projets.md\n0:0 /h/notes/projet/plus/loin.md\n")
+        put("/h/state/folders", "* /h/notes/projet\n/h/notes/recettes\n/h/notes/projet/plus\n")
+        e.key(terminal.KEY_HOME, 0)
+        e.key(terminal.KEY_RIGHT, 0)
+        e.key(terminal.KEY_DELETE, 0)
+        assert asked_last(mut e).contains("Mettre « projet » et son contenu (3 fichiers) à la corbeille ? (o)ui, Échap pour garder")
+        e.key(terminal.KEY_ESCAPE, 0)
+        assert e.take_bin() is .None && e.prompt is .None
+        // When it cannot go, all stays.
+        e.key(terminal.KEY_DELETE, 0)
+        e.key('o', 0)
+        let path = e.take_bin() ?? ""
+        e.binned(path, false)
+        assert path == "/h/notes/projet" && e.note == "« projet » n'a pas pu aller à la corbeille et reste à sa place" && shelf_text(e).contains(">▾projet/ ▸plus/ plan.md")
+        assert held("/h/state/recents").contains("projet/plan.md")
+        let _ = right(mut e, "projet/")
+        click_row(mut e, "Mettre à la corbeille")
+        e.key('o', 0)
+        use_bin_whole(mut e)
+        assert e.note == "« projet » est dans la corbeille" && shelf_text(e) == "~/notes >▸recettes/ Courses.md [idees.md] photo.png"
+        assert held("/h/state/recents") == "0:1 /h/notes/projets.md\n" && held("/h/state/folders") == "/h/notes/recettes\n" && e.path == "/h/notes/idees.md" && body(e) == "# Idées\n\nun texte"
+        // One file, or none.
+        e.prefs.english = true
+        e.key(terminal.KEY_DELETE, 0)
+        assert asked_last(mut e).contains("Move “recettes” and its contents (1 file) to the bin? (y)es, Escape to keep")
+        std.sys.Fs.remove("/h/notes/recettes/crepes.md")?
+        e.key(terminal.KEY_ESCAPE, 0)
+        e.key(terminal.KEY_DELETE, 0)
+        assert asked_last(mut e).contains("Move “recettes” (no files) to the bin?")
+    }
+}
+
+test "a large folder is not counted to its end" {
+    provide { std.sys.MemFs } {
+        for i in 0..MOST_COUNTED { put("/h/g/a/$i.md", "") }
+        assert inside_of("/h/g") == .Files { n: MOST_COUNTED }
+        put("/h/g/b/un.md", "")
+        assert inside_of("/h/g") == .Many
+        for i in 0..MOST_WALKED { std.sys.Fs.make_dir_all("/h/p/$i")? }
+        assert inside_of("/h/p") == .Unknown && inside_of("/h/absent") == .Unknown
+        // Not through a link, even one that goes round.
+        put("/h/l/a.md", "")
+        std.sys.Fs.symlink("/h", "/h/l/tour")?
+        assert inside_of("/h/l") == .Files { n: 2 }
+    }
+}
+
+test "the window lets go of a text that goes with its folder, and nothing writes it back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        for way in ["/h/notes/projet/plus/loin.md", "/h/lien/projet/plus/loin.md"] {
+            let e = notes(130)
+            try { std.sys.Fs.symlink("/h/notes", "/h/lien")? } catch { _ => {} }
+            open_from(mut e, way)
+            e.remember()
+            e.side = SidePanel { shown: true, folder: "/h/notes" }
+            let _ = e.reread_side()
+            write_keys(mut e, "x")
+            let k = Keeper.new()
+            let _ = e.pump_copy(mut k, 1)
+            let _ = e.pump_copy(mut k, 90_000_000_000)
+            assert k.there
+            let _ = right(mut e, "projet/")
+            e.key(terminal.KEY_DELETE, 0)
+            assert asked_last(mut e).contains("Mettre « projet » et son contenu (2 fichiers) à la corbeille et perdre les changements du texte ouvert ? (o)ui")
+            e.key('o', 0)
+            let path = e.take_bin() ?? ""
+            e.binned(path, false)
+            assert body(e) == "xloin" && e.is_unsaved() && e.path == way
+            let _ = right(mut e, "projet/")
+            e.key(terminal.KEY_DELETE, 0)
+            e.key('o', 0)
+            use_bin_whole(mut e)
+            assert e.is_blank() && !e.is_unsaved() && e.path == "" && e.side.shown && e.note == "« projet » est dans la corbeille" && e.here() == "/h/notes"
+            let _ = e.pump_copy(mut k, 200_000_000_000)
+            e.remember()
+            e.keep_place()
+            assert !k.there && copies_left().is_empty() && !held("/h/state/recents").contains("loin") && !is_there("/h/notes/projet")
+            Keeper.leave(move k, e)
+            assert !is_there("/h/notes/projet")
+        }
+    }
+}
+
+test "a link to a folder goes alone, whatever it leads to" {
+    provide { std.sys.MemFs } {
+        let e = panel()
+        std.sys.Fs.symlink("/h", "/h/notes/maison")?
+        let _ = e.reread_side()
+        let _ = right(mut e, "maison/")
+        e.key(terminal.KEY_DELETE, 0)
+        assert asked_last(mut e).contains("Mettre « maison » à la corbeille ? (o)ui")
+        e.key('o', 0)
+        use_bin_whole(mut e)
+        assert is_gone("/h/notes/maison") && held("/h/notes/idees.md") == "# Idées\n\nun texte" && e.path == "/h/notes/idees.md"
+    }
+}
+
+test "the bin takes neither itself nor the user's own folder, and asks again about what changed" {
+    provide { std.sys.MemFs } {
+        for path in ["/u/h/notes/a.md", "/u/data/Trash/files/b.md"] { put(path, "a") }
+        for (name, why) in [("h/", "Ton dossier personnel, ou celui qui le contient, reste comme il est"), ("data/", "La corbeille, ou le dossier qui la contient, reste comme elle est")] {
+            let e = in_window("/u")
+            e.home = "/u/h"
+            e.bin = "/u/data/Trash"
+            let _ = rows_of(mut e, 100, 24)
+            e.start_side()
+            let _ = right(mut e, name)
+            e.key(terminal.KEY_DELETE, 0)
+            assert e.note == why && e.prompt is .None && e.take_bin() is .None
+        }
+        // Gone before the question, then before the answer.
+        for late in [false, true] {
+            let e = panel()
+            e.key(terminal.KEY_HOME, 0)
+            if late { e.key(terminal.KEY_DELETE, 0) }
+            std.sys.Fs.remove_tree("/h/notes/projet")?
+            e.key(if late { 'o' } else { terminal.KEY_DELETE }, 0)
+            assert e.prompt is .None && e.take_bin() is .None && e.note == "~/notes/projet n'existe plus" && !shelf_text(e).contains("projet")
+        }
+        // A folder now has the name of the file that was asked about.
+        let e = panel()
+        e.key(terminal.KEY_UP, 0)
+        e.key(terminal.KEY_DELETE, 0)
+        std.sys.Fs.remove("/h/notes/Courses.md")?
+        put("/h/notes/Courses.md/a.md", "a")
+        e.key('o', 0)
+        assert e.take_bin() is .None && asked_last(mut e).contains("« Courses.md » et son contenu (1 fichier)")
     }
 }

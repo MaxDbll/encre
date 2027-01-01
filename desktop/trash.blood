@@ -1,4 +1,4 @@
-/// Moves a file or a link into the system bin so it can be put back.
+/// Moves a file, a folder or a link into the system bin so it can be put back. A folder goes whole, or not at all.
 namespace encre_desktop
 
 pub fn move_to_bin(path: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, WindowsBin } {
@@ -22,7 +22,7 @@ pub fn move_to_bin(path: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.P
 }
 
 /// Resolve the parent so relative paths work, and leave the last component alone.
-priv fn bin_source(path: str) -> Option<str> needs { std.sys.Fs } {
+priv fn bin_source(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     if path.contains("\0") { return .None }
     let slash = path.rfind("/") catch { _ => path.len() }
     let name = if slash == path.len() { path } else { path[slash + 1..path.len()] }
@@ -36,21 +36,36 @@ priv fn bin_source(path: str) -> Option<str> needs { std.sys.Fs } {
         "$base$sep$name"
     } else if folder == "/" { "/$name" } else { "$folder/$name" }
     let kind = (std.sys.Fs.stat(source) catch { _ => return .None }).kind
-    if kind == .File || kind == .Symlink { .Some(move source) } else { .None }
+    if kind == .File || kind == .Symlink || (kind == .Dir && !holds_home(source)) { .Some(move source) } else { .None }
+}
+
+/// Whether the folder is the user's own or one above it.
+priv fn holds_home(folder: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let home = if std.os.target() == .Windows { std.sys.home_dir() ?? "" } else { std.sys.Env.var("HOME") ?? "" }
+    if home.is_empty() { return false }
+    holds(encre.slashed(folder), encre.slashed(std.sys.Fs.resolve(home) catch { _ => home.clone() }))
+}
+
+/// Whether `place` is `folder`, or somewhere in it. Windows and macOS may write the same one in other capitals.
+priv fn holds(folder: str, place: str) -> bool {
+    let (a, b) = if std.os.target() == .Linux { (folder.clone(), place.clone()) } else { (std.text.lower(folder), std.text.lower(place)) }
+    a == b || b.starts_with(if a.ends_with("/") { a } else { "$a/" })
 }
 
 priv fn linux_bin(source: str, home: str, data_home: str) -> bool
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     if !home.starts_with("/") { return false }
     let from = std.sys.Fs.stat(source)?
-    if from.kind != .File && from.kind != .Symlink { return false }
+    if from.kind != .File && from.kind != .Symlink && from.kind != .Dir { return false }
     let home_stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(home))?
     if home_stat.kind != .Dir { return false }
+    let data = if data_home.starts_with("/") { data_home.clone() } else { "$home/.local/share" }
+    // Before anything is made there. A link to what holds the bin is only a link.
+    if from.kind == .Dir && holds(source, std.path.join(std.sys.Fs.resolve(data)?, "Trash")) { return false }
     if from.dev != home_stat.dev {
         return run_bin("gio", ["trash", "--", source.clone()], source)
     }
 
-    let data = if data_home.starts_with("/") { data_home.clone() } else { "$home/.local/share" }
     std.sys.Fs.make_dir_all(data)?
     let data_dir = std.sys.Fs.resolve(data)?
     let bin = std.path.join(data_dir, "Trash")
@@ -93,7 +108,8 @@ priv fn bin_directory(path: str) needs { std.sys.Fs } fails { std.sys.IoError } 
     if std.sys.Fs.stat(path)?.kind != .Dir { fail std.sys.io(.Invalid, path) }
 }
 
-/// The info name is reserved before the file name. Linux link(2) links a symlink itself.
+/// The info name is reserved before the file name. Linux link(2) links a symlink itself, and no folder: this one
+/// goes by a single rename.
 priv fn bin_put(source: str, original: std.sys.Stat, dest: str, record: str, metadata: str)
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(record), .CreateNew, 0o600)?
@@ -102,6 +118,14 @@ priv fn bin_put(source: str, original: std.sys.Stat, dest: str, record: str, met
     bin_write_info(move fd, metadata)?
     let old = std.path.OsPath.from_str(source)
     let new = std.path.OsPath.from_str(dest)
+    if original.kind == .Dir {
+        // A rename would take the place of an empty folder.
+        let taken = try std.sys.Fs.stat(dest)
+        if !(taken is .Err(missing) && missing.kind == .NotFound) { fail std.sys.io(.Exists, dest) }
+        std.sys.Fs.rename_os(old, new)?
+        keep_record = true
+        return
+    }
     std.sys.Fs.link_os(old, new)?
     keep_record = true
     try {

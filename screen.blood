@@ -1087,7 +1087,7 @@ priv fn Editor.asks(e: Editor, room: u64) -> str {
         .RenamePicture { .. } => e.t("Renommer l’image : ", "Rename the picture: "),
         .Goto => e.t("Aller à la ligne : ", "Go to line: "),
         .Leave => e.t("Enregistrer avant ? (o)ui, (n)on, Échap pour rester", "Save first? (y)es, (n)o, Escape to stay"),
-        .Bin { path, lost } => e.bin_question(path, lost, e.cols),
+        .Bin { path, lost, inside } => e.bin_question(path, lost, inside, e.cols),
         .Elsewhere { .. } => e.text_question(e.cols),
     }
 }

@@ -390,15 +390,21 @@ fn Editor.folder_moved(mut e: Editor, from: str, to: str, rest: Option<str>) nee
     if !e.path.is_empty() { e.path = e.full.clone() }
 }
 
-/// Takes a file that is gone out of the recent ones.
-fn Editor.forget_file(mut e: Editor, path: str) needs { std.sys.Fs } {
-    let own = if e.is_file(path) { e.full.clone() } else { path.clone() }
+/// Takes what is gone out of the recent files and folders: `path`, what was in it, and the open file when it was `mine`.
+fn Editor.forget_path(mut e: Editor, path: str, mine: bool) needs { std.sys.Fs } {
+    let own = if mine { e.full.clone() } else { path.clone() }
     // Were it to come back, it would be new again.
-    if e.remembered == own { e.remembered = "" }
+    if e.remembered == own || e.remembered == path || is_under(path, e.remembered) { e.remembered = "" }
+    if e.chosen == path || is_under(path, e.chosen) { e.chosen = "" }
+    e.side.open.retain(|p| p != path && !is_under(path, p))
     e.read_recents()
     let count = e.recents.len()
-    e.recents.retain(|r| r.path != path && r.path != own)
+    e.recents.retain(|r| r.path != path && r.path != own && !is_under(path, r.path))
     if e.recents.len() != count { e.write_recents() }
+    let folders = e.recent_folders()
+    let many = folders.len()
+    folders.retain(|f| f.path != path && !is_under(path, f.path))
+    if folders.len() != many { e.write_folders(folders) }
 }
 
 /// Has the copy of the unsaved text follow its file, once this one has another name.
@@ -472,7 +478,11 @@ fn Editor.read_folder(mut e: Editor, folder: str) -> Option<(Vec<str>, Vec<str>)
 
 /// The folder of the text. Without a file, the one that the panel shows, or the one encre was started from.
 fn Editor.here(e: Editor) -> str needs { std.sys.Fs } {
-    if e.path.is_empty() { if e.side.shown && !e.side.folder.is_empty() { e.side.folder.clone() } else { absolute(".") } } else { above(e.full) catch { _ => absolute(".") } }
+    if !e.path.is_empty() { return above(e.full) catch { _ => absolute(".") } }
+    if e.side.shown && !e.side.folder.is_empty() { return e.side.folder.clone() }
+    // The folder encre was started from may have gone to the bin: nothing is to be written there.
+    let at = absolute(".")
+    if !e.bin.is_empty() && is_under(slashed(std.sys.Fs.resolve(e.bin) catch { _ => e.bin.clone() }), at) { if e.side.folder.is_empty() { e.home.clone() } else { e.side.folder.clone() } } else { at }
 }
 
 /// Adds the folder above `folder`, then its `folders`, which `into` enters.
