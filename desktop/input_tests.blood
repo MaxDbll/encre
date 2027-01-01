@@ -27,8 +27,18 @@ test "native Shift Enter inserts a table cell break" {
 test "typing takes its scalar from the text event once" {
     let event = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 2, a: 101, b: 0, t_ns: 0 }
     assert editor_key(event, std.os.target()) == .None
-    assert editor_key(ui.engine.HostEvent { kind: ui.engine.EV_TEXT, b: 201, ..event }, std.os.target()) == .Some((201u32, 0u8))
+    assert editor_key(ui.engine.HostEvent { kind: ui.engine.EV_TEXT, b: 201, ..event }, std.os.target()) == .Some((201u32, terminal.MOD_SHIFT))
     assert editor_key(ui.engine.HostEvent { kind: ui.engine.EV_KEY_UP, ..event }, std.os.target()) == .None
+}
+
+test "Shift comes with a letter, and Caps Lock alone does not" {
+    let event = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 2, a: 0, b: 'N', t_ns: 0 }
+    assert editor_key(event, std.os.target()) == .Some(('N', terminal.MOD_SHIFT))
+    assert editor_key(ui.engine.HostEvent { mods: 0, ..event }, std.os.target()) == .Some(('N', 0u8))
+    // Both of them write a small letter.
+    assert editor_key(ui.engine.HostEvent { b: 'n', ..event }, std.os.target()) == .Some(('n', terminal.MOD_SHIFT))
+    // A sign is what it is, whatever it took to write it.
+    assert editor_key(ui.engine.HostEvent { b: '?', ..event }, std.os.target()) == .Some(('?', 0u8))
 }
 
 test "Alt with a letter is a key, and what AltGr writes is text" {

@@ -951,7 +951,8 @@ test "n makes a document beside the picked file, or in the picked folder, and th
         e.key(F4, 0)
         e.key(F4, 0)
         e.key(terminal.KEY_HOME, 0)
-        e.key('N', terminal.MOD_SHIFT)
+        // Caps Lock gives the capital alone.
+        e.key('N', 0)
         assert shelf_text(e).starts_with("~/notes ▾projet/  ▸plus/ plan.md ▸recettes/")
         write_keys(mut e, "code.py\n")
         assert held("/h/notes/projet/code.py") == "" && e.ext == "py" && shelf_text(e).contains("▸plus/ [code.py] plan.md")
@@ -971,6 +972,76 @@ test "n makes a document beside the picked file, or in the picked folder, and th
         f.side.keys = true
         write_keys(mut f, "nun\n")
         assert held("/h/vide/un.md") == "" && shelf_text(f) == "~/vide [un.md]"
+    }
+}
+
+test "Shift and n makes a folder, picked and folded, and the text stays" {
+    provide { std.sys.MemFs } {
+        let e = panel()
+        e.key(terminal.KEY_ESCAPE, 0)
+        write_keys(mut e, "x")
+        e.key(F4, 0)
+        e.key(F4, 0)
+        let (text, at) = (body(e), e.cur)
+        // With Caps Lock too, Shift writes a small letter.
+        let both: [u32; 2] = ['N', 'n']
+        for code in both {
+            e.key(code, terminal.MOD_SHIFT)
+            assert shelf_text(e) == "~/notes ▸ ▸projet/ ▸recettes/ Courses.md [idees.md•] photo.png" && naming(e) == "|"
+            assert e.shelf() is .Some(s) && s.field is .Some(f) && f.line == 1 && f.col == 3
+            e.key(terminal.KEY_ESCAPE, 0)
+        }
+        e.key('N', terminal.MOD_SHIFT)
+        write_keys(mut e, "v1.2")
+        assert naming(e) == "v1.2|" && !is_there("/h/notes/v1.2")
+        e.key(terminal.KEY_ENTER, 0)
+        // No extension is added, and nothing is asked about the unsaved text.
+        assert is_folder("/h/notes/v1.2") && shelf_text(e) == "~/notes ▸projet/ ▸recettes/ >▸v1.2/ Courses.md [idees.md•] photo.png"
+        assert e.prompt is .None && e.next is .None && e.note == "" && body(e) == text && e.cur == at && e.path == "/h/notes/idees.md" && e.side.keys
+        // The next one goes in it, and a document too.
+        e.key('N', terminal.MOD_SHIFT)
+        write_keys(mut e, "dedans\n")
+        assert is_folder("/h/notes/v1.2/dedans") && shelf_text(e).contains("▾v1.2/ >▸dedans/ Courses.md")
+        // A name that exists is refused, a file's too, and the field stays.
+        for name in ["projet", "Courses.md"] {
+            e.key(terminal.KEY_END, 0)
+            e.key('N', terminal.MOD_SHIFT)
+            write_keys(mut e, "$name\n")
+            assert e.note == "Ce nom existe déjà : $name" && naming(e) == "$name|"
+            e.key(terminal.KEY_ESCAPE, 0)
+        }
+        assert held("/h/notes/Courses.md") == "du pain" && held("/h/notes/projet/plan.md") == "le plan"
+        // From the menu, the keys go back to the text.
+        e.key(terminal.KEY_ESCAPE, 0)
+        let _ = right(mut e, "recettes/")
+        click_row(mut e, "Nouveau dossier")
+        write_keys(mut e, "été\n")
+        assert is_folder("/h/notes/recettes/été") && !e.side.keys && shelf_text(e).contains("▾recettes/ ▸été/ crepes.md")
+        let _ = right(mut e, "projet/")
+        e.key('n', terminal.MOD_SHIFT)
+        assert e.side.field is .Some(f) && f.dir
+    }
+}
+
+test "a folder that is gone is told, and the list is read again" {
+    provide { std.sys.MemFs } {
+        // While the name of a new one is typed in it.
+        let e = panel()
+        e.key(terminal.KEY_HOME, 0)
+        e.key('N', terminal.MOD_SHIFT)
+        write_keys(mut e, "neuf")
+        std.sys.Fs.remove_tree("/h/notes/projet")?
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.note == "~/notes/projet n'existe plus" && naming(e) == "" && !shelf_text(e).contains("projet")
+        // As it is unfolded, or folded.
+        for code in [terminal.KEY_RIGHT, terminal.KEY_ENTER] {
+            std.sys.Fs.make_dir_all("/h/notes/autre")?
+            let _ = e.reread_side()
+            e.key(terminal.KEY_HOME, 0)
+            std.sys.Fs.remove_tree("/h/notes/autre")?
+            e.key(code, 0)
+            assert e.note == "~/notes/autre n'existe plus" && !shelf_text(e).contains("autre")
+        }
     }
 }
 
@@ -1408,16 +1479,16 @@ test "the right button opens what can be done, on a row or beside, and opens no 
     provide { std.sys.MemFs } {
         let e = panel()
         e.key(terminal.KEY_ESCAPE, 0)
-        assert right(mut e, "Courses.md") == "Renommer R, Mettre à la corbeille Suppr, Nouveau document N"
+        assert right(mut e, "Courses.md") == "Renommer R, Mettre à la corbeille Suppr, Nouveau document N, Nouveau dossier Maj N"
         assert e.path == "/h/notes/idees.md" && !e.side.keys && shelf_text(e).contains(">Courses.md")
         let sheets = e.sheets()
-        assert sheets[0].left == 5 && sheets[0].top == row_of_name(e, "Courses.md") + 1 && sheets[0].lines.len() == 3
+        assert sheets[0].left == 5 && sheets[0].top == row_of_name(e, "Courses.md") + 1 && sheets[0].lines.len() == 4
         // A press beside closes it, and a letter it does not have does nothing.
         write_keys(mut e, "x")
         assert e.menu.is_some()
         e.mouse(terminal.MOUSE_PRESS, 70, 15, 0, 1)
         assert e.menu is .None && body(e) == "# Idées\n\nun texte" && !shelf_text(e).contains(">")
-        assert right(mut e, "projet/") == "Nouveau document N" && shelf_text(e).contains(">▸projet/")
+        assert right(mut e, "projet/") == "Nouveau document N, Nouveau dossier Maj N" && shelf_text(e).contains(">▸projet/")
         e.key('n', 0)
         assert naming(e) == "|" && shelf_text(e).starts_with("~/notes ▾projet/  ▸plus/")
         e.key(terminal.KEY_ESCAPE, 0)
@@ -1425,20 +1496,20 @@ test "the right button opens what can be done, on a row or beside, and opens no 
         // The empty part, and the name of the folder.
         for row in [e.head(), 18] {
             e.right_click(5, row)
-            assert e.menu is .Some(m) && m.list.len() == 1 && m.list[0].path == "/h/notes" && !shelf_text(e).contains(">")
+            assert e.menu is .Some(m) && m.list.len() == 2 && m.list[0].path == "/h/notes" && m.list[1].path == "/h/notes" && !shelf_text(e).contains(">")
         }
         click_row(mut e, "Nouveau document")
         write_keys(mut e, "vu\n")
         assert is_there("/h/notes/vu.md") && e.path == "/h/notes/vu.md"
         e.on_mac = true
         e.prefs.english = true
-        assert right(mut e, "Courses.md") == "Rename R, Move to the bin ⌫, New document N"
+        assert right(mut e, "Courses.md") == "Rename R, Move to the bin ⌫, New document N, New folder ⇧N"
         e.key('r', 0)
         assert naming(e) == "[Courses].md"
         // Near the bottom, it opens upwards. In a terminal there is no panel.
         e.key(terminal.KEY_ESCAPE, 0)
         e.right_click(5, 22)
-        assert e.sheets()[0].top + 1 == 22
+        assert e.sheets()[0].top + 2 == 22
         let t = open_at("/h/notes/idees.md")
         let _ = rows_of(mut t, 100, 24)
         t.right_click(5, 5)

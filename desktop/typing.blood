@@ -45,6 +45,8 @@ struct Typing {
     caret: u64 = 0,
     /// Where the system was last told that the text goes, `None` when it has to be told again.
     told: Option<ui.Rect> = .None,
+    /// Whether Shift is down: what the system writes itself does not tell.
+    shift: bool = false,
 }
 
 /// What a character given by the system writes. Its private characters are the codes of our keys, and
@@ -55,8 +57,13 @@ fn written(scalar: u32) -> Option<u32> {
     else { .Some(scalar) }
 }
 
-fn write_text(mut editor: encre.Editor, text: str) needs { std.sys.Fs } {
-    for scalar in text.chars() { if written(scalar) is .Some(code) { editor.key(code, 0) } }
+/// What is told with a letter: Shift, which Caps Lock alone is not.
+fn letter_mods(code: u32, shift: bool) -> u8 {
+    if shift && std.text.Char.check(code) is .Some(c) && std.text.is_alphabetic(c) { terminal.MOD_SHIFT } else { 0u8 }
+}
+
+fn write_text(mut editor: encre.Editor, text: str, shift: bool = false) needs { std.sys.Fs } {
+    for scalar in text.chars() { if written(scalar) is .Some(code) { editor.key(code, letter_mods(code, shift)) } }
 }
 
 /// Takes what the system composes now. It may have gone since the event.

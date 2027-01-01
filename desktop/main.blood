@@ -523,6 +523,7 @@ priv fn edit(mut editor: encre.Editor, mut keeper: encre.Keeper, mut daylight: D
                     mouse.end_drag()
                     mouse.drop_edge(mut editor)
                     face.drop_rail(now)
+                    face.typing.shift = false
                     editor.end_mouse()
                     if face.roll.fingers == .Down { face.roll.fingers = .Loose }
                     redraw = true

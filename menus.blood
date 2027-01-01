@@ -364,7 +364,7 @@ fn Editor.menu_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
     if code == terminal.KEY_RIGHT && m.kind == .Insert && m.pick < n && leads(items[m.pick].act) { let i = m.pick; e.take_row(move m, i); return true }
     if m.kind is .Shelf { .. } && mods & (terminal.MOD_CTRL | terminal.MOD_ALT) == 0 {
         // The keys it tells do the same here.
-        for it in items { if it.act is .Key { code: own, .. } && (is_either(code, own) || code == own || (own == terminal.KEY_DELETE && e.on_mac && code == terminal.KEY_BACKSPACE)) { e.do_in_side(it); return true } }
+        for it in items { if does(it.act, code, mods) || (it.act == BIN_FILE && e.on_mac && code == terminal.KEY_BACKSPACE) { e.do_in_side(it); return true } }
     }
     // Nothing to narrow there, and a letter must not end up in the text.
     let arrow = code == terminal.KEY_UP || code == terminal.KEY_DOWN

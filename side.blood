@@ -17,15 +17,16 @@ const F4: u32 = terminal.KEY_F1 + 3
 /// Its row in the menus does what its key does, but leaves the keys to the text.
 const FOLDER_PANEL: Act = .Key { code: F4, mods: 0 }
 
-/// What can be done to the files. Each row of the menu of the panel does what its key does there.
+/// What can be done to the files and the folders. Each row of the menu of the panel does what its key does there.
 const NEW_FILE: Act = .Key { code: 'n', mods: 0 }
+const NEW_FOLDER: Act = .Key { code: 'n', mods: terminal.MOD_SHIFT }
 const RENAME_FILE: Act = .Key { code: 'r', mods: 0 }
 const BIN_FILE: Act = .Key { code: terminal.KEY_DELETE, mods: 0 }
 
 /// Its button on the top row, after the ≡.
 pub const FLIP: str = " ◧ "
 
-/// A file or a folder, `deep` folders under the one shown. The row of a new file has no path yet.
+/// A file or a folder, `deep` folders under the one shown. The row of a new one has no path yet.
 @derive(Eq)
 struct Entry { name: str, path: str, deep: u64, folder: bool, open: bool = false }
 
@@ -66,7 +67,7 @@ fn Editor.is_wide(e: Editor, folder: str) -> bool { folder == e.home || is_under
 /// Adds what `folder` holds, and what the unfolded ones in it hold. False when it cannot be read.
 priv fn Editor.add_rows(mut e: Editor, folder: str, deep: u64, mut out: Vec<Entry>) -> bool needs { std.sys.Fs } {
     let .Some((folders, files)) = e.read_folder(folder) else { return false }
-    if e.side.field is .Some(f) && f.path.is_empty() && f.folder == folder { out.push(Entry { name: "", path: "", deep, folder: false }) }
+    if e.side.field is .Some(f) && f.path.is_empty() && f.folder == folder { out.push(Entry { name: "", path: "", deep, folder: f.dir }) }
     for name in folders {
         if name.starts_with(".") { continue }
         let path = joined(folder, name)
@@ -292,15 +293,23 @@ priv fn Editor.take_side(mut e: Editor, i: u64) needs { std.sys.Fs } {
     if i >= e.side.rows.len() { return }
     e.side.pick = i
     let it = e.side.rows[i].clone()
-    if it.folder { e.fold(i, !it.open); return }
+    if it.folder && is_there(it.path) { e.fold(i, !it.open); return }
     if e.is_open_row(i) { e.side_follows(false); return }
     // Opening a lost file would start an empty text under its name.
-    if !is_there(it.path) {
-        e.note = e.t("${e.short(it.path)} n'existe plus", "${e.short(it.path)} is no longer there")
-        let _ = e.reread_side()
-        return
-    }
+    if !is_there(it.path) { e.tell_gone(it.path); return }
     e.leave(.Open { path: it.path, heading: "", recent: false })
+}
+
+/// Tells that what was at `path` is no longer there, and reads the list again.
+priv fn Editor.tell_gone(mut e: Editor, path: str) needs { std.sys.Fs } {
+    e.note = e.t("${e.short(path)} n'existe plus", "${e.short(path)} is no longer there")
+    let _ = e.reread_side()
+}
+
+/// Whether nothing has this name any more, not even a link that leads nowhere.
+priv fn is_gone(path: str) -> bool needs { std.sys.Fs } {
+    let _ = std.sys.Fs.stat(path) catch { error => return error.kind is .NotFound | .NotDir }
+    false
 }
 
 /// A key while the panel has them. False gives them back to the text and lets the key do its usual work.
@@ -310,7 +319,7 @@ fn Editor.side_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
         return false
     }
     if code == terminal.KEY_ESCAPE { e.side.keys = false; return true }
-    if is_either(code, 'n') { e.ask_new(e.new_place()); return true }
+    if does(NEW_FILE, code, mods) || does(NEW_FOLDER, code, mods) { e.ask_new(e.new_place(), does(NEW_FOLDER, code, mods)); return true }
     let n = e.side.rows.len()
     if n == 0 { return true }
     let i = e.side.pick
@@ -330,7 +339,7 @@ fn Editor.side_key(mut e: Editor, code: u32, mods: u8) -> bool needs { std.sys.F
     else if code == terminal.KEY_END { e.side.pick = n - 1 }
     else if code == terminal.KEY_RIGHT && it.folder {
         // Once unfolded, it leads to what is inside.
-        if !it.open { e.fold(i, true) } else if i + 1 < n && e.side.rows[i + 1].deep > it.deep { e.side.pick = i + 1 }
+        if !it.open { e.take_side(i) } else if i + 1 < n && e.side.rows[i + 1].deep > it.deep { e.side.pick = i + 1 }
     } else if code == terminal.KEY_LEFT {
         if it.open { e.fold(i, false) } else if it.deep > 0 { while e.side.pick > 0 && e.side.rows[e.side.pick].deep >= it.deep { e.side.pick -= 1 } }
     }
@@ -355,7 +364,7 @@ fn Editor.side_mouse(mut e: Editor, kind: u8, col: u64, row: u64, mods: u8 = 0) 
     let first = e.side_first()
     if press && e.prompt is .None {
         if under is .Some(path) { e.take_side(e.row_at(path) ?? e.side.rows.len()) }
-        else if row == e.head() && e.plus_at() is .Some(at) && col + 1 >= at && col <= at + 1 { e.ask_new(e.side.folder.clone()) }
+        else if row == e.head() && e.plus_at() is .Some(at) && col + 1 >= at && col <= at + 1 { e.ask_new(e.side.folder.clone(), false) }
     }
     else if kind == terminal.MOUSE_SCROLL_UP { e.side.first = first.saturating_sub(SIDE_WHEEL) }
     else if kind == terminal.MOUSE_SCROLL_DOWN { e.side.first = first + SIDE_WHEEL; e.side.first = e.side_first() }
@@ -388,13 +397,20 @@ fn Editor.open_side_menu(mut e: Editor, col: u64, row: u64) needs { std.sys.Fs }
             list.push(Item { name: e.t("Mettre à la corbeille", "Move to the bin"), hint: if e.on_mac { "⌫" } else { e.t("Suppr", "Delete") }, words: "", act: BIN_FILE, path: path.clone() })
         }
     }
-    list.push(Item { name: e.t("Nouveau document", "New document"), hint: "N", words: "", act: NEW_FILE, path: folder })
+    list.push(Item { name: e.t("Nouveau document", "New document"), hint: "N", words: "", act: NEW_FILE, path: folder.clone() })
+    list.push(Item { name: e.t("Nouveau dossier", "New folder"), hint: e.keys(e.t("Maj N", "Shift N")), words: "", act: NEW_FOLDER, path: folder })
     e.open_menu(.Shelf { col, row }, move list, 0)
+}
+
+/// Whether a key does `act` in the panel. Only the Shift, and not Caps Lock, tells a new folder from a document.
+fn does(act: Act, code: u32, mods: u8) -> bool {
+    let .Key { code: own, mods: with } = act else { return false }
+    (is_either(code, own) || code == own) && (own != 'n' || mods & terminal.MOD_SHIFT == with)
 }
 
 /// Runs a row of that menu.
 fn Editor.do_in_side(mut e: Editor, it: Item) needs { std.sys.Fs } {
-    if it.act == NEW_FILE { e.ask_new(it.path) } else if it.act == RENAME_FILE { e.ask_rename(it.path) } else { e.ask_bin(it.path) }
+    if it.act == NEW_FILE || it.act == NEW_FOLDER { e.ask_new(it.path, it.act == NEW_FOLDER) } else if it.act == RENAME_FILE { e.ask_rename(it.path) } else { e.ask_bin(it.path) }
 }
 
 /// Whether the picked row stands out: for the keys, or while the menu or the question is about it.
@@ -405,10 +421,11 @@ priv fn Editor.pick_shows(e: Editor) -> bool {
 
 // --- A name in the list ---
 
-/// The name one types in a row: that of the file `path`, or of a new one in `folder`.
+/// The name one types in a row: that of `path`, or of a new one in `folder`. `dir` when it is a folder's.
 struct NameField {
     path: str,
     folder: str,
+    dir: bool,
     text: str = "",
     /// The cursor, and the other end of the selection: the same place when there is none.
     at: u64 = 0,
@@ -450,7 +467,8 @@ priv fn NameField.next(f: NameField, ahead: bool, word: bool) -> u64 {
 
 /// Where it starts in a panel `wide` columns wide, the columns it has, and its first letter in sight.
 priv fn NameField.spot(f: NameField, deep: u64, wide: u64) -> (u64, u64, u64) {
-    let col = std.num.min(1 + 2 * deep, wide / 2)
+    // The sign of a folder stays before it.
+    let col = std.num.min(1 + 2 * deep, wide / 2) + if f.dir { 2 } else { 0 }
     let room = std.num.max(wide.saturating_sub(col + 2), 1)
     let end = x_of(f.text, f.at)
     let from: u64 = 0
@@ -464,18 +482,18 @@ priv fn is_either(code: u32, letter: u32) -> bool { code == letter || code + 32 
 /// Whether the keys go in a name of the list.
 pub fn Editor.is_naming(e: Editor) -> bool { e.side.field.is_some() && e.side_cols() >= 4 && e.prompt is .None && e.menu is .None }
 
-/// The folder a new file goes in: the picked one, or that of the picked file.
+/// The folder a new one goes in: the picked one, or that of the picked file.
 priv fn Editor.new_place(e: Editor) -> str {
     let i = e.side.pick
     if i >= e.side.rows.len() { return e.side.folder.clone() }
     if e.side.rows[i].folder { e.side.rows[i].path.clone() } else { above(e.side.rows[i].path) catch { _ => e.side.folder.clone() } }
 }
 
-/// Opens a row for the name of a new file, at the head of `folder`.
-fn Editor.ask_new(mut e: Editor, folder: str) needs { std.sys.Fs } {
+/// Opens a row for the name of a new file, or of a new folder with `dir`, at the head of `folder`.
+fn Editor.ask_new(mut e: Editor, folder: str, dir: bool) needs { std.sys.Fs } {
     e.drop_name()
     if folder != e.side.folder && !e.side.open.contains(folder) { e.side.open.push(folder.clone()) }
-    e.side.field = .Some(NameField { path: "", folder: folder.clone(), back: e.picked_path(), keys: e.side.keys })
+    e.side.field = .Some(NameField { path: "", folder: folder.clone(), dir, back: e.picked_path(), keys: e.side.keys })
     e.side.keys = true
     // It gives the field up when the folder cannot be read.
     let _ = e.reread_side()
@@ -489,7 +507,7 @@ priv fn Editor.ask_rename(mut e: Editor, path: str) {
     if e.row_at(path) is .None { return }
     let ext = kind_of(name)
     let end = if ext.is_empty() { name.len() } else { name.len() - ext.len() - 1 }
-    e.side.field = .Some(NameField { path: path.clone(), folder, text: name, at: end, back: path.clone(), keys: e.side.keys })
+    e.side.field = .Some(NameField { path: path.clone(), folder, dir: false, text: name, at: end, back: path.clone(), keys: e.side.keys })
     e.side.keys = true
     e.pick_path(path)
     e.show_pick()
@@ -599,11 +617,12 @@ priv fn Editor.take_name(mut e: Editor) needs { std.sys.Fs } {
     let old = if fresh { "" } else { std.path.file_name(f.path) catch { _ => "" } }
     if !fresh && f.text == old { e.drop_name(); return }
     if name_fault(on_windows(), f.text) is .Some((fr, en)) { e.refuse(e.t(fr, en)); return }
-    let name = whole_name(f.text, if fresh { "md" } else { kind_of(old) })
+    let name = whole_name(f.text, if f.dir { "" } else if fresh { "md" } else { kind_of(old) })
     if !fresh && name == old { e.drop_name(); return }
     let to = joined(f.folder, name)
     if fresh {
         if has_name(f.folder, name) || is_there(to) { e.refuse(e.taken(name)); return }
+        if f.dir { e.make_folder(f.folder, name); return }
         e.leave(.Create { path: to })
         return
     }
@@ -614,6 +633,24 @@ priv fn Editor.take_name(mut e: Editor) needs { std.sys.Fs } {
     e.file_moved(f.path, to)
     let _ = e.reread_side()
     e.pick_path(to)
+    e.show_pick()
+}
+
+/// Makes a folder, which the list then shows picked and folded. The text has nothing to do with it.
+priv fn Editor.make_folder(mut e: Editor, folder: str, name: str) needs { std.sys.Fs } {
+    let path = joined(folder, name)
+    try { std.sys.Fs.create_dir_mode(path, 0o777)? } catch {
+        error => {
+            if is_gone(folder) { e.drop_name(); e.tell_gone(folder) }
+            else { e.refuse(if error.kind == .Exists { e.taken(name) } else { e.t("Impossible de créer $name : ${error.kind.message()}", "Could not make $name: ${error.kind.message()}") }) }
+            return
+        },
+    }
+    e.drop_name()
+    // One that was there before may have been unfolded.
+    e.side.open.retain(|p| p != path && !is_under(path, p))
+    let _ = e.reread_side()
+    e.pick_path(path)
     e.show_pick()
 }
 
@@ -808,7 +845,9 @@ pub fn Editor.shelf(e: Editor) -> Option<Shelf> {
             let (start, (a, b)) = (x_of(f.text, from), f.range())
             let end = std.num.min(x_of(f.text, b).saturating_sub(start), room)
             shelf.field = .Some(ShelfField { line: shelf.lines.len(), col, wide: room, cursor: x_of(f.text, f.at) - start, from: std.num.min(x_of(f.text, a).saturating_sub(start), end), to: end, live: e.is_naming() })
-            shelf.lines.push(Line { bits: [Bit { col, text: fitted(f.text[from..f.text.len()].clone(), room), ink: .Plain }] })
+            let bits: Vec<Bit> = if f.dir { [Bit { col: col - 2, text: sign_of(e.side.rows[i]), ink: .Faint }] } else { [] }
+            bits.push(Bit { col, text: fitted(f.text[from..f.text.len()].clone(), room), ink: .Plain })
+            shelf.lines.push(Line { bits })
         } else { shelf.lines.push(e.side_line(i, wide)) }
     }
     if e.side.rows.is_empty() {
@@ -819,12 +858,14 @@ pub fn Editor.shelf(e: Editor) -> Option<Shelf> {
     .Some(shelf)
 }
 
+priv fn sign_of(it: Entry) -> str { if it.open { "▾" } else { "▸" } }
+
 /// What row `i` shows: the sign of a folder, the name, and the dot of unsaved changes.
 priv fn Editor.side_line(e: Editor, i: u64, wide: u64) -> Line {
     let it: view Entry = e.side.rows[i]
     let col = std.num.min(1 + 2 * it.deep, wide / 2)
     if it.folder {
-        return Line { bits: [Bit { col, text: if it.open { "▾" } else { "▸" }, ink: .Faint }, Bit { col: col + 2, text: cut_to("${it.name}/", wide.saturating_sub(col + 4)), ink: .Plain }] }
+        return Line { bits: [Bit { col, text: sign_of(it), ink: .Faint }, Bit { col: col + 2, text: cut_to("${it.name}/", wide.saturating_sub(col + 4)), ink: .Plain }] }
     }
     let on = e.is_open_row(i)
     let dot = on && e.is_unsaved()

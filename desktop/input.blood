@@ -77,7 +77,7 @@ fn editor_key(event: ui.engine.HostEvent, system: std.os.Os) -> Option<(u32, u8)
         }
         // On Linux, Alt with a letter comes here too, and it is a key. AltGr is another key, which `mods` leaves out.
         let letter = std.text.Char.check(code.to_u32()) is .Some(c) && std.text.is_alphabetic(c)
-        return .Some((code.to_u32(), if mods.alt && letter && !mac { modifiers(mods) } else { 0u8 }))
+        return .Some((code.to_u32(), if mods.alt && letter && !mac { modifiers(mods) } else { letter_mods(code.to_u32(), mods.shift) }))
     }
     if event.kind != ui.engine.EV_KEY { return .None }
     let .Some(key) = ui.terminal.key_from_host(event.a, mods) else { return .None }
@@ -129,6 +129,7 @@ priv fn input(mut editor: encre.Editor, mut mouse: Mouse, mut typing: Typing, me
         editor.request_close()
         return true
     }
+    if event.kind == ui.engine.EV_MODS { typing.shift = ui.terminal.mods_from_host(event.mods).shift; return false }
     if typing.must_settle(event) { typing.settle(mut editor, mut window) }
     if editor_key(event, std.os.target()) is .Some((code, mods)) {
         mouse.end_drag()
@@ -141,7 +142,7 @@ priv fn input(mut editor: encre.Editor, mut mouse: Mouse, mut typing: Typing, me
         typing.compose("", 0)
         mouse.end_drag()
         editor.end_mouse()
-        write_text(mut editor, text)
+        write_text(mut editor, text, typing.shift)
         return composed || !text.is_empty()
     }
     if event.kind == ui.engine.EV_PREEDIT {
