@@ -68,25 +68,33 @@ fn write_file(path: str, bytes: [u8], mode: u32) needs { std.sys.Fs } fails { st
 }
 
 fn Editor.knows_disk(e: Editor, now: std.sys.Stat) -> bool {
-    e.disk is .Some(d) && d.modified == now.modified && d.len == now.len
+    e.disk is .Some(d) && is_same_file(d, now)
 }
+
+/// Whether a file was not written between two looks.
+fn is_same_file(was: std.sys.Stat, now: std.sys.Stat) -> bool { was.modified == now.modified && was.len == now.len }
 
 /// Saves both the edits already made and the renamed links, without asking to overwrite.
 fn Editor.write_picture_links(e: Editor, doc: Doc) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let target = std.sys.Fs.resolve(e.path)?
-    let there = std.sys.Fs.exists(target)?
-    let mode: u32 = 0o644
-    if there {
-        let now = std.sys.Fs.stat(target)?
-        if !e.knows_disk(now) { return false }
-        if now.mode != 0 { mode = now.mode.to_u32() & 0o777 }
-    } else if e.disk.is_some() { return false }
+    if e.disk is .Some(known) {
+        if !std.sys.Fs.exists(target)? || !is_same_file(known, std.sys.Fs.stat(target)?) { return false }
+    } else if std.sys.Fs.exists(target)? { return false }
     let _ = e.tell_links(doc)
-    let out = doc.to_bytes()
-    let f = stage_file(target, out.view_of(), mode)?
-    // If this fails, the old text must still be on disk so the picture name can be put back.
-    std.sys.AtomicFile.commit(move f)?
+    write_links(target, doc.to_bytes().view_of())?
     true
+}
+
+/// Writes a text whose links were put right, with the rights of the file. If this fails, the old text must still be
+/// on the disk, so that what moved can be put back.
+fn write_links(target: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let mode: u32 = 0o644
+    if std.sys.Fs.exists(target)? {
+        let now = std.sys.Fs.stat(target)?
+        if now.mode != 0 { mode = now.mode.to_u32() & 0o777 }
+    }
+    let f = stage_file(target, bytes, mode)?
+    std.sys.AtomicFile.commit(move f)?
 }
 
 /// Writes the text. Whether a picture it links to could not go beside it, `None` when it has to ask first.
@@ -288,8 +296,8 @@ fn Editor.is_file(e: Editor, path: str) -> bool needs { std.sys.Fs } {
     here == own
 }
 
-/// The file `from` is now `to`: what knows it by its path follows.
-fn Editor.file_moved(mut e: Editor, from: str, to: str) needs { std.sys.Fs } {
+/// The file `from` is now `to`: what knows it by its path follows. `links` tells what its addresses became.
+fn Editor.file_moved(mut e: Editor, from: str, to: str, links: Option<Relink> = .None) needs { std.sys.Fs } {
     let was = from.clone()
     let now = to.clone()
     if e.is_file(from) {
@@ -306,7 +314,7 @@ fn Editor.file_moved(mut e: Editor, from: str, to: str) needs { std.sys.Fs } {
         e.path = now.clone()
         e.full = now.clone()
         e.moved = true
-    } else { e.move_copies(from, to) }
+    } else { e.move_copies(from, to, links) }
     e.read_recents()
     let list: Vec<Recent> = []
     let found = false
@@ -429,7 +437,7 @@ pub fn Keeper.follow(mut k: Keeper, mut e: Editor) needs { std.sys.Fs, std.sys.C
 }
 
 /// The same for the copies that a crash left of files which are not open: `from`, or those in it.
-priv fn Editor.move_copies(e: Editor, from: str, to: str) needs { std.sys.Fs } {
+priv fn Editor.move_copies(e: Editor, from: str, to: str, links: Option<Relink> = .None) needs { std.sys.Fs } {
     let .Some(folder) = e.copies() else { return }
     let nameless = copy_of(tidy(""))
     // The name of a copy tells its file, but not the folder of this one.
@@ -443,6 +451,7 @@ priv fn Editor.move_copies(e: Editor, from: str, to: str) needs { std.sys.Fs } {
             if read_copy(file) is .Some(c) && moved_path(from, to, c.path) is .Some(now) {
                 let pics = (std.sys.Fs.read_text(file) catch { _ => "" }).starts_with(WITH_PICTURES)
                 let next = if d.name.starts_with(nameless) { file.clone() } else { "$folder/${copy_of(now)}${time_of(d.name)}" }
+                if links is .Some(l) { l.follow(mut c) }
                 let text = "${if pics { WITH_PICTURES } else { "encre 1" }}\n${c.at.line} ${c.at.col} ${c.modified} ${c.len} ${now.len()}\n${c.ext}\n$now\n${c.text}"
                 try { write_file(next, text, 0o600)?; if next != file { std.sys.Fs.remove(file)? } } catch { _ => {} }
             }

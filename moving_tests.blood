@@ -148,3 +148,324 @@ test "through linked folders the new address leads to the same file, for encre a
         assert m.text("![a](photo.png) [m](note)").0 == "![a](../photo.png) [m](note)"
     }
 }
+
+// --- As a note is dragged ---
+
+const LINKS: str = "# Note\n\n![a](photo.png)\n[plan](projet/plan.md#x) et [moi](note.md)\n\n```\n[a](photo.png)\n```\nfin\n"
+const LINKS_AWAY: str = "# Note\n\n![a](../photo.png)\n[plan](../projet/plan.md#x) et [moi](note.md)\n\n```\n[a](photo.png)\n```\nfin\n"
+
+/// The panel, with `note.md` in its folder, open or not.
+priv fn with_note(text: str, open: bool) -> Editor needs { std.sys.Fs } {
+    let e = shown_panel()
+    put("/h/notes/note.md", text)
+    let _ = e.reread_side()
+    if open { open_from(mut e, "/h/notes/note.md") }
+    e
+}
+
+/// How many pictures are read for the text to show.
+priv fn loaded(mut e: Editor) -> u64 needs { std.sys.Fs } {
+    let n: u64 = 0
+    let _ = rows_of(mut e, 100, 40)
+    while e.wants_picture() {
+        if e.load_picture().is_some() { n += 1 }
+        let _ = rows_of(mut e, 100, 40)
+    }
+    n
+}
+
+priv fn chosen(e: Editor) -> str { if e.range() is .Some((a, b)) { e.doc.text_range(a, b) } else { "" } }
+
+test "a note that is not open goes with its links put right, and comes back as it was" {
+    provide { std.sys.MemFs } {
+        for (text, away) in [(LINKS, LINKS_AWAY), ("\u{feff}${LINKS.replace("\n", "\r\n")}", "\u{feff}${LINKS_AWAY.replace("\n", "\r\n")}"), ("[a](photo.png)\r\n[b](photo.png)\n", "[a](../photo.png)\r\n[b](../photo.png)\n")] {
+            let e = with_note(text, false)
+            drag(mut e, "note.md", "recettes/")
+            assert held("/h/notes/recettes/note.md") == away && is_gone("/h/notes/note.md") && e.note == "note.md est dans recettes, 2 liens corrigés"
+            assert e.path == "/h/notes/idees.md" && !e.is_unsaved() && body(e) == "# Idées\n\nun texte"
+            e.prefs.english = true
+            drag(mut e, "note.md", "top")
+            assert held("/h/notes/note.md") == text && e.note == "note.md is now in notes, 2 links updated"
+            std.sys.Fs.remove_tree("/h")?
+        }
+        let e = with_note("[a](photo.png)", false)
+        drag(mut e, "note.md", "recettes/")
+        assert e.note == "note.md est dans recettes, 1 lien corrigé"
+        e.prefs.english = true
+        drag(mut e, "note.md", "top")
+        assert e.note == "note.md is now in notes, 1 link updated"
+    }
+}
+
+test "a file without links to put right, or that is no note, is moved and not written" {
+    provide { std.sys.MemFs } {
+        for (name, text) in [("note.md", "[a](absent.md) [b](https://a.fr) `[c](photo.png)`"), ("note.txt", "[a](photo.png)"), ("vide.md", "")] {
+            let e = with_note("", false)
+            elsewhere("/h/notes/$name", text, 5)
+            let _ = e.reread_side()
+            drag(mut e, name, "recettes/")
+            assert held("/h/notes/recettes/$name") == text && std.sys.Fs.stat("/h/notes/recettes/$name")?.modified.ns == 5_000_000_000 && e.note == "$name est dans recettes"
+        }
+        let e = with_note("", false)
+        let odd: Vec<u8> = b"[a](photo.png) \xff".clone()
+        std.sys.Fs.write("/h/notes/note.md", odd.clone())?
+        drag(mut e, "note.md", "projet/")
+        assert std.sys.Fs.read("/h/notes/projet/note.md")? == odd && e.note == "note.md est dans projet"
+    }
+}
+
+test "the open note stays saved, with the cursor and what is selected on the same words, and one Ctrl+Z" {
+    provide { std.sys.MemFs } {
+        let e = with_note(LINKS, true)
+        // From `plan.md` to the middle of `moi`, on a line that changes before both.
+        e.go(Pos { line: 3, col: LINKS.split("\n")[3].find("plan.md")? }, false)
+        e.go(Pos { line: 3, col: LINKS.split("\n")[3].find("oi]")? }, true)
+        let was = chosen(e)
+        drag(mut e, "note.md", "recettes/")
+        assert e.path == "/h/notes/recettes/note.md" && body(e) == LINKS_AWAY && held(e.path) == LINKS_AWAY && !e.is_unsaved()
+        assert chosen(e) == was && was.starts_with("plan.md#x") && e.note == "note.md est dans recettes, 2 liens corrigés"
+        // The disk is known, and nothing is asked.
+        assert !looks(mut e, 10) && !looks(mut e, 20) && e.note.ends_with("corrigés")
+        e.key('z', CTRL)
+        assert body(e) == LINKS && e.is_unsaved() && e.cur == (Pos { line: 3, col: LINKS.split("\n")[3].find("oi]")? })
+        e.key('y', CTRL)
+        assert body(e) == LINKS_AWAY && !e.is_unsaved()
+        e.key('s', CTRL)
+        assert e.prompt is .None && e.note == "Enregistré"
+        drag(mut e, "note.md", "top")
+        assert body(e) == LINKS && held("/h/notes/note.md") == LINKS && !e.is_unsaved()
+    }
+}
+
+/// How many links start before the first row that shows.
+priv fn first_word(mut e: Editor) -> u64 {
+    e.lay_shown(e.top)
+    let at = e.cells[e.starts[e.skip]].at
+    let n: u64 = 0
+    for w in written_in(e.doc.lines[e.top]) { if w.open < at { n += 1 } }
+    n
+}
+
+test "the view stays on the same words, in the middle of a long line too" {
+    provide { std.sys.MemFs } {
+        let long = ""
+        for i in 0..80u64 { long.push("mot$i [a](photo.png) ") }
+        let text = "${std.text.repeat("ligne\n", 30)}$long\n${std.text.repeat("[a](photo.png)\n", 60)}"
+        let e = with_note(text, true)
+        for marks in [true, false] {
+            e.prefs.marks = marks
+            e.go(Pos { line: 30, col: text.split("\n")[30].find("mot60")? }, false)
+            let _ = rows_of(mut e, 100, 24)
+            e.skip = 4
+            e.top = 30
+            let word = first_word(mut e)
+            drag(mut e, "note.md", "recettes/")
+            let line = e.doc.lines[30].clone()
+            assert e.top == 30 && e.skip > 0 && line[e.cur.col..line.len()].starts_with("mot60") && first_word(mut e) == word && word > 0
+            drag(mut e, "note.md", "top")
+            assert e.top == 30 && e.skip == 4 && body(e) == text
+        }
+    }
+}
+
+test "a note with unsaved changes keeps them unsaved, and its file gets its own links right" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let e = with_note(LINKS, true)
+        e.remember()
+        e.key('x', 0)
+        e.go(e.doc.end(), false)
+        for c in "[b](photo.png)".chars() { e.key(c, 0) }
+        let k = Keeper.new()
+        let _ = e.pump_copy(mut k, 1)
+        let _ = e.pump_copy(mut k, 90_000_000_000)
+        assert k.there
+        drag(mut e, "note.md", "recettes/")
+        k.follow(mut e)
+        let mine = "x${LINKS_AWAY}[b](../photo.png)"
+        assert body(e) == mine && held("/h/notes/recettes/note.md") == LINKS_AWAY && e.is_unsaved() && e.note == "note.md est dans recettes, 3 liens corrigés"
+        let files = copies_left()
+        assert files.len() == 1 && read_copy("/h/state/unsaved/${files[0]}") is .Some(c) && c.path == e.path && c.text == mine && e.disk is .Some(d) && c.modified == d.modified.ns && c.len == d.len
+        assert !looks(mut e, 10) && !looks(mut e, 20)
+        // No step back is the text of the file.
+        for _k in 0..40u64 { e.key('z', CTRL) }
+        assert body(e) == LINKS && e.is_unsaved()
+        for _k in 0..40u64 { e.key('y', CTRL) }
+        e.key('s', CTRL)
+        assert e.prompt is .None && e.note == "Enregistré" && held("/h/notes/recettes/note.md") == mine && !e.is_unsaved()
+        Keeper.leave(move k, e)
+    }
+}
+
+test "with links in the window only, or in the file only, each keeps what it has" {
+    provide { std.sys.MemFs } {
+        let e = with_note("rien", true)
+        for c in "[b](photo.png)".chars() { e.key(c, 0) }
+        drag(mut e, "note.md", "recettes/")
+        assert body(e) == "[b](../photo.png)rien" && held("/h/notes/recettes/note.md") == "rien" && e.is_unsaved() && e.note.ends_with(", 1 lien corrigé")
+        for _k in 0..40u64 { e.key('z', CTRL) }
+        assert body(e) == "rien" && !e.is_unsaved()
+        std.sys.Fs.remove_tree("/h")?
+        let f = with_note("[b](photo.png)", true)
+        f.key('a', CTRL)
+        f.key(terminal.KEY_DELETE, 0)
+        f.key('z', 0)
+        drag(mut f, "note.md", "recettes/")
+        assert body(f) == "z" && held("/h/notes/recettes/note.md") == "[b](../photo.png)" && f.is_unsaved() && f.note.ends_with(", 1 lien corrigé")
+        f.key('z', CTRL)
+        f.key('z', CTRL)
+        assert f.is_unsaved()
+        f.key('s', CTRL)
+        assert f.prompt is .None && held("/h/notes/recettes/note.md") == body(f)
+    }
+}
+
+test "a file that changed elsewhere moves with its links as they are, and nothing is lost" {
+    provide { std.sys.MemFs } {
+        for dirty in [false, true] {
+            let e = with_note(LINKS, true)
+            if dirty { e.key('x', 0) }
+            let was = body(e)
+            elsewhere("/h/notes/note.md", "autre [a](photo.png)", 7)
+            drag(mut e, "note.md", "recettes/")
+            assert held("/h/notes/recettes/note.md") == "autre [a](photo.png)" && body(e) == was && e.path == "/h/notes/recettes/note.md"
+            assert e.note == "note.md est dans recettes. Le fichier a changé ailleurs : ses liens restent comme ils sont"
+            if dirty { e.key('s', CTRL); assert e.prompt is .Elsewhere { .. } } else { assert looks(mut e, 10) && body(e) == "autre [a](photo.png)" }
+            std.sys.Fs.remove_tree("/h")?
+        }
+        // Only its time is new: it is the text that encre knows.
+        let e = with_note(LINKS, true)
+        elsewhere("/h/notes/note.md", LINKS, 9)
+        drag(mut e, "note.md", "recettes/")
+        assert held("/h/notes/recettes/note.md") == LINKS_AWAY && body(e) == LINKS_AWAY && !e.is_unsaved()
+    }
+}
+
+test "when its links cannot be written the note goes back, and when it cannot either encre says so" {
+    provide { std.sys.MemFs } {
+        for open in [false, true] {
+            let e = with_note(LINKS, open)
+            let path = e.path.clone()
+            provide { std.sys.Fs.Trouble(true, "", "") } { drag(mut e, "note.md", "recettes/") }
+            assert held("/h/notes/note.md") == LINKS && is_gone("/h/notes/recettes/note.md") && std.sys.Fs.list("/h/notes/recettes")?.len() == 1
+            assert e.note.starts_with("note.md reste à sa place, impossible de corriger ses liens : ") && e.path == path && !e.is_unsaved() && (!open || body(e) == LINKS)
+            provide { std.sys.Fs.Trouble(true, "/h/notes/note.md", "") } { drag(mut e, "note.md", "recettes/") }
+            assert held("/h/notes/recettes/note.md") == LINKS && is_gone("/h/notes/note.md") && std.sys.Fs.list("/h/notes/recettes")?.len() == 2
+            assert e.note.starts_with("note.md est dans recettes. Impossible de corriger ses liens : ") && e.note.contains(". Impossible de le remettre à sa place : ") && !e.is_unsaved()
+            if open { assert e.path == "/h/notes/recettes/note.md" && body(e) == LINKS }
+            std.sys.Fs.remove_tree("/h")?
+            // Written by another program as it goes.
+            let f = with_note(LINKS, open)
+            provide { std.sys.Fs.Trouble(false, "", "tout autre chose") } { drag(mut f, "note.md", "recettes/") }
+            assert held("/h/notes/recettes/note.md") == "tout autre chose" && f.note.contains("a changé ailleurs") && (!open || body(f) == LINKS)
+            std.sys.Fs.remove_tree("/h")?
+        }
+    }
+}
+
+test "the pictures of the open note go on without being read again" {
+    provide { std.sys.MemFs } {
+        let e = with_note("début\n\n![a](photo.png)\n\n![a|20](photo.png)\n\n![b](<photo.png>)\n\n![c](image.png)\n", true)
+        std.sys.Fs.write("/h/notes/photo.png", png_of(40))?
+        std.sys.Fs.write("/h/notes/recettes/image.png", png_of(30))?
+        e.cell_w = 8
+        e.cell_h = 16
+        assert loaded(mut e) == 2
+        drag(mut e, "note.md", "recettes/")
+        // Only the one that was missing, and that is there now.
+        assert e.pics[0].src == "../photo.png" && e.pics[0].state == .Ready && loaded(mut e) == 1 && e.pics.len() == 3
+        for p in e.pics { assert p.state == .Ready }
+        drag(mut e, "note.md", "top")
+        assert loaded(mut e) == 0 && e.pics[0].src == "photo.png" && e.pics[0].state == .Ready
+    }
+}
+
+test "the copy that a crash left of a note has its links put right too" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let e = with_note(LINKS, true)
+        e.key('x', 0)
+        let k = Keeper.new()
+        let _ = e.pump_copy(mut k, 1)
+        let _ = e.pump_copy(mut k, 90_000_000_000)
+        k.free()
+        Keeper.leave(move k, Editor.new("", "", 80, 24))
+        let f = shown_panel()
+        drag(mut f, "note.md", "recettes/")
+        open_from(mut f, "/h/notes/recettes/note.md")
+        let n = Keeper.new()
+        assert body(f) == LINKS_AWAY && n.recover(mut f) && body(f) == "x$LINKS_AWAY" && f.note == "Texte non enregistré retrouvé. Ctrl+Z revient au fichier"
+        Keeper.leave(move n, f)
+    }
+}
+
+test "on the real disk the rights of a note stay, and a link to one leaves the note as it is" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("encre-suivre")?
+        defer { std.r#test.TempDir.close_quiet(move temp) }
+        let top = slashed(std.sys.Fs.resolve(temp.path())?)
+        std.sys.Fs.make_dir_all("$top/sous")?
+        std.sys.Fs.make_dir_all("$top/vrai")?
+        std.sys.write_text("$top/b.md", "b")?
+        std.sys.write_text("$top/vrai/b.md", "b")?
+        write_file("$top/note.md", std.bytes.of_str("[b](b.md)\r\n"), 0o600)?
+        let e = Editor.open_in_window(top)?
+        e.in_window = true
+        e.home = "$top/vrai"
+        let _ = rows_of(mut e, 100, 24)
+        e.start_side()
+        drag(mut e, "note.md", "sous/")
+        assert std.sys.Fs.read_text("$top/sous/note.md")? == "[b](../b.md)\r\n" && is_gone("$top/note.md") && std.sys.Fs.list("$top/sous")?.len() == 1
+        assert on_windows() || std.sys.Fs.stat("$top/sous/note.md")?.mode.to_u32() & 0o777 == 0o600
+        if on_windows() { return }
+        std.sys.write_text("$top/vrai/n.md", "[b](b.md)")?
+        std.sys.Fs.symlink("$top/vrai/n.md", "$top/n.md")?
+        let _ = e.reread_side()
+        drag(mut e, "n.md", "sous/")
+        assert std.sys.Fs.read_link("$top/sous/n.md")? == "$top/vrai/n.md" && std.sys.Fs.read_text("$top/vrai/n.md")? == "[b](b.md)" && !e.note.contains("lien")
+    }
+}
+
+/// A disk that is full once `full`, where nothing goes to `stuck`, and where another program writes `late` in what moves.
+priv layer std.sys.Fs.Trouble(full: bool, stuck: str, late: str): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> std.Vec<u8> fails { std.sys.IoError } { std.sys.Fs.read(path)? }
+    fn read_into(path: str, mut into: std.bytes.Bytes) fails { std.sys.IoError } { std.sys.Fs.read_into(path, mut into)? }
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text(path)? }
+    fn write(path: str, bytes: std.Vec<u8>) fails { std.sys.IoError } { std.sys.Fs.write(path, bytes)? }
+    fn list(dir: str) -> std.Vec<std.sys.DirEntry> fails { std.sys.IoError } { std.sys.Fs.list(dir)? }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } { std.sys.Fs.stat(path)? }
+    fn stat_fd(fd: std.os.Fd) -> std.sys.Stat fails { std.sys.IoError } { std.sys.Fs.stat_fd(fd)? }
+    fn remove(path: str) fails { std.sys.IoError } { std.sys.Fs.remove(path)? }
+    fn rename(from: str, to: str) fails { std.sys.IoError } { if to == stuck { fail std.sys.io(.Denied, to) }; std.sys.Fs.rename(from, to)? }
+    fn create_dir_mode(path: str, mode: u32) fails { std.sys.IoError } { std.sys.Fs.create_dir_mode(path, mode)? }
+    fn read_link(path: str) -> str fails { std.sys.IoError } { std.sys.Fs.read_link(path)? }
+    fn resolve(path: str) -> str fails { std.sys.IoError } { std.sys.Fs.resolve(path)? }
+    fn exists(path: str) -> bool fails { std.sys.IoError } { std.sys.Fs.exists(path)? }
+    fn make_dir_all(path: str) fails { std.sys.IoError } { std.sys.Fs.make_dir_all(path)? }
+    fn remove_tree(path: str) fails { std.sys.IoError } { std.sys.Fs.remove_tree(path)? }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } { std.sys.Fs.open(path, how)? }
+    fn read_some(fd: std.os.Fd, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { std.sys.Fs.read_some(fd, mut into)? }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { if full { fail std.sys.io_of(std.os.ENOSPC, "") }; std.sys.Fs.write_all(fd, bytes)? }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } { std.sys.Fs.sync(fd, how)? }
+    fn lock(fd: std.os.Fd, how: std.os.FlockMode) fails { std.sys.IoError } { std.sys.Fs.lock(fd, how)? }
+    fn size(fd: std.os.Fd) -> u64 fails { std.sys.IoError } { std.sys.Fs.size(fd)? }
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { std.sys.Fs.read_at(fd, at, len, mut into)? }
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } { std.sys.Fs.write_at(fd, at, bytes)? }
+    fn truncate(fd: std.os.Fd, len: u64) fails { std.sys.IoError } { std.sys.Fs.truncate(fd, len)? }
+    fn temp_seed(leaf: str) -> (i32, u64) { std.sys.Fs.temp_seed(leaf) }
+    fn copy_file_with(from: str, to: str, opts: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } { std.sys.Fs.copy_file_with(from, to, opts)? }
+    fn native_fd(fd: std.os.Fd) -> std.Option<std.sys.NativeFileFd> { std.sys.Fs.native_fd(fd) }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } { std.sys.Fs.close(move fd)? }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } { std.sys.Fs.open_mode_os(path, how, mode)? }
+    fn read_into_os(path: std.path.OsPath, mut into: std.bytes.Bytes) fails { std.sys.IoError } { std.sys.Fs.read_into_os(path, mut into)? }
+    fn write_os(path: std.path.OsPath, bytes: std.Vec<u8>) fails { std.sys.IoError } { std.sys.Fs.write_os(path, bytes)? }
+    fn stat_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } { std.sys.Fs.stat_os(path)? }
+    fn stat_follow_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } { std.sys.Fs.stat_follow_os(path)? }
+    fn exists_os(path: std.path.OsPath) -> bool fails { std.sys.IoError } { std.sys.Fs.exists_os(path)? }
+    fn remove_os(path: std.path.OsPath) fails { std.sys.IoError } { std.sys.Fs.remove_os(path)? }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } { std.sys.Fs.rename_os(from, to)? }
+    fn link_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } { if to == std.path.OsPath.from_str(stuck) { fail std.sys.io(.Denied, stuck) }; std.sys.Fs.link_os(from, to)?; if !late.is_empty() { std.sys.Fs.write_os(to, std.bytes.of_str(late).clone())? } }
+    fn create_dir_mode_os(path: std.path.OsPath, mode: u32) fails { std.sys.IoError } { std.sys.Fs.create_dir_mode_os(path, mode)? }
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } { std.sys.Fs.sync_dir_os(dir)? }
+    fn mmap_ro_os(path: std.path.OsPath) -> std.ReadMap fails { std.sys.IoError } { std.sys.Fs.mmap_ro_os(path)? }
+    fn mmap_ro_fd(fd: std.os.Fd) -> std.ReadMap fails { std.sys.IoError } { std.sys.Fs.mmap_ro_fd(fd)? }
+    fn mmap_shm_ro_fd(fd: std.os.Fd) -> std.SharedReadMap fails { std.sys.IoError } { std.sys.Fs.mmap_shm_ro_fd(fd)? }
+}

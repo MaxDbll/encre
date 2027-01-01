@@ -4,7 +4,7 @@ const MS: u64 = 1_000_000
 const S: u64 = 1_000_000_000
 
 /// Another program writes the file, `at` seconds after the start.
-priv fn elsewhere(path: str, text: str, at: i64) needs { std.sys.Fs } {
+fn elsewhere(path: str, text: str, at: i64) needs { std.sys.Fs } {
     put(path, text)
     let time: std.sys.FileTime = .At(std.time.Timestamp { ns: at * 1_000_000_000 })
     std.sys.Fs.set_times(path, time, time) catch { _ => assert false }
@@ -13,7 +13,7 @@ priv fn elsewhere(path: str, text: str, at: i64) needs { std.sys.Fs } {
 fn read_back(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "?" } }
 
 /// Two looks, `at` seconds after the start: a change is met. Whether the screen changes.
-priv fn looks(mut e: Editor, at: u64) -> bool needs { std.sys.Fs } {
+fn looks(mut e: Editor, at: u64) -> bool needs { std.sys.Fs } {
     e.look_now()
     let (one, _) = e.pump_disk(at * S)
     let (two, _) = e.pump_disk(at * S + 300 * MS)

@@ -1,7 +1,7 @@
 namespace encre
 
 /// A folder of notes with two folders in it, and the first note open in the window.
-priv fn notes(cols: u64) -> Editor needs { std.sys.Fs } {
+fn notes(cols: u64) -> Editor needs { std.sys.Fs } {
     put("/h/notes/idees.md", "# Idées\n\nun texte")
     put("/h/notes/Courses.md", "du pain")
     put("/h/notes/.cache", "caché")
@@ -15,7 +15,7 @@ priv fn notes(cols: u64) -> Editor needs { std.sys.Fs } {
     e
 }
 
-priv fn in_window(path: str) -> Editor needs { std.sys.Fs } {
+fn in_window(path: str) -> Editor needs { std.sys.Fs } {
     let e = Editor.open_in_window(path) catch { _ => Editor.new("raté", "raté", 80, 24) }
     e.home = "/h"
     e.recents_file = "/h/state/recents"
@@ -48,7 +48,7 @@ priv fn click(mut e: Editor, name: str) needs { std.sys.Fs } {
     assert false
 }
 
-priv fn open_from(mut e: Editor, path: str) needs { std.sys.Fs } { e.leave(.Open { path: path.clone(), heading: "", recent: false }) }
+fn open_from(mut e: Editor, path: str) needs { std.sys.Fs } { e.leave(.Open { path: path.clone(), heading: "", recent: false }) }
 
 /// The file of settings.
 priv fn kept() -> str needs { std.sys.Fs } { std.sys.Fs.read_text("/h/c/config") catch { _ => "" } }
@@ -912,9 +912,9 @@ priv fn naming(e: Editor) -> str {
     if a == b { "${f.text[0..a]}|${f.text[a..f.text.len()]}" } else { "${f.text[0..a]}[${f.text[a..b]}]${f.text[b..f.text.len()]}" }
 }
 
-priv fn held(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "absent" } }
+fn held(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { _ => "absent" } }
 
-priv fn copies_left() -> Vec<str> needs { std.sys.Fs } {
+fn copies_left() -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     for d in std.sys.Fs.list("/h/state/unsaved") catch { _ => return out } { if is_copy(d.name) { out.push(d.name.clone()) } }
     out
@@ -1559,7 +1559,7 @@ test "the question of the bin keeps its answers in sight" {
 // --- Folders with another name ---
 
 /// Gives the folder `name` of the panel the name `to`.
-priv fn rename_to(mut e: Editor, name: str, to: str) needs { std.sys.Fs } {
+fn rename_to(mut e: Editor, name: str, to: str) needs { std.sys.Fs } {
     let _ = right(mut e, name)
     e.key('r', 0)
     write_keys(mut e, "$to\n")
@@ -1932,18 +1932,18 @@ test "the bin takes neither itself nor the user's own folder, and asks again abo
 // --- Dragging ---
 
 /// Presses the row of `name`, and holds it over another line of the panel: that of `to`, or line `to` from the top.
-priv fn pull_over(mut e: Editor, name: str, to: str) needs { std.sys.Fs } {
+fn pull_over(mut e: Editor, name: str, to: str) needs { std.sys.Fs } {
     e.mouse(terminal.MOUSE_PRESS, 5, row_of_name(e, name), 0, 1)
     let _ = e.lift_row()
     let _ = e.drag_row(line_of(e, to))
 }
 
-priv fn line_of(e: Editor, to: str) -> Option<(u64, u64)> {
+fn line_of(e: Editor, to: str) -> Option<(u64, u64)> {
     if to == "nowhere" { return .None }
     .Some((5, if to == "top" { e.head() } else if to == "empty" { e.head() + e.side_rows() - 1 } else { row_of_name(e, to) }))
 }
 
-priv fn drag(mut e: Editor, name: str, to: str) needs { std.sys.Fs } {
+fn drag(mut e: Editor, name: str, to: str) needs { std.sys.Fs } {
     pull_over(mut e, name, to)
     e.drop_row(line_of(e, to))
 }
@@ -1957,7 +1957,7 @@ priv fn lit(e: Editor) -> str {
     std.text.join(out, " ")
 }
 
-priv fn shown_panel() -> Editor needs { std.sys.Fs } {
+fn shown_panel() -> Editor needs { std.sys.Fs } {
     let e = panel()
     e.key(terminal.KEY_ESCAPE, 0)
     e
@@ -2120,25 +2120,24 @@ test "the unsaved copy follows the open text that one drags elsewhere" {
     }
 }
 
-test "a text that goes elsewhere keeps its links as they are written, as under another name" {
+test "a save under another name keeps the links as they are written, and so does a folder that moves" {
     provide { std.sys.MemFs } {
         let text = "début\n\n![a](photo.png)\n\n[plan](projet/plan.md)\n"
-        for way in 0..2u64 {
-            let e = shown_panel()
-            put("/h/notes/note.md", text)
-            put("/h/notes/autre.md", "[n](note.md)")
-            let _ = e.reread_side()
-            open_from(mut e, "/h/notes/note.md")
-            if way == 0 { drag(mut e, "note.md", "recettes/") } else {
-                e.ask_save("note")
-                e.folder = "/h/notes/recettes"
-                e.key(terminal.KEY_ENTER, 0)
-            }
-            assert e.path == "/h/notes/recettes/note.md" && body(e) == text && !e.is_unsaved() && held("/h/notes/recettes/note.md") == text
-            // A note that is not open is never written.
-            assert held("/h/notes/autre.md") == "[n](note.md)"
-            std.sys.Fs.remove_tree("/h")?
-        }
+        let e = shown_panel()
+        put("/h/notes/note.md", text)
+        put("/h/notes/autre.md", "[n](note.md)")
+        put("/h/notes/projet/n.md", "[a](../note.md)")
+        let _ = e.reread_side()
+        open_from(mut e, "/h/notes/note.md")
+        e.ask_save("note")
+        e.folder = "/h/notes/recettes"
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.path == "/h/notes/recettes/note.md" && body(e) == text && !e.is_unsaved() && held("/h/notes/recettes/note.md") == text
+        drag(mut e, "projet/", "recettes/")
+        assert e.note == "projet est dans recettes" && held("/h/notes/recettes/projet/n.md") == "[a](../note.md)"
+        // Nor are the notes that link to one that moves.
+        drag(mut e, "note.md", "projet/")
+        assert held("/h/notes/autre.md") == "[n](note.md)"
     }
 }
 

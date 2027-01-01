@@ -259,3 +259,83 @@ fn Editor.take_addresses(mut e: Editor, changes: Vec<Change>) {
     }
     if rolled { e.rolled = .Some(e.cur) }
 }
+
+// --- As a note is dragged ---
+
+/// What a note that one drags needs for its links: what its file was and will be, and the changes of the text in the
+/// window when it is the open one.
+struct Relink {
+    moving: Moving,
+    mine: bool,
+    was: std.sys.Stat,
+    now: std.sys.Stat,
+    text: str,
+    count: u64,
+    changes: Vec<Change>,
+    /// Whether another program wrote the file, which then stays as it is.
+    stale: bool,
+}
+
+/// Gets the links of the note at `path` ready for another folder. `None` when it is no Markdown, or cannot be read.
+fn Editor.links_to(e: Editor, path: str, folder: str) -> Option<Relink> needs { std.sys.Fs } {
+    let mine = e.is_file(path)
+    if !is_markdown(if mine { e.ext.clone() } else { ext_of(path) }) { return .None }
+    let own = above(if mine { e.full.clone() } else { path.clone() }) catch { _ => return .None }
+    let .Some(m) = Moving.new(path, own, folder) else { return .None }
+    // Before the text: a change that comes between the two is then seen.
+    let was = std.sys.Fs.stat(path) catch { _ => return .None }
+    let held: Option<str> = try { .Some(std.sys.Fs.read_text(path)?) } catch { _ => .None }
+    if held is .None && !mine { return .None }
+    let changes: Vec<Change> = if mine { m.changes(e.doc.lines) } else { [] }
+    let stale = held is .None || (mine && !e.knows_disk(was) && !e.was_text(held ?? ""))
+    let (text, count) = m.text(held ?? "")
+    .Some(Relink { moving: m, mine, was, now: was, text, count, changes, stale })
+}
+
+/// Puts the links right once the note is at `to`, and what knows the note follows. `told` is what to say of it. False
+/// when the note had to go back: nothing has changed then.
+fn Editor.move_links(mut e: Editor, links: Relink, from: str, to: str, mut told: str) -> bool needs { std.sys.Fs } {
+    let l = links.clone()
+    let name = std.path.file_name(to) catch { _ => "" }
+    let wrong = ""
+    if l.count > 0 && !l.stale {
+        try {
+            l.stale = !is_same_file(l.was, std.sys.Fs.stat(to)?)
+            if !l.stale { write_links(to, l.text)? }
+        } catch { error => wrong = error.kind.message() }
+    }
+    if !wrong.is_empty() {
+        try {
+            move_file(to, from)?
+            e.note = e.t("$name reste à sa place, impossible de corriger ses liens : $wrong", "$name stays where it is, could not update its links: $wrong")
+            return false
+        } catch { error => told = e.t("$told. Impossible de corriger ses liens : $wrong. Impossible de le remettre à sa place : ${error.kind.message()}", "$told. Could not update its links: $wrong. Could not put it back: ${error.kind.message()}") }
+    }
+    if !wrong.is_empty() || l.stale {
+        e.file_moved(from, to)
+        if wrong.is_empty() && (l.count > 0 || !l.changes.is_empty()) { told = e.t("$told. Le fichier a changé ailleurs : ses liens restent comme ils sont", "$told. The file changed elsewhere: its links stay as they are") }
+        return true
+    }
+    if l.count > 0 { l.now = std.sys.Fs.stat(to) catch { _ => l.was } }
+    e.file_moved(from, to, .Some(l.clone()))
+    if l.mine {
+        let saved = !e.doc.is_dirty()
+        e.take_addresses(l.changes)
+        if l.count > 0 {
+            e.know_disk(l.now)
+            // No step of the undo is the text of the file any more.
+            if saved { e.doc.mark_saved() } else { e.doc.saved = .None }
+        }
+        e.look_again_for_pictures()
+    }
+    let n = if l.changes.is_empty() { l.count } else { l.changes.len() }
+    if n > 0 { told = "$told, ${if n == 1 { e.t("1 lien corrigé", "1 link updated") } else { e.t("$n liens corrigés", "$n links updated") }}" }
+    true
+}
+
+/// Has a copy of an unsaved text, left by a crash, follow its note: its links, and the file it knows.
+fn Relink.follow(l: Relink, mut c: Copy) needs { std.sys.Fs } {
+    let m = l.moving.clone()
+    c.text = m.text(c.text).0
+    if c.modified == l.was.modified.ns && c.len == l.was.len { c.modified = l.now.modified.ns; c.len = l.now.len }
+}

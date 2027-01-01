@@ -789,6 +789,7 @@ priv fn Editor.move_to(mut e: Editor, path: str, folder: str) needs { std.sys.Fs
     let to = joined(folder, name)
     let dir = is_folder(path)
     let rest: Option<str> = if dir { e.rest_in(path) } else { .None }
+    let links: Option<Relink> = .None
     try {
         let from = std.sys.Fs.stat(path)?
         let real = std.sys.Fs.resolve(folder)?
@@ -801,6 +802,8 @@ priv fn Editor.move_to(mut e: Editor, path: str, folder: str) needs { std.sys.Fs
                 return
             }
         }
+        // Before it goes: from there its addresses lead nowhere. A link to a note leaves the note where it is.
+        if from.kind == .File { links = e.links_to(path, folder) }
         move_file(path, to)?
     } catch {
         error => {
@@ -815,7 +818,9 @@ priv fn Editor.move_to(mut e: Editor, path: str, folder: str) needs { std.sys.Fs
         // One that was there before may have been unfolded.
         e.side.open.retain(|p| p != to && !is_under(to, p))
         e.folder_moved(path, to, rest)
-    } else { e.file_moved(path, to) }
+    }
+    let told = e.t("$name est dans ${e.place_name(folder)}", "$name is now in ${e.place_name(folder)}")
+    if links is .Some(l) { if !e.move_links(l, path, to, mut told) { return } } else if !dir { e.file_moved(path, to) }
     // Unfolded down to it.
     let up = folder.clone()
     while up != e.side.folder && is_under(e.side.folder, up) {
@@ -826,7 +831,7 @@ priv fn Editor.move_to(mut e: Editor, path: str, folder: str) needs { std.sys.Fs
     e.pick_path(to)
     e.show_pick()
     e.side.landed = true
-    e.note = e.t("$name est dans ${e.place_name(folder)}", "$name is now in ${e.place_name(folder)}")
+    e.note = told
 }
 
 /// What to call a folder in a few words.

@@ -152,7 +152,7 @@ priv fn read_there(path: str) -> Option<str> needs { std.sys.Fs } fails { std.sy
 priv fn Editor.has_text(e: Editor, text: str) -> bool { part_between(e.doc.lines, Doc.from_text(text).lines) is .None }
 
 /// Whether this is the text as last read or written, before the changes of the window.
-priv fn Editor.was_text(e: Editor, text: str) -> bool {
+fn Editor.was_text(e: Editor, text: str) -> bool {
     let .Some(old) = e.doc.as_saved() else { return false }
     let bytes: [u8] = text
     old.to_bytes().view_of() == bytes
@@ -256,7 +256,7 @@ fn Editor.take_text(mut e: Editor, text: str, st: std.sys.Stat) {
 }
 
 /// Pictures that could not be read may have come with the text.
-priv fn Editor.look_again_for_pictures(mut e: Editor) {
+fn Editor.look_again_for_pictures(mut e: Editor) {
     for i in 0..e.pics.len() { if e.pics[i].state == .Failed && !is_online(e.pics[i].src) { e.pics[i].state = .Wanted } }
     e.tally.sizes.retain(|s| s.w != 0)
 }
