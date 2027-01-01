@@ -135,7 +135,11 @@ A right click on a file or a folder renames it, moves it to the bin, or makes a 
 
 Drag a file or a folder onto a folder to move it there, onto a file to put it beside that one, or onto the name at the top or the empty part to put it in the folder shown. The folder that would take it stands out. One that is folded unfolds when you wait on it, and the list scrolls near its ends. Escape or the right button gives up. The open text follows, with its unsaved changes. Nothing goes to another disk, or over a name that exists. To undo a move, drag it back.
 
-When you drag a Markdown note, open or not, encre puts its pictures and links right: an address written from its old folder gets a new path, still relative, and leads to the same file, folder or note. The bottom bar says how many changed. Nothing else of the text does, nor does an address that leads nowhere, a full path, a website or code. The file is written at once; an open note that was saved stays saved, and your unsaved changes stay unsaved. If the links cannot be written, the note goes back where it was; if another program changed the file meanwhile, it moves with its links as they are. encre does not change the links of other notes to this one, nor those of the notes in a folder that you drag, nor any link when you save under another name.
+When you drag a Markdown note, open or not, encre puts its pictures and links right: an address written from its old folder gets a new path, still relative, and leads to the same file, folder or note. The bottom bar says how many changed. Nothing else of the text does, nor does an address that leads nowhere, a full path, a website or code. The file is written at once; an open note that was saved stays saved, and your unsaved changes stay unsaved. If the links cannot be written, the note goes back where it was; if another program changed the file meanwhile, it moves with its links as they are.
+
+Then encre looks in the other Markdown notes of the folder shown, and of its folders, for links to what moved: a note, a folder, a picture or any file. For a folder, it also looks at the links of its own notes to what is outside. If some no longer lead there, the bottom bar asks once: `japon.md has moved: update 4 links in 3 notes? (y)es, Escape to leave them`. No other note is written before you answer. Any other key or a click closes the question and does its usual work. If you typed or clicked before the question could show, encre does not ask: the bar tells how many notes still lead to the old place. In both cases Ctrl+Space in a Markdown note has **Update the links to japon.md**, until it is done or something else moves. If you drag it back, encre asks again and gives the addresses back.
+
+Each note is read again just before it is written, and the bar names one that could not be written; the others are done. Hidden folders, `node_modules`, notes over 5 MB and notes outside the folder shown are left alone. encre says so when it could not look at everything. Links stay as they are when you rename, bin, or save under another name.
 
 encre asks before the bin, and never deletes for good. A folder goes there whole, with all that is in it, and the question tells how many files that is; when the bin cannot take it, all stays in its place. A link to a folder goes alone. Your home folder, the bin, the folders that hold them and the folder that the panel shows stay as they are.
 
@@ -408,6 +412,7 @@ To release a version, change its number in `package.blood`, `desktop/package.blo
 | `contents.blood` | a table of contents in a note, and the anchors of titles |
 | `links.blood` | following links, and the list of headings |
 | `moving.blood` | the links of a note that one drags to another folder |
+| `mending.blood` | the links of the other notes to what one dragged |
 | `pictures.blood` | pictures under the text |
 | `colours.blood` | syntax colours, Markdown included |
 | `session.blood` | what goes on beside the keys: pictures from the web, other programs, files from the Finder |
