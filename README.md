@@ -21,6 +21,18 @@ encre opens your notes in a window of its own, with the files of their folder be
 
 Ctrl+Space opens the menu that inserts the picture.
 
+<p align="center">
+<a href="#why-encre">Why encre</a> ·
+<a href="#in-the-terminal">In the terminal</a> ·
+<a href="#install">Install</a> ·
+<a href="#the-window">The window</a> ·
+<a href="#speed">Speed</a> ·
+<a href="#menus">Menus</a> ·
+<a href="#shortcuts">Shortcuts</a> ·
+<a href="#settings">Settings</a> ·
+<a href="#development">Development</a>
+</p>
+
 ## Why encre
 
 - **Instant.** Its window opens before those of GNOME Text Editor, Zed, Obsidian and VS Code. In a terminal, the text is there 2.4 ms after launch, against 3.4 ms for `nano` and `vi`. [Measured with encre 0.12.0](#speed).
@@ -44,16 +56,6 @@ The folder panel, the headings at the right and the colour themes are for the wi
 ## What encre is not
 
 An IDE. There is no code completion, no plugins and no tabs. One window holds one file, and Ctrl+Tab goes back to the previous one.
-
-## Contents
-
-- [Install](#install): [the window](#the-window), [the folder panel](#the-folder-panel), [the headings](#the-headings-beside-the-text), [searching the folder](#searching-the-folder), [updates](#updates), [remove it](#remove-it), [from the source](#from-the-source), [what some features need](#what-some-features-need)
-- [Speed](#speed)
-- [Menus](#menus)
-- [Shortcuts](#shortcuts): [files](#files), [editing](#editing), [Markdown](#markdown), [a table of contents](#a-table-of-contents), [mouse](#mouse)
-- [Settings](#settings): [unsaved text](#unsaved-text), [a file changed elsewhere](#a-file-changed-elsewhere)
-- [Development](#development)
-- [License](#license)
 
 ## Install
 
@@ -87,50 +89,6 @@ On macOS, a text also opens from the Finder: right-click it, then **Open With �
 | Windows | Windows 10 or 11, 64-bit | the Start menu |
 
 The installer checks each download against its SHA-256 sum. The programs are not signed.
-
-### The window
-
-`encreui` is the same editor without a terminal: same keys, same menus, same settings, and pictures everywhere. It has no title bar, only the buttons of your system; drag its top row to move it. Ctrl++ and Ctrl+- change the size of its text, and so does Ctrl with the wheel; Ctrl+0 goes back to the usual size. The wheel and the touchpad move the text smoothly, and it always stops on a whole row. The bar at the right of the text shows when the mouse comes to it: drag it, or click above or below it, to go through a long text.
-
-In the window on macOS, Cmd does what Ctrl does here, and encre writes its shortcuts the Mac way, as `⇧⌘S`; a few keep the Control key, as `⌃H` and `⌃Space`. Cmd+click opens a link.
-
-On Linux, `encre-window` opens the terminal version in a bare Kitty window instead.
-
-### The folder panel
-
-In the window, F4 or the button beside the ≡ shows the files of the folder at the left of the text, and hides them again. encre starts without it, and keeps your last choice.
-
-![The window of encre: the folder panel at the left, with the files of ~/notes, and a note with a picture, to-do boxes, an alert and a table. Small strokes at the right stand for its headings](docs/window.png)
-
-One click opens a file, or unfolds a folder in place. encre first asks what to do with unsaved changes. After F4, the arrows go round the list, → and ← unfold and fold, Enter opens the file, and Escape goes back to the text. Names that start with a dot are left out. In a window under 70 columns, the panel lies over the text until you choose a file.
-
-A right click on a file or a folder renames it, moves it to the bin, or makes a new document or a new folder there; the + at the top makes a document in the folder shown. After F4, the keys are N for a document, Shift+N for a folder, R and Delete (or ⌫ on macOS). The name is typed in the list: Enter accepts it and Escape gives it up. A new document gets `.md` unless you write another extension. encre never writes over a name that exists. When you rename the open file, or a folder it is in, the window follows it, with its unsaved changes. encre then offers to put the links to it right, as after a drag, below.
-
-Drag a file or a folder onto a folder to move it there, onto a file to put it beside that one, or onto the name at the top or the empty part to put it in the folder shown. The folder that would take it stands out. One that is folded unfolds when you wait on it, and the list scrolls near its ends. Escape or the right button gives up. The open text follows, with its unsaved changes. Nothing goes to another disk, or over a name that exists. To undo a move, drag it back.
-
-When you drag a Markdown note, open or not, encre puts its pictures and links right: an address written from its old folder gets a new path, still relative, and leads to the same file, folder or note. The bottom bar says how many changed. Nothing else of the text does, nor does an address that leads nowhere, a full path, a website or code. The file is written at once; an open note that was saved stays saved, and your unsaved changes stay unsaved. If the links cannot be written, the note goes back where it was; if another program changed the file meanwhile, it moves with its links as they are.
-
-After a drag, encre looks in the other Markdown notes of the folder shown, and of its folders, for links to what moved: a note, a folder, a picture or any file. For a folder, it also looks at the links of its own notes to what is outside. If some no longer lead there, the bottom bar asks once: `japon.md has moved: update 4 links in 3 notes? (y)es, (n)o`. No other note is written before you answer; N or Escape leaves the links as they are. Any other key or a click closes the question and does its usual work. If you typed or clicked before the question could show, encre does not ask: the bar tells how many notes still lead to the old place. In both cases Ctrl+Space in a Markdown note has **Update the links to japon.md**, until it is done or something else moves. If you drag it back, encre asks again and gives the addresses back.
-
-After a rename in the panel it does the same: `japon.md is now tokyo.md: update 3 links in 3 notes? (y)es, (n)o`. Links of the renamed note to itself count too, and nothing in it changes without your yes. Only the address changes, and in it only the name: the text of a link stays, even when it is the old name, so `[japon](japon.md)` becomes `[japon](tokyo.md)`. A link that already led nowhere under the new name is left alone. When only capitals change, encre asks on a disk that tells them apart, as on Linux; elsewhere the links still lead there. Give the old name back, and encre asks again.
-
-Each note is read again just before it is written, and the bar names one that could not be written; the others are done. Hidden folders, `node_modules`, notes over 5 MB and notes outside the folder shown are left alone. encre says so when it could not look at everything. Links stay as they are when you bin, or save under another name. **Rename the picture**, in the Ctrl+Space menu, updates the open text only.
-
-encre asks before the bin, and never deletes for good. A folder goes there whole, with all that is in it, and the question tells how many files that is; when the bin cannot take it, all stays in its place. A link to a folder goes alone. Your home folder, the bin, the folders that hold them and the folder that the panel shows stay as they are.
-
-Drag its right edge, which shows a line under the mouse, to make it wider or narrower, from 14 columns to half of the window. encre keeps that width; a double click on the edge gives the usual one back.
-
-`encreui ~/notes` opens a folder, and so does **File → Open a folder…**: the panel then shows for that time only.
-
-### The headings beside the text
-
-In the window, F5 or **View → Headings** shows the headings of a Markdown note at the right of its text: a small stroke for each, shorter for the deeper ones, with the one where you are in colour. Move the mouse over them to read them, and click one to go there; the wheel goes through a long list. encre starts without them, and keeps your last choice. They need about 50 columns of text.
-
-![The headings of a note open under the mouse at the right of the window](docs/headings.png)
-
-### Searching the folder
-
-**Edit → Find in the folder…** searches the folder shown and its subfolders when it contains the open text or when the text has no file. Otherwise it starts from the text's folder. Ctrl+O uses the same folder for name matches.
 
 ### Updates
 
@@ -176,6 +134,46 @@ On Linux, the window takes the letters and emoji that its font lacks from the ot
 
 Emoji show in their colours when the computer has a colour font, such as *Noto Color Emoji*, and `pango-view`, which is in the package `pango` on Fedora and Arch and `pango1.0-tools` on Debian and Ubuntu. Without them, emoji are in one colour: *Noto Emoji*, the one-colour font, has the best ones.
 
+## The window
+
+`encreui` is the same editor without a terminal: same keys, same menus, same settings, and pictures everywhere. It has no title bar, only the buttons of your system; drag its top row to move it. Ctrl++ and Ctrl+- change the size of its text, and so does Ctrl with the wheel; Ctrl+0 goes back to the usual size. The wheel and the touchpad move the text smoothly, and it always stops on a whole row. The bar at the right of the text shows when the mouse comes to it: drag it, or click above or below it, to go through a long text.
+
+In the window on macOS, Cmd does what Ctrl does here, and encre writes its shortcuts the Mac way, as `⇧⌘S`; a few keep the Control key, as `⌃H` and `⌃Space`. Cmd+click opens a link.
+
+On Linux, `encre-window` opens the terminal version in a bare Kitty window instead.
+
+### The folder panel
+
+In the window, F4 or the button beside the ≡ shows the files of the folder at the left of the text, and hides them again. encre starts without it, and keeps your last choice.
+
+![The window of encre: the folder panel at the left, with the files of ~/notes, and a note with a picture, to-do boxes, an alert and a table. Small strokes at the right stand for its headings](docs/window.png)
+
+One click opens a file, or unfolds a folder in place. encre first asks what to do with unsaved changes. After F4, the arrows go round the list, → and ← unfold and fold, Enter opens the file, and Escape goes back to the text. Names that start with a dot are left out. In a window under 70 columns, the panel lies over the text until you choose a file.
+
+A right click on a file or a folder renames it, moves it to the bin, or makes a new document or a new folder there; the + at the top makes a document in the folder shown. After F4, the keys are N for a document, Shift+N for a folder, R and Delete (or ⌫ on macOS). The name is typed in the list: Enter accepts it and Escape gives it up. A new document gets `.md` unless you write another extension. encre never writes over a name that exists. When you rename the open file, or a folder it is in, the window follows it, with its unsaved changes. encre then offers to put the links to it right, as after a drag, below.
+
+Drag a file or a folder onto a folder to move it there, onto a file to put it beside that one, or onto the name at the top or the empty part to put it in the folder shown. The folder that would take it stands out. One that is folded unfolds when you wait on it, and the list scrolls near its ends. Escape or the right button gives up. The open text follows, with its unsaved changes. Nothing goes to another disk, or over a name that exists. To undo a move, drag it back.
+
+When you drag a Markdown note, open or not, encre puts its pictures and links right: an address written from its old folder gets a new path, still relative, and leads to the same file, folder or note. The bottom bar says how many changed. Nothing else of the text does, nor does an address that leads nowhere, a full path, a website or code. The file is written at once; an open note that was saved stays saved, and your unsaved changes stay unsaved. If the links cannot be written, the note goes back where it was; if another program changed the file meanwhile, it moves with its links as they are.
+
+After a drag, encre looks in the other Markdown notes of the folder shown, and of its folders, for links to what moved: a note, a folder, a picture or any file. For a folder, it also looks at the links of its own notes to what is outside. If some no longer lead there, the bottom bar asks once: `japon.md has moved: update 4 links in 3 notes? (y)es, (n)o`. No other note is written before you answer; N or Escape leaves the links as they are. Any other key or a click closes the question and does its usual work. If you typed or clicked before the question could show, encre does not ask: the bar tells how many notes still lead to the old place. In both cases Ctrl+Space in a Markdown note has **Update the links to japon.md**, until it is done or something else moves. If you drag it back, encre asks again and gives the addresses back.
+
+After a rename in the panel it does the same: `japon.md is now tokyo.md: update 3 links in 3 notes? (y)es, (n)o`. Links of the renamed note to itself count too, and nothing in it changes without your yes. Only the address changes, and in it only the name: the text of a link stays, even when it is the old name, so `[japon](japon.md)` becomes `[japon](tokyo.md)`. A link that already led nowhere under the new name is left alone. When only capitals change, encre asks on a disk that tells them apart, as on Linux; elsewhere the links still lead there. Give the old name back, and encre asks again.
+
+Each note is read again just before it is written, and the bar names one that could not be written; the others are done. Hidden folders, `node_modules`, notes over 5 MB and notes outside the folder shown are left alone. encre says so when it could not look at everything. Links stay as they are when you bin, or save under another name. **Rename the picture**, in the Ctrl+Space menu, updates the open text only.
+
+encre asks before the bin, and never deletes for good. A folder goes there whole, with all that is in it, and the question tells how many files that is; when the bin cannot take it, all stays in its place. A link to a folder goes alone. Your home folder, the bin, the folders that hold them and the folder that the panel shows stay as they are.
+
+Drag its right edge, which shows a line under the mouse, to make it wider or narrower, from 14 columns to half of the window. encre keeps that width; a double click on the edge gives the usual one back.
+
+`encreui ~/notes` opens a folder, and so does **File → Open a folder…**: the panel then shows for that time only.
+
+### The headings beside the text
+
+In the window, F5 or **View → Headings** shows the headings of a Markdown note at the right of its text: a small stroke for each, shorter for the deeper ones, with the one where you are in colour. Move the mouse over them to read them, and click one to go there; the wheel goes through a long list. encre starts without them, and keeps your last choice. They need about 50 columns of text.
+
+![The headings of a note open under the mouse at the right of the window](docs/headings.png)
+
 ## Speed
 
 encre 0.12.0 on one PC (Ryzen 7 5800X, GeForce RTX 3060, Fedora 45), each editor without the user's settings. Medians; the best figures are in bold.
@@ -217,6 +215,10 @@ The **View** menu has what changes often: the Markdown marks, the line numbers, 
 Ctrl+Shift+P finds any command of the menus, and any setting, by its name. **View → Colours** changes those of the window: Encre dark or light, Catppuccin, Tokyo Night or Nord.
 
 ![The View menu over Encre light, then Catppuccin, Tokyo Night and Nord](docs/themes.png)
+
+### Searching the folder
+
+**Edit → Find in the folder…** searches the folder shown and its subfolders when it contains the open text or when the text has no file. Otherwise it starts from the text's folder. Ctrl+O uses the same folder for name matches.
 
 ## Shortcuts
 
