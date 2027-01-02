@@ -17,7 +17,7 @@ encre opens your notes in a window of its own, with the files of their folder be
 
 *Encre* is French for ink. "Sang d'encre", blood of ink, is what you make when you worry: this editor is here so you don't.
 
-![The window of encre: the folders of ~/notes at the left, and a note with a picture, to-do boxes, an alert and a table. Small strokes at the right stand for its headings](docs/window.png)
+![Someone types a note in the window of encre: a heading, a sentence with words in bold, two to-do items and a picture. Each takes its form as it is typed, the cursor glides from letter to letter, and the files of ~/notes are at the left](docs/window.gif)
 
 ## Why encre
 
@@ -97,6 +97,8 @@ On Linux, `encre-window` opens the terminal version in a bare Kitty window inste
 ### The folder panel
 
 In the window, F4 or the button beside the ≡ shows the files of the folder at the left of the text, and hides them again. encre starts without it, and keeps your last choice.
+
+![The window of encre: the folder panel at the left, with the files of ~/notes, and a note with a picture, to-do boxes, an alert and a table. Small strokes at the right stand for its headings](docs/window.png)
 
 One click opens a file, or unfolds a folder in place. encre first asks what to do with unsaved changes. After F4, the arrows go round the list, → and ← unfold and fold, Enter opens the file, and Escape goes back to the text. Names that start with a dot are left out. In a window under 70 columns, the panel lies over the text until you choose a file.
 
