@@ -23,7 +23,7 @@ Ctrl+Space opens the menu that inserts the picture.
 
 ## Why encre
 
-- **Instant.** Its window opens before those of GNOME Text Editor, Zed, Obsidian and VS Code. In a terminal, the text is there 2.3 ms after launch, against 3.3 ms for `nano` and 3.4 ms for `vi`. [Measured with encre 0.4.0](#speed).
+- **Instant.** Its window opens before those of GNOME Text Editor, Zed, Obsidian and VS Code. In a terminal, the text is there 2.4 ms after launch, against 3.4 ms for `nano` and `vi`. [Measured with encre 0.12.0](#speed).
 - **Nothing to learn.** Ctrl+S, Ctrl+Z, Shift to select, a mouse that works, [a menu under the right button](#editing), and a menu bar when you want one.
 - **Markdown as you mean it.** Headings, bold, code and pictures show formatted, with the marks in grey. Ctrl+E hides the marks and draws to-do boxes, alerts such as `> [!NOTE]` in their colour, and footnotes as a small ¹. In both modes, tables line up and a divider is a line, and they show their Markdown when the cursor or selection enters them.
 - **Your folder beside the text.** F4 shows [its files](#the-folder-panel), in the window: open, create, rename, drag or bin them there.
@@ -178,31 +178,31 @@ Emoji show in their colours when the computer has a colour font, such as *Noto C
 
 ## Speed
 
-encre 0.4.0 on one PC (Ryzen 7 5800X, GeForce RTX 3060, Fedora 45), each editor without the user's settings. Medians; the best figures are in bold.
+encre 0.12.0 on one PC (Ryzen 7 5800X, GeForce RTX 3060, Fedora 45), each editor without the user's settings. Medians; the best figures are in bold.
 
 **In the terminal**, against nano 9.2 and `vi` (Vim 9.2, the minimal one):
 
 | | encre | nano | vi |
 |---|---:|---:|---:|
-| Open a small file | **2.3 ms** | 3.3 ms | 3.4 ms |
-| Open 10 MB | 22 ms | 51 ms | **14 ms** |
-| Open 100 MB | 191 ms | 467 ms | **102 ms** |
-| Find a word at the end of 100 MB | **14 ms** | 431 ms | 75 ms |
+| Open a small file | **2.4 ms** | 3.4 ms | 3.4 ms |
+| Open 10 MB | 23 ms | 52 ms | **14 ms** |
+| Open 100 MB | 196 ms | 476 ms | **107 ms** |
+| Find a word at the end of 100 MB | **16 ms** | 433 ms | 78 ms |
 | Go to the end of 100 MB | 0.28 ms | 0.26 ms | **0.21 ms** |
-| Replace 130,000 words | 66 ms | 103 ms | **52 ms** |
-| Save 10 MB | **14 ms** | 27 ms | 31 ms |
-| Show a letter typed | 0.22 ms | **0.04 ms** | 0.08 ms |
+| Replace 130,000 words | 79 ms | 104 ms | **51 ms** |
+| Save 10 MB | **15 ms** | 28 ms | 33 ms |
+| Show a letter typed | 0.25 ms | **0.07 ms** | 0.11 ms |
 | Memory, with 100 MB open | 180 MB | 205 MB | **111 MB** |
 
 **In its window**, with a short note:
 
 | | Open the note | Show a letter typed | Memory |
 |---|---:|---:|---:|
-| **encre** | **267 ms** | 11 ms | 80 MB |
-| GNOME Text Editor 51.0 | 405 ms | 12 ms | **71 MB** |
-| Zed 1.33.0 | 480 ms | 10 ms | 274 MB |
-| Obsidian 1.16.2 | 730 ms | **9 ms** | 410 MB at most |
-| VS Code 1.151.1 | 1373 ms | **9 ms** | 1267 MB |
+| **encre** | **283 ms** | 11 ms | **83 MB** |
+| GNOME Text Editor 51.0 | 410 ms | 13 ms | **83 MB** |
+| Zed 1.33.0 | 471 ms | 11 ms | 290 MB |
+| Obsidian 1.16.2 | 732 ms | **8 ms** | 459 MB at most |
+| VS Code 1.151.1 | 1389 ms | 9 ms | 1344 MB |
 
 Some of these editors do far more than encre, which is part of the difference. The two scripts are in [`bench/`](bench), to try on your machine.
 
