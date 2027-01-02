@@ -17,7 +17,9 @@ encre opens your notes in a window of its own, with the files of their folder be
 
 *Encre* is French for ink. "Sang d'encre", blood of ink, is what you make when you worry: this editor is here so you don't.
 
-![Someone types a note in the window of encre: a heading, a sentence with words in bold, two to-do items and a picture. Each takes its form as it is typed, the cursor glides from letter to letter, and the files of ~/notes are at the left](docs/window.gif)
+![Someone types a note in the window of encre: a heading, a sentence with words in bold and two to-do items. Each takes its form as it is typed, and the cursor glides from letter to letter. Then a menu opens, they type "image", pick hills.png in a list, and the picture shows in the note. The files of ~/notes are at the left](docs/window.gif)
+
+Ctrl+Space opens the menu that inserts the picture.
 
 ## Why encre
 
