@@ -35,7 +35,7 @@ encre opens your notes in a window of its own, with the files of their folder be
 
 `encre notes.md` opens a note in the terminal you are in. Pictures show there in Kitty and Ghostty.
 
-![A note in a terminal: Ctrl+Space inserts a picture picked from a folder, and Ctrl+E hides the Markdown marks](docs/demo.gif)
+![In a terminal, encre opens weekend.md; Ctrl+Space inserts a picture picked from a folder, a right click makes the selected words bold, Ctrl+E hides the Markdown marks, and a click ticks a box](docs/demo.gif)
 
 The folder panel, the headings at the right and the colour themes are for the window only.
 
