@@ -4,7 +4,7 @@
 
 # encre
 
-**A Markdown editor in its own window. The same one runs in a terminal, ready in 2 milliseconds.**
+**Write Markdown and see it take shape. Fast, in a window or in your terminal.**
 
 [![Version](https://img.shields.io/github/v/tag/MaxDbll/encre?label=version&color=e8324c&labelColor=151212)](CHANGELOG.md)
 [![License](https://img.shields.io/github/license/MaxDbll/encre?label=license&color=e8324c&labelColor=151212)](LICENSE)
