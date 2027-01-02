@@ -2,6 +2,11 @@
 
 What each version brings. The programs are on the [releases page](https://github.com/MaxDbll/encre/releases).
 
+## Next
+
+- **The Ctrl+Space menu stays in one place**: its first line no longer jumps to the other side of the cursor while you type. The list of `Image file…` and the one of the table open on that same line, near the cursor, and the list of pictures no longer covers the folder panel when the text has room for it.
+- A deep folder is cut on the left in the list of pictures, so that `Image from` always shows.
+
 ## 0.12.0 (2027-01-01)
 
 - **Right-click the text** in the window or terminal for editing actions. A selection offers Cut and Copy and, in Markdown, Bold, Italic and Link. Right-click a link to open it or copy its address. Tables and pictures from another folder still offer their own actions.
