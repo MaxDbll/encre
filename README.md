@@ -4,7 +4,7 @@
 
 # encre
 
-**A Markdown editor for the terminal, ready in 2 milliseconds. In its own window too.**
+**A Markdown editor in its own window. The same one runs in a terminal, ready in 2 milliseconds.**
 
 [![Version](https://img.shields.io/github/v/tag/MaxDbll/encre?label=version&color=e8324c&labelColor=151212)](CHANGELOG.md)
 [![License](https://img.shields.io/github/license/MaxDbll/encre?label=license&color=e8324c&labelColor=151212)](LICENSE)
@@ -13,74 +13,45 @@
 
 </div>
 
-encre opens before you notice, shows your Markdown formatted while you write it, and uses the shortcuts you already know. It is written in [Blood](https://github.com/anomalyco/blood).
+encre opens your notes in a window of its own, with the files of their folder beside them if you like. It shows your Markdown formatted while you write it, pictures and tables included, and uses the shortcuts you already know. The same editor runs in a terminal, with the same keys and menus. It is written in [Blood](https://github.com/anomalyco/blood).
 
 *Encre* is French for ink. "Sang d'encre", blood of ink, is what you make when you worry: this editor is here so you don't.
 
-![In a terminal, encre opens weekend.md; Ctrl+Space inserts a picture picked from a folder, then Ctrl+E hides the Markdown marks](docs/demo.gif)
-
-## Contents
-
-- [Why encre](#why-encre)
-- [What encre is not](#what-encre-is-not)
-- [Speed](#speed)
-- [Install](#install): [the window](#the-window), [the folder panel](#the-folder-panel), [updates](#updates), [remove it](#remove-it), [from the source](#from-the-source), [what some features need](#what-some-features-need)
-- [Menus](#menus)
-- [Shortcuts](#shortcuts): [files](#files), [editing](#editing), [Markdown](#markdown), [a table of contents](#a-table-of-contents), [mouse](#mouse)
-- [Settings](#settings): [unsaved text](#unsaved-text), [a file changed elsewhere](#a-file-changed-elsewhere)
-- [Development](#development)
-- [License](#license)
+![The window of encre: the folders of ~/notes at the left, and a note with a picture, to-do boxes, an alert and a table. Small strokes at the right stand for its headings](docs/window.png)
 
 ## Why encre
 
-- **Instant.** 2.3 ms from launch to text on screen, against 3.3 ms for `nano` and 3.4 ms for `vi`; [its window](#speed) opens before those of GNOME Text Editor, Zed, Obsidian and VS Code.
-- **Nothing to learn.** Ctrl+S, Ctrl+Z, Shift to select, a mouse that works, and a menu bar when you want one.
+- **Instant.** Its window opens before those of GNOME Text Editor, Zed, Obsidian and VS Code. In a terminal, the text is there 2.3 ms after launch, against 3.3 ms for `nano` and 3.4 ms for `vi`. [Measured with encre 0.4.0](#speed).
+- **Nothing to learn.** Ctrl+S, Ctrl+Z, Shift to select, a mouse that works, [a menu under the right button](#editing), and a menu bar when you want one.
 - **Markdown as you mean it.** Headings, bold, code and pictures show formatted, with the marks in grey. Ctrl+E hides the marks and draws to-do boxes, alerts such as `> [!NOTE]` in their colour, and footnotes as a small ¹. In both modes, tables line up and a divider is a line, and they show their Markdown when the cursor or selection enters them.
+- **Your folder beside the text.** F4 shows [its files](#the-folder-panel), in the window: open, create, rename, drag or bin them there.
+- **Links that follow.** When you move or rename a note or a picture in that panel, encre offers to correct the links to it in your other notes.
+- **Long notes too.** F5 shows [the headings](#the-headings-beside-the-text) at the right of the text, in the window, and [a table of contents](#a-table-of-contents) stays right at each save.
 - **Your files stay yours.** Plain text, no account. Pictures from the web load only when you click, and all encre asks by itself is [the number of its last version](#updates), once a day, if you let it.
 - **A crash loses little.** encre keeps a copy of what you have not saved, and [brings it back](#unsaved-text) the next time.
 - **Code too.** Syntax colours for more than twenty languages.
 
-With the marks hidden:
+## In the terminal
 
-![encre showing a Markdown file with a to-do list, a table, code and a picture](docs/encre.png)
+`encre notes.md` opens a note in the terminal you are in. Pictures show there in Kitty and Ghostty.
 
-Without a file:
+![A note in a terminal: Ctrl+Space inserts a picture picked from a folder, and Ctrl+E hides the Markdown marks](docs/demo.gif)
 
-![encre without a file: a red drop and the first shortcuts](docs/welcome.png)
+The folder panel, the headings at the right and the colour themes are for the window only.
 
 ## What encre is not
 
 An IDE. There is no code completion, no plugins and no tabs. One window holds one file, and Ctrl+Tab goes back to the previous one.
 
-## Speed
+## Contents
 
-encre 0.4.0 on one PC (Ryzen 7 5800X, GeForce RTX 3060, Fedora 45), each editor without the user's settings. Medians; the best figures are in bold.
-
-**In the terminal**, against nano 9.2 and `vi` (Vim 9.2, the minimal one):
-
-| | encre | nano | vi |
-|---|---:|---:|---:|
-| Open a small file | **2.3 ms** | 3.3 ms | 3.4 ms |
-| Open 10 MB | 22 ms | 51 ms | **14 ms** |
-| Open 100 MB | 191 ms | 467 ms | **102 ms** |
-| Find a word at the end of 100 MB | **14 ms** | 431 ms | 75 ms |
-| Go to the end of 100 MB | 0.28 ms | 0.26 ms | **0.21 ms** |
-| Replace 130,000 words | 66 ms | 103 ms | **52 ms** |
-| Save 10 MB | **14 ms** | 27 ms | 31 ms |
-| Show a letter typed | 0.22 ms | **0.04 ms** | 0.08 ms |
-| Memory, with 100 MB open | 180 MB | 205 MB | **111 MB** |
-
-**In its window**, with a short note:
-
-| | Open the note | Show a letter typed | Memory |
-|---|---:|---:|---:|
-| **encre** | **267 ms** | 11 ms | 80 MB |
-| GNOME Text Editor 51.0 | 405 ms | 12 ms | **71 MB** |
-| Zed 1.33.0 | 480 ms | 10 ms | 274 MB |
-| Obsidian 1.16.2 | 730 ms | **9 ms** | 410 MB at most |
-| VS Code 1.151.1 | 1373 ms | **9 ms** | 1267 MB |
-
-Some of these editors do far more than encre, which is part of the difference. The two scripts are in [`bench/`](bench), to try on your machine.
+- [Install](#install): [the window](#the-window), [the folder panel](#the-folder-panel), [the headings](#the-headings-beside-the-text), [searching the folder](#searching-the-folder), [updates](#updates), [remove it](#remove-it), [from the source](#from-the-source), [what some features need](#what-some-features-need)
+- [Speed](#speed)
+- [Menus](#menus)
+- [Shortcuts](#shortcuts): [files](#files), [editing](#editing), [Markdown](#markdown), [a table of contents](#a-table-of-contents), [mouse](#mouse)
+- [Settings](#settings): [unsaved text](#unsaved-text), [a file changed elsewhere](#a-file-changed-elsewhere)
+- [Development](#development)
+- [License](#license)
 
 ## Install
 
@@ -101,8 +72,8 @@ irm https://raw.githubusercontent.com/MaxDbll/encre/main/install.ps1 | iex
 Then, in a new terminal:
 
 ```sh
-encre notes.md     # in the terminal you are in
 encreui notes.md   # in its own window
+encre notes.md     # in the terminal you are in
 ```
 
 On macOS, a text also opens from the Finder: right-click it, then **Open With → encre**, or drop it on the icon of encre in the Dock. It takes the window when that one is empty, else a new one. encre does not make itself the default for any file; to choose it for a double click, use **Get Info → Open with** in the Finder.
@@ -120,8 +91,6 @@ The installer checks each download against its SHA-256 sum. The programs are not
 `encreui` is the same editor without a terminal: same keys, same menus, same settings, and pictures everywhere. It has no title bar, only the buttons of your system; drag its top row to move it. Ctrl++ and Ctrl+- change the size of its text, and so does Ctrl with the wheel; Ctrl+0 goes back to the usual size. The wheel and the touchpad move the text smoothly, and it always stops on a whole row. The bar at the right of the text shows when the mouse comes to it: drag it, or click above or below it, to go through a long text.
 
 In the window on macOS, Cmd does what Ctrl does here, and encre writes its shortcuts the Mac way, as `⇧⌘S`; a few keep the Control key, as `⌃H` and `⌃Space`. Cmd+click opens a link.
-
-![encre in its own window on a Mac](docs/window.png)
 
 On Linux, `encre-window` opens the terminal version in a bare Kitty window instead.
 
@@ -152,6 +121,8 @@ Drag its right edge, which shows a line under the mouse, to make it wider or nar
 ### The headings beside the text
 
 In the window, F5 or **View → Headings** shows the headings of a Markdown note at the right of its text: a small stroke for each, shorter for the deeper ones, with the one where you are in colour. Move the mouse over them to read them, and click one to go there; the wheel goes through a long list. encre starts without them, and keeps your last choice. They need about 50 columns of text.
+
+![The headings of a note open under the mouse at the right of the window](docs/headings.png)
 
 ### Searching the folder
 
@@ -201,13 +172,43 @@ On Linux, the window takes the letters and emoji that its font lacks from the ot
 
 Emoji show in their colours when the computer has a colour font, such as *Noto Color Emoji*, and `pango-view`, which is in the package `pango` on Fedora and Arch and `pango1.0-tools` on Debian and Ubuntu. Without them, emoji are in one colour: *Noto Emoji*, the one-colour font, has the best ones.
 
+## Speed
+
+encre 0.4.0 on one PC (Ryzen 7 5800X, GeForce RTX 3060, Fedora 45), each editor without the user's settings. Medians; the best figures are in bold.
+
+**In the terminal**, against nano 9.2 and `vi` (Vim 9.2, the minimal one):
+
+| | encre | nano | vi |
+|---|---:|---:|---:|
+| Open a small file | **2.3 ms** | 3.3 ms | 3.4 ms |
+| Open 10 MB | 22 ms | 51 ms | **14 ms** |
+| Open 100 MB | 191 ms | 467 ms | **102 ms** |
+| Find a word at the end of 100 MB | **14 ms** | 431 ms | 75 ms |
+| Go to the end of 100 MB | 0.28 ms | 0.26 ms | **0.21 ms** |
+| Replace 130,000 words | 66 ms | 103 ms | **52 ms** |
+| Save 10 MB | **14 ms** | 27 ms | 31 ms |
+| Show a letter typed | 0.22 ms | **0.04 ms** | 0.08 ms |
+| Memory, with 100 MB open | 180 MB | 205 MB | **111 MB** |
+
+**In its window**, with a short note:
+
+| | Open the note | Show a letter typed | Memory |
+|---|---:|---:|---:|
+| **encre** | **267 ms** | 11 ms | 80 MB |
+| GNOME Text Editor 51.0 | 405 ms | 12 ms | **71 MB** |
+| Zed 1.33.0 | 480 ms | 10 ms | 274 MB |
+| Obsidian 1.16.2 | 730 ms | **9 ms** | 410 MB at most |
+| VS Code 1.151.1 | 1373 ms | **9 ms** | 1267 MB |
+
+Some of these editors do far more than encre, which is part of the difference. The two scripts are in [`bench/`](bench), to try on your machine.
+
 ## Menus
 
 Click the ≡ at the left of the top row, or press F2 (F10 works too, where the terminal does not keep it). The menu bar shows in its place; Escape, or a click elsewhere, closes it. **Menu bar**, in the [settings](#settings), keeps the bar in sight, or shows it when the mouse is on the top row.
 
 In the window, rest the mouse on the ≡ or the folder panel button to see its shortcut.
 
-The **View** menu has what changes often: the Markdown marks, the line numbers, the full path, the text size, the colours and the file type. **View → Settings…** opens [all the settings](#settings).
+The **View** menu has what changes often: the Markdown marks, the line numbers, the full path and the file type, and in the window the folder panel, the headings, the text size and the colours. **View → Settings…** opens [all the settings](#settings).
 
 Ctrl+Shift+P finds any command of the menus, and any setting, by its name. **View → Colours** changes those of the window: Encre dark or light, Catppuccin, Tokyo Night or Nord.
 
@@ -241,6 +242,8 @@ encre asks before it leaves a text with unsaved changes. A file opens again wher
 Right-click the text to open its menu, or Control-click in the macOS window. A click inside the selection keeps it. A click elsewhere puts the cursor under the mouse. Cut and Copy appear when text is selected. Paste appears in the window and in terminals where encre can read the system clipboard.
 
 On a Markdown selection, the menu also offers Bold, Italic and Link. On a link, it offers Open the link and Copy the address. In Markdown, More… opens the Ctrl+Space menu.
+
+![The menu of a right click on two selected words: Copy, Cut, Paste, Select all, Bold, Italic, Link and More](docs/menu.png)
 
 | Keys | Action |
 |---|---|
@@ -294,7 +297,7 @@ Without that comment, encre never touches a list of links. Remove the line to ke
 
 ### Mouse
 
-Click, drag, double-click for a word, triple-click for a line, Shift+click, wheel. Click the title to switch between the file name and its full path. Click the file type at the top right, or press Ctrl+Shift+L, to change it. A text without a name is Markdown.
+Click, drag, double-click for a word, triple-click for a line, Shift+click, wheel. Click the title to switch between the file name and its full path. Click the file type, at the top right in a terminal and at the bottom right in the window, or press Ctrl+Shift+L, to change it. A text without a name is Markdown.
 
 ## Settings
 
@@ -304,7 +307,7 @@ Click, drag, double-click for a word, triple-click for a line, Shift+click, whee
 |---|---|
 | Text | font, text size, text width, line spacing, Markdown marks, line numbers |
 | Appearance | colours, menu bar, folder panel, headings, smooth motion, full path |
-| Info shown | where the line, column and file type show, and which of them |
+| Info shown | where the line, column, file type and number of words show, and which of them |
 | General | language of the interface (English or French), updates, hint at start |
 
 In a terminal, the font, the size, the width, the line spacing, the colours, the folder panel, the headings and the smooth motion have no row: they are the terminal's, or for the window only. encre follows the language of your system until you choose.
@@ -326,7 +329,9 @@ The choices are kept in `~/.config/encre/config` (on Windows, `%APPDATA%\encre\c
 
 ```
 infos = top
+window-infos = bottom
 show = line total column type
+words = on
 bar = burger
 numbers = on
 hint = on
@@ -342,7 +347,8 @@ language = en
 updates = tell
 ```
 
-- `infos`: `top`, `bottom` or `hidden`; until you choose, the top in a terminal and the bottom in the window
+- `infos`: where the line, the column and the others show in a terminal: `top`, `bottom` or `hidden`
+- `window-infos`: the same for the window, at the bottom until you choose
 - `show`: leave a word out to hide it; `total` is the number of lines
 - `bar`: the menu bar: `burger` for a ≡ that opens it, `always`, or `hover` to show it when the mouse is on the top row
 - `numbers`: `on` or `off`, the line numbers on the left
@@ -415,8 +421,10 @@ To release a version, change its number in `package.blood`, `desktop/package.blo
 | `markdown.blood` | help with writing Markdown, and the insert menu |
 | `tables.blood` | drawn Markdown tables and their source positions |
 | `format.blood` | formatting a whole Markdown text |
+| `outline.blood`, `desktop/titles.blood` | the headings at the right of the text, and their drawing |
 | `contents.blood` | a table of contents in a note, and the anchors of titles |
 | `links.blood` | following links, and the list of headings |
+| `seek.blood` | searching the folder, its names and its text |
 | `moving.blood` | the links of a note that one drags to another folder |
 | `mending.blood` | the links of the notes to what one dragged or renamed |
 | `pictures.blood` | pictures under the text |
