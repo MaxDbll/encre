@@ -1,0 +1,207 @@
+/// The place of the Ctrl+Space menu, and of the lists it opens.
+namespace encre
+
+/// A note of `lines` lines with the cursor at the end of line `at`, in a folder of pictures.
+priv fn note(lines: u64, at: u64) -> Editor needs { std.sys.Fs } {
+    put("/h/n/t.md", std.text.repeat("mot\n", lines - 1))
+    for i in 10..40u64 { put("/h/n/p$i.png", "x") }
+    put("/h/n/une image au nom vraiment tres long, plus long que la liste.png", "x")
+    put("/h/n/un dossier au nom assez long/un autre dossier/mer.png", "x")
+    let e = open_at("/h/n/t.md")
+    e.go(Pos { line: at, col: 3 }, false)
+    e
+}
+
+/// The last sheet of a drawing of `cols` by `rows`, which has to be whole inside.
+priv fn sheet(mut e: Editor, cols: u64, rows: u64) -> Sheet {
+    let _ = rows_of(mut e, cols, rows)
+    let all = e.sheets()
+    assert !all.is_empty()
+    let s = all.pop() catch { _ => return Sheet { left: 0, top: 0, wide: 0, ask: 0, lines: [] } }
+    assert s.left + s.wide <= cols && s.top >= e.head() && s.top + s.ask + s.lines.len() - 1 <= rows - e.foot()
+    s
+}
+
+/// What the first line of a sheet says.
+priv fn says(s: Sheet) -> str { if s.lines.is_empty() || s.lines[0].bits.is_empty() { "" } else { s.lines[0].bits[0].text.trim().clone() } }
+
+test "the insert menu and the list of pictures keep the same first line" {
+    provide { std.sys.MemFs } {
+        // The cursor near the top, in the middle and near the bottom, in a terminal and in a window.
+        for floating in [false, true] { for at in [0u64, 11, 16, 20, 22] {
+            let e = note(23, at)
+            e.in_window = floating
+            e.floating = floating
+            e.key(' ', CTRL)
+            let first = sheet(mut e, 80, 24)
+            let row = e.head() + (e.screen_row() ?? 99)
+            let under = 24 - row - 1 >= 9 + first.ask
+            assert first.lines.len() == 10 && first.top == if under { row + 1 } else { row - 9 - first.ask }
+            // Shorter, empty, then whole again.
+            let letters: Vec<u32> = ['i', 'm', 'z']
+            for c in letters {
+                e.key(c, 0)
+                let s = sheet(mut e, 80, 24)
+                assert s.top == first.top && s.left == first.left && (c == 'i' || s.lines.len() < 10)
+            }
+            for _k in 0..3u64 { e.key(terminal.KEY_BACKSPACE, 0) }
+            let s = sheet(mut e, 80, 24)
+            assert s.top == first.top && s.left == first.left && s.lines.len() == 10
+            write_keys(mut e, "image\n")
+            let pictures = sheet(mut e, 80, 24)
+            assert says(pictures) == "Image de ~/n :" && pictures.wide == PICTURES_WIDTH
+            assert pictures.top == first.top && pictures.left == first.left
+            // As many rows as there is room for.
+            assert pictures.top + pictures.ask + pictures.lines.len() - 1 == 24
+            // Narrowed, then in other folders, by Enter and by a path.
+            write_keys(mut e, "un d")
+            assert sheet(mut e, 80, 24).top == first.top
+            for keys in ["\n", "un autre dossier/", "\n"] {
+                if keys == "\n" && e.menu is .Some(m) && m.list.len() == 2 && m.list[1].act is .Picture { break }
+                write_keys(mut e, keys)
+                let s = sheet(mut e, 80, 24)
+                assert s.top == first.top && s.left == first.left && s.wide == PICTURES_WIDTH
+            }
+            assert e.folder == "/h/n/un dossier au nom assez long/un autre dossier"
+            // The folder is cut, not what comes before.
+            assert says(sheet(mut e, 80, 24)).starts_with("Image de …") && says(sheet(mut e, 80, 24)).ends_with("un autre dossier :")
+            // With nothing typed, Backspace closes it as Escape does.
+            e.key(if at == 0 { terminal.KEY_BACKSPACE } else { terminal.KEY_ESCAPE }, 0)
+            assert e.menu is .None && !e.doc.is_dirty()
+        } }
+    }
+}
+
+test "the mouse takes the picture drawn under it" {
+    provide { std.sys.MemFs } {
+        for at in [0u64, 22] {
+            let e = note(23, at)
+            e.key(' ', CTRL)
+            write_keys(mut e, "image\n")
+            for _k in 0..25u64 { e.key(terminal.KEY_DOWN, 0) }
+            let s = sheet(mut e, 80, 24)
+            let name = s.lines[3].bits[0].text.clone()
+            e.mouse(terminal.MOUSE_MOVE, s.left + 2, s.top + s.ask + 2, 0, 0)
+            assert picked(e) == name && name.starts_with("p")
+            assert sheet(mut e, 80, 24).lines[3].bits[0].text == name
+            e.mouse(terminal.MOUSE_PRESS, s.left + 2, s.top + s.ask + 2, 0, 0)
+            assert e.menu is .None && body(e).contains("]($name)")
+        }
+        // Before the first drawing too.
+        let e = note(23, 22)
+        let _ = rows_of(mut e, 80, 24)
+        e.key(' ', CTRL)
+        write_keys(mut e, "image\n")
+        e.mouse(terminal.MOUSE_PRESS, 10, 18, 0, 0)
+        assert e.menu is .None && e.doc.is_dirty()
+    }
+}
+
+test "the list of pictures moves left only when it does not fit, and leaves the folder panel in sight" {
+    provide { std.sys.MemFs } {
+        put("/h/n/t.md", std.text.repeat("mot ", 40))
+        put("/h/n/p.png", "x")
+        for cols in [70u64, 90, 110] { for col in [0u64, 20, 40, 60] {
+            let e = open_at("/h/n/t.md")
+            e.in_window = true
+            let _ = rows_of(mut e, cols, 24)
+            e.key(F4, 0)
+            e.key(terminal.KEY_ESCAPE, 0)
+            e.go(Pos { line: 0, col }, false)
+            e.key(' ', CTRL)
+            let first = sheet(mut e, cols, 24)
+            write_keys(mut e, "image\n")
+            let s = sheet(mut e, cols, 24)
+            assert s.top == first.top && s.left == std.num.min(first.left, cols - PICTURES_WIDTH)
+            if cols - e.beside() >= PICTURES_WIDTH { assert s.left >= e.beside() }
+        } }
+    }
+}
+
+test "the list of the table opens in the place of the menu, and the alerts beside their row" {
+    provide { std.sys.MemFs } {
+        for before in [0u64, 9, 18] {
+            let e = Editor.new("${std.text.repeat("mot\n", before)}| a | b |\n|---|---|\n| c | d |", "n.md", 80, 24)
+            e.go(Pos { line: before + 2, col: 3 }, false)
+            e.key(' ', CTRL)
+            let first = sheet(mut e, 80, 24)
+            e.key(terminal.KEY_ENTER, 0)
+            assert e.menu is .Some(m) && m.kind == .Table
+            let s = sheet(mut e, 80, 24)
+            assert s.top == first.top && s.left == first.left
+            write_keys(mut e, "ligne")
+            let s = sheet(mut e, 80, 24)
+            assert s.top == first.top && s.left == first.left
+            e.key(terminal.KEY_ESCAPE, 0)
+            e.key(' ', CTRL)
+            write_keys(mut e, "encad\n")
+            let _ = rows_of(mut e, 80, 24)
+            let both = e.sheets()
+            assert both.len() == 2 && both[0].top == first.top && both[1].top == std.num.min(first.top + 1, 24 - both[1].lines.len()) && both[1].left == first.left + first.wide
+        }
+    }
+}
+
+test "opened in another way, the list of pictures is in the middle" {
+    provide { std.sys.MemFs } {
+        let e = note(23, 16)
+        // The place of an earlier menu is forgotten.
+        e.key(' ', CTRL)
+        write_keys(mut e, "image\n")
+        assert sheet(mut e, 80, 24).wide == PICTURES_WIDTH
+        e.key(terminal.KEY_ESCAPE, 0)
+        for way in 0..2u64 {
+            e.pictures_from = ""
+            if way == 0 {
+                e.open_bar(2)
+                while picked(e) != "Image (fichier)…" { e.key(terminal.KEY_DOWN, 0) }
+                e.key(terminal.KEY_ENTER, 0)
+            } else {
+                e.list_commands()
+                write_keys(mut e, "image fichier\n")
+            }
+            assert e.menu is .Some(m) && m.kind == .Pictures
+            let s = sheet(mut e, 80, 24)
+            assert s.top == 1 && s.left == 8 && s.wide == 64 && s.lines.len() == 16
+            write_keys(mut e, "un d\n")
+            let s = sheet(mut e, 80, 24)
+            assert s.top == 1 && s.left == 8 && s.wide == 64
+            e.key(terminal.KEY_ESCAPE, 0)
+        }
+        // The menu of the right button leads to the one of Ctrl+Space.
+        e.right_click(e.gutter(), 4)
+        e.key(terminal.KEY_UP, 0)
+        e.key(terminal.KEY_ENTER, 0)
+        assert e.menu is .Some(m) && m.kind == .Insert
+        let first = sheet(mut e, 80, 24)
+        write_keys(mut e, "image\n")
+        let s = sheet(mut e, 80, 24)
+        assert s.top == first.top && s.left == first.left && s.wide == PICTURES_WIDTH
+    }
+}
+
+test "a new size of the window keeps the open menu whole inside" {
+    provide { std.sys.MemFs } {
+        for floating in [false, true] { for pictures in [false, true] {
+            let e = note(40, 30)
+            e.in_window = floating
+            e.floating = floating
+            e.key(' ', CTRL)
+            if pictures { write_keys(mut e, "image\n") }
+            for (cols, rows) in [(80u64, 24u64), (80, 12), (35, 12), (20, 5), (12, 4), (100, 40), (80, 24)] {
+                let s = sheet(mut e, cols, rows)
+                // The menu never hides the line of the cursor.
+                let row = e.head() + (e.screen_row() ?? 99)
+                if !pictures { assert row < s.top || row >= s.top + s.ask + s.lines.len() - 1 }
+                let again = sheet(mut e, cols, rows)
+                assert again.top == s.top && again.left == s.left
+            }
+            // The mouse lands on what is drawn, whatever the size.
+            for cols in 1..=50u64 { for rows in 1..=9u64 {
+                let _ = rows_of(mut e, cols, rows)
+                e.mouse(terminal.MOUSE_MOVE, cols / 2, rows / 2, 0, 0)
+                if e.menu is .None { return }
+            } }
+        } }
+    }
+}

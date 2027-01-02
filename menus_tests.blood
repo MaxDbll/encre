@@ -128,7 +128,7 @@ test "a picture is picked from a list" {
         write_keys(mut e, "image\n")
         let r = rows_of(mut e, 80, 24)
         // Folders and pictures only, on the first picture.
-        assert r[1].contains(" Image de ~/n :") && r[2] == "../" && r[3] == "img/" && r[4] == "chat.PNG" && r[5] == ""
+        assert r[2].contains("Image de ~/n :") && r[3] == "../" && r[4] == "img/" && r[5] == "chat.PNG" && r[6] == ""
         write_keys(mut e, "\n")
         assert e.menu is .None && body(e) == "![chat](chat.PNG)"
         e.key(' ', CTRL)
@@ -139,7 +139,7 @@ test "a picture is picked from a list" {
         write_keys(mut e, "image\n")
         assert e.folder == "/h/n/img"
         write_keys(mut e, "~/photos/")
-        assert e.folder == "/h/photos" && rows_of(mut e, 80, 24)[3].ends_with(" mer.webp")
+        assert e.folder == "/h/photos" && rows_of(mut e, 80, 24).any(|l| l.ends_with("mer.webp"))
         e.key(terminal.KEY_ESCAPE, 0)
         assert e.menu is .None && e.doc.lines.len() == 3
         e.key(' ', CTRL)

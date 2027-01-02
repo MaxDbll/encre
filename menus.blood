@@ -68,6 +68,12 @@ pub struct Menu {
     fresh: bool = false,
 }
 
+/// Where the Ctrl+Space menu has its first line, which the lists it opens take too. `rows` and `wide` are
+/// those of the menu as it opened. The rest was chosen for a window of `cols` by `lines` cells, where it
+/// takes `tall` rows at most.
+@derive(Copy)
+struct Pin { rows: u64, wide: u64, left: u64 = 0, top: u64 = 0, tall: u64 = 0, cols: u64 = 0, lines: u64 = 0 }
+
 /// Takes the page of settings from under one of its lists.
 fn Menu.below(mut m: Menu) -> Option<Menu> {
     let page = m.under.pop() catch { _ => return .None }
@@ -76,6 +82,7 @@ fn Menu.below(mut m: Menu) -> Option<Menu> {
 
 const MENU_WIDTH: u64 = 30
 const FILES_WIDTH: u64 = 64
+const PICTURES_WIDTH: u64 = 44
 const MENU_ROWS: u64 = 9
 const TABLE_ROWS: u64 = 14
 
@@ -188,7 +195,11 @@ fn Menu.save_name(m: Menu) -> str {
 }
 
 fn Editor.open_menu(mut e: Editor, kind: MenuKind, move list: Vec<Item>, pick: u64) {
-    e.menu = .Some(Menu { kind, list, typed: "", pick })
+    let m = Menu { kind, list, typed: "", pick }
+    // Any other way to open a list forgets the place of that menu.
+    if kind == .Insert { e.pin = .Some(Pin { rows: std.num.min(m.list.len(), MENU_ROWS), wide: m.width() }) }
+    else if !(kind is .Table | .Pictures) { e.pin = .None }
+    e.menu = .Some(m)
 }
 
 /// Runs row `i` of the menu `m`, just closed. One that changes a setting opens it again on the same
@@ -960,13 +971,37 @@ fn Frame.has(b: Frame, col: u64, row: u64) -> bool { col >= b.left && col < b.le
 /// The item drawn at a cell.
 fn Frame.row_at(b: Frame, col: u64, row: u64) -> Option<u64> { if b.has(col, row) && row >= b.top + b.ask { .Some(b.first + row - b.top - b.ask) } else { .None } }
 
+/// The columns a menu takes when there is room.
+priv fn Menu.width(m: Menu) -> u64 {
+    if m.kind is .Files | .Pictures | .Recents | .Outline | .SaveTo | .ToFolder | .Commands | .Seek { FILES_WIDTH }
+    else if bar_of(m.kind) == .Some(1) { 42u64 }
+    // The name of what moved is in it.
+    else if m.kind is .Insert | .Text { .. } && !m.list.is_empty() && m.list[0].act is .Mend { MEND_WIDTH } else { MENU_WIDTH }
+}
+
+/// Chooses the side of the cursor for the Ctrl+Space menu, from all its rows. Then nothing moves it but
+/// a new size of the window.
+priv fn Editor.pinned(mut e: Editor, pin: Pin) -> Pin {
+    if pin.cols == e.cols && pin.lines == e.rows { return pin }
+    let ask: u64 = if e.floating { 2 } else { 1 }
+    let head = e.head()
+    let above = e.screen_row() ?? 0
+    let row = head + above
+    let below = head + e.text_rows() - row - 1
+    let tall = std.num.min(pin.rows + ask, std.num.max(below, above))
+    let x = if e.wraps() { e.spot(e.cur.col).1 } else { 0 }
+    Pin {
+        left: std.num.min(e.gutter() + x, e.cols - std.num.min(pin.wide, e.cols)),
+        top: if below >= tall { row + 1 } else { row - tall },
+        tall, cols: e.cols, lines: e.rows, ..pin
+    }
+}
+
 fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Frame {
     let head = e.head()
     let bottom = head + e.text_rows()
-    let width = if m.kind is .Files | .Pictures | .Recents | .Outline | .SaveTo | .ToFolder | .Commands | .Seek { FILES_WIDTH }
-        else if bar_of(m.kind) == .Some(1) { 42u64 }
-        // The name of what moved is in it.
-        else if m.kind is .Insert | .Text { .. } && !m.list.is_empty() && m.list[0].act is .Mend { MEND_WIDTH } else { MENU_WIDTH }
+    let pin = if m.kind is .Insert | .Table | .Pictures { e.pin } else { Option<Pin>.None }
+    let width = if m.kind == .Pictures && pin.is_some() { PICTURES_WIDTH } else { m.width() }
     let wide = std.num.min(width, e.cols)
     let most = e.cols - wide
     let room = bottom - head
@@ -1012,15 +1047,15 @@ fn Editor.menu_box(mut e: Editor, m: Menu, count: u64) -> Frame {
             b.left = most / 2
             if room > b.shown + ask + gap { b.top += gap / 2 }
         },
-        .Insert | .Table => {
-            let row = head + (e.screen_row() ?? 0)
-            let x = if e.wraps() { e.spot(e.cur.col).1 } else { 0 }
-            let below = bottom - row - 1
-            let space = std.num.max(below, row)
-            b.shown = std.num.min(std.num.min(count, if m.kind == .Table { TABLE_ROWS } else { MENU_ROWS }), space.saturating_sub(ask))
-            b.top = if below >= b.shown + ask || below >= row { row + 1 } else { row.saturating_sub(b.shown + ask) }
-            b.left = std.num.min(e.gutter() + x, most)
-        },
+        // Those have a pin.
+        .Insert | .Table => {},
+    }
+    if pin is .Some(p) {
+        let at = e.pinned(p)
+        b.left = std.num.min(at.left, most)
+        b.top = std.num.min(at.top, bottom - std.num.min(ask + 1, room))
+        let rows = match m.kind { .Insert => at.tall.saturating_sub(ask), .Table => TABLE_ROWS, _ => count }
+        b.shown = std.num.min(std.num.min(count, rows), (bottom - b.top).saturating_sub(ask))
     }
     b.foot = if m.kind == .Seek || (m.kind == .Files && name_query(m.typed)) { 1 } else { 0 }
     if b.foot > 0 { b.shown = std.num.min(b.shown, room.saturating_sub(ask + b.foot + b.top - head)) }
@@ -1070,6 +1105,8 @@ priv fn fitted(s: str, room: u64) -> str { if wide_of(s) <= room { s.clone() } e
 pub fn Editor.sheets(mut e: Editor) -> Vec<Sheet> {
     let out: Vec<Sheet> = []
     if e.rows < 4 { return out }
+    // The text is where it will stay: so is the menu.
+    if e.pin is .Some(p) { e.pin = .Some(e.pinned(p)) }
     e.add_menu(mut out)
     match e.panel {
         .None => {},
@@ -1113,7 +1150,11 @@ priv fn Editor.add_menu(mut e: Editor, mut out: Vec<Sheet>) {
                 let folder = if names && e.folder == e.home { "~" } else { e.short(e.folder) }
                 e.t("Ouvrir $folder : ", "Open $folder: ")
             },
-            .Pictures => e.t("Image de ${e.short(e.folder)} : ", "Image from ${e.short(e.folder)}: "),
+            .Pictures => {
+                let verb = e.t("Image de ", "Image from ")
+                let place = tail_fitted(e.short(e.folder), b.wide.saturating_sub(wide_of(verb) + wide_of(m.typed) + 5))
+                if place.is_empty() || place == "…" { e.t("Image : ", "Image: ") } else { "$verb$place${e.t(" : ", ": ")}" }
+            },
             .SaveTo => e.t("Enregistrer dans ${e.short(e.folder)} : ", "Save in ${e.short(e.folder)}: "),
             .ToFolder => e.t("Dossier ${e.short(e.folder)} : ", "Folder ${e.short(e.folder)}: "),
             .Recents => e.t("Récents : ", "Recent: "),
